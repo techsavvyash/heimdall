@@ -1,6 +1,5 @@
 {
-  "postgresMajor": 17,
-  "schemaSQLChecksum": "bf9a5276f56149dae2a3c18fb8cd7f999dedcfbd6071448f7d730719ae1aebc0",
+  "schemaSQLChecksum": "2dc3fc6cb4a753a44f45108b087e2ccf9f6ae6e6b943b952749961eb2a30bffa",
   "signatureChecksum": "cd4520924fff2807698d34831a203bd59f5664100d27bc5ccb07d7bab033fe9d",
   "cases": [
     {

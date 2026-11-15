@@ -84,6 +84,28 @@ func TestAuditUpgradeSchema(t *testing.T) {
 			}
 		})
 	}
+	// Some PostgreSQL catalogs can mark attnotnull even when existing rows
+	// have not been validated. In that case the constraint entry must be checked.
+	t.Run("unvalidated not-null constraint", func(t *testing.T) {
+		var hasNotNullCatalog bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid='heimdall.audit_decision_backfill'::regclass AND contype='n')").Scan(&hasNotNullCatalog); err != nil {
+			t.Fatal(err)
+		}
+		if !hasNotNullCatalog {
+			t.Skip("database does not expose table NOT NULL constraints in pg_constraint")
+		}
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, "ALTER TABLE heimdall.audit_decision_backfill ALTER COLUMN scanned_count DROP NOT NULL; ALTER TABLE heimdall.audit_decision_backfill ADD CONSTRAINT scanned_count_pending NOT NULL scanned_count NOT VALID"); err != nil {
+			t.Fatal(err)
+		}
+		if err = checkAuditUpgradeSchema(ctx, tx); !errors.Is(err, contract.ErrAuditUnavailable) {
+			t.Fatal("unvalidated constraint accepted or wrong error", err)
+		}
+	})
 	// A table lock, not only the cooperative advisory lock, prevents a concurrent
 	// table rewrite while a successful schema check's transaction stays open.
 	tx, e := db.BeginTx(ctx, nil)

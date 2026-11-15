@@ -27,8 +27,7 @@ var retirementIndexCatalogSQL = `WITH catalog AS (` + auditRetentionSchemaSQL + 
  SELECT (CASE WHEN indexed THEN jsonb_set(jsonb_set(value,'{relations}',
  (SELECT jsonb_agg(item ORDER BY position) FROM jsonb_array_elements(value->'relations') WITH ORDINALITY AS r(item,position) WHERE item<>relation)),
  '{indexes}',(SELECT jsonb_agg(item ORDER BY position) FROM jsonb_array_elements(value->'indexes') WITH ORDINALITY AS i(item,position) WHERE item<>definition))
- ELSE value END)::text, current_setting('server_version_num')::integer BETWEEN 170000 AND 179999
- AND current_setting('session_replication_role')='origin', indexed FROM checked`
+ ELSE value END)::text, current_setting('session_replication_role')='origin', indexed FROM checked`
 
 // InstallRetirementIndex is a physical v5 migration shared by both SDKs.
 func InstallRetirementIndex(ctx context.Context, db *sql.DB, source []byte, writersDrained bool) error {

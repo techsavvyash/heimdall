@@ -11,7 +11,10 @@ import uuid
 from pg_commit_loss import CommitLossProxy
 
 ROOT = Path(__file__).resolve().parents[2]
-IMAGE = "postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac"
+IMAGE = os.environ.get(
+    "HEIMDALL_PROBE_POSTGRES_IMAGE",
+    "postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac",
+)
 name = "heimdall-records-" + uuid.uuid4().hex
 password = secrets.token_hex(24)
 env = dict(os.environ, POSTGRES_PASSWORD=password)
@@ -22,7 +25,7 @@ def run(args, **kwargs):
 
 try:
     postgres_options = ["-c", "shared_preload_libraries=pg_stat_statements"] if measure else []
-    run(["docker", "run", "--detach", "--name", name, "-e", "POSTGRES_PASSWORD", "--tmpfs", "/var/lib/postgresql/data:rw,size=256m", "-p", "127.0.0.1::5432", IMAGE, *postgres_options], env=env, stdout=subprocess.DEVNULL)
+    run(["docker", "run", "--detach", "--name", name, "-e", "POSTGRES_PASSWORD", "-e", "PGDATA=/var/lib/postgresql/heimdall", "--tmpfs", "/var/lib/postgresql:rw,size=256m", "-p", "127.0.0.1::5432", IMAGE, *postgres_options], env=env, stdout=subprocess.DEVNULL)
     for _ in range(60):
         ready = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if ready.returncode == 0:

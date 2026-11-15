@@ -8,8 +8,8 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
 
-// Catalog output is pinned to the tested PostgreSQL 17 profile. Ownership, grants,
-// sequence position and data are deliberately not structural-schema assertions.
+// The catalog signature captures structural requirements. Ownership, grants,
+// sequence position and data are outside this comparison.
 //
 //go:embed audit_upgrade_schema.sql
 var auditUpgradeSchemaSQL string
@@ -23,7 +23,7 @@ func checkAuditUpgradeSchema(ctx context.Context, tx *sql.Tx) error {
 		return databaseError(ctx)
 	}
 	var matches bool
-	if e := tx.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::integer BETWEEN 170000 AND 179999 AND current_setting('session_replication_role')='origin' AND actual.value=$1::jsonb FROM ("+auditUpgradeSchemaSQL+") actual", auditUpgradeSchemaJSON).Scan(&matches); e != nil {
+	if e := tx.QueryRowContext(ctx, "SELECT current_setting('session_replication_role')='origin' AND actual.value=$1::jsonb FROM ("+auditUpgradeSchemaSQL+") actual", auditUpgradeSchemaJSON).Scan(&matches); e != nil {
 		return databaseError(ctx)
 	}
 	if !matches {

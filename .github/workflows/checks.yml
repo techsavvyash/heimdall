@@ -52,3 +52,20 @@ jobs:
         run: python3 tests/integration/postgres-records.py
       - name: Verify offline session and key-ledger restore
         run: python3 tests/integration/key-rotation.py
+
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image:
+          - postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+          - postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: python3 tests/integration/audit-upgrade-schema.py
+        env:
+          HEIMDALL_PROBE_POSTGRES_IMAGE: ${{ matrix.image }}
