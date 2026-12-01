@@ -15,10 +15,11 @@ type RoleRelations struct {
 	Delegate   string `json:"delegate"`
 }
 type TenantModel struct {
-	Model       map[string]any           `json:"model"`
-	ModelHash   string                   `json:"modelHash"`
-	Roles       map[string]RoleRelations `json:"roles"`
-	Permissions map[string]string        `json:"permissions"`
+	Model       map[string]any             `json:"model"`
+	ModelHash   string                     `json:"modelHash"`
+	Roles       map[string]RoleRelations   `json:"roles"`
+	Permissions map[string]string          `json:"permissions"`
+	Resources   map[string]ResourceMapping `json:"resources,omitempty"`
 }
 
 func modelRef(relation string) map[string]any {
@@ -75,7 +76,9 @@ func CompileTenantModel(manifest Manifest, binding Binding) (TenantModel, error)
 		relations[result.Roles[target].Delegate] = modelIntersect(modelRef("member"), modelUnion(grants))
 	}
 
-	result.Model = map[string]any{"schema_version": "1.1", "type_definitions": []any{map[string]any{"type": "user"}, map[string]any{"type": "workspace", "relations": relations, "metadata": map[string]any{"relations": metadata}}}}
+	types, resources := compileResources(manifest.Resources, result.Permissions, []any{map[string]any{"type": "user"}, map[string]any{"type": "workspace", "relations": relations, "metadata": map[string]any{"relations": metadata}}})
+	result.Resources = resources
+	result.Model = map[string]any{"schema_version": "1.1", "type_definitions": types}
 	encoded, err := json.Marshal(result.Model)
 	if err != nil {
 		return TenantModel{}, err

@@ -103,16 +103,20 @@ export function validateDeploymentShape(value: unknown): void {
   string(f.modelId, 128, token);
 }
 export function validateManifestShape(value: unknown): void {
-  const m = fields(value, [
-    "schemaVersion",
-    "productId",
-    "version",
-    "clients",
-    "permissions",
-    "roles",
-    "ownerRole",
-    "delegation",
-  ]);
+  const m = fields(
+    value,
+    [
+      "schemaVersion",
+      "productId",
+      "version",
+      "clients",
+      "permissions",
+      "roles",
+      "ownerRole",
+      "delegation",
+    ],
+    ["resources"],
+  );
   if (m.schemaVersion !== 1) invalid();
   string(m.productId, 64, slug);
   version(m.version);
@@ -135,6 +139,30 @@ export function validateManifestShape(value: unknown): void {
     list(value, 0, 128, (v) => {
       string(v, 64, role);
     });
+  if (Object.hasOwn(m, "resources")) {
+    for (const [name, value] of entries(m.resources, 1, 16, role)) {
+      string(name, 48, role);
+      const resource = fields(value, ["relations", "permissions"]);
+      for (const [name, value] of entries(resource.relations, 0, 32, role)) {
+        string(name, 64, role);
+        const relation = fields(value, ["kind", "manage"]);
+        if (relation.kind !== "user" && relation.kind !== "workspace_members") invalid();
+        string(relation.manage, 64, role);
+      }
+      for (const [name, value] of entries(resource.permissions, 1, 32, role)) {
+        string(name, 64, role);
+        if (!Array.isArray(value) || value.length < 1 || value.length > 16) invalid();
+        for (const terms of value as unknown[]) {
+          list(terms, 1, 8, (term) => {
+            const text = string(term, 138);
+            if (text.startsWith("relation:")) string(text.slice(9), 64, role);
+            else if (text.startsWith("workspace:")) string(text.slice(10), 128, permission);
+            else invalid();
+          });
+        }
+      }
+    }
+  }
 }
 function freeze<T>(value: T): T {
   if (value && typeof value === "object") {

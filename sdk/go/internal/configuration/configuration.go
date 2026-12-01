@@ -5,6 +5,7 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"math"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -110,7 +111,7 @@ func ValidateDeploymentShape(value any) error {
 	return nil
 }
 func ValidateManifestShape(value any) error {
-	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, nil)
+	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources"})
 	if !ok || m["schemaVersion"] != float64(1) || !text(m["productId"], 64, slug) || !version(m["version"]) || !text(m["ownerRole"], 64, role) {
 		return contract.ErrInvalidArgument
 	}
@@ -150,7 +151,60 @@ func ValidateManifestShape(value any) error {
 			return contract.ErrInvalidArgument
 		}
 	}
+	if resources, exists := m["resources"]; exists && !validResourceDefinitions(resources) {
+		return contract.ErrInvalidArgument
+	}
+
 	return nil
+}
+
+func validResourceDefinitions(value any) bool {
+	resources, ok := entries(value, 1, 16, role)
+	if !ok {
+		return false
+	}
+	for name, value := range resources {
+		definition, ok := fields(value, []string{"relations", "permissions"}, nil)
+		if !ok || !text(name, 48, role) {
+			return false
+		}
+		relations, ok := entries(definition["relations"], 0, 32, role)
+		if !ok {
+			return false
+		}
+		for _, value := range relations {
+			relation, ok := fields(value, []string{"kind", "manage"}, nil)
+			if !ok || (relation["kind"] != "user" && relation["kind"] != "workspace_members") || !text(relation["manage"], 64, role) {
+				return false
+			}
+		}
+		permissions, ok := entries(definition["permissions"], 1, 32, role)
+		if !ok {
+			return false
+		}
+		for _, value := range permissions {
+			alternatives, ok := value.([]any)
+			if !ok || len(alternatives) < 1 || len(alternatives) > 16 {
+				return false
+			}
+			for _, terms := range alternatives {
+				if !list(terms, 1, 8, func(term any) bool {
+					raw, ok := term.(string)
+					if !ok {
+						return false
+					}
+					if name, ok := strings.CutPrefix(raw, "relation:"); ok {
+						return text(name, 64, role)
+					}
+					name, ok := strings.CutPrefix(raw, "workspace:")
+					return ok && text(name, 128, permission)
+				}) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 type Config struct {

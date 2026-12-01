@@ -163,6 +163,7 @@ export class AuditedAuthentication {
     evaluate: (signal: AbortSignal, decisionId: string) => Promise<boolean>,
     signal: AbortSignal,
     parentDecisionId?: string,
+    resourceTarget?: { type: string; id: string },
   ) {
     if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
     const at = this.now();
@@ -186,9 +187,10 @@ export class AuditedAuthentication {
         tenantId,
         actor: { kind: "user", issuer: principal.issuer, subject: principal.subject },
         target:
-          tenantId === null
+          resourceTarget ??
+          (tenantId === null
             ? { type: "product", id: this.productId }
-            : { type: "workspace", id: tenantId },
+            : { type: "workspace", id: tenantId }),
         action: permission,
         permission,
         outcome: "requested",

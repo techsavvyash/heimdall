@@ -66,3 +66,5 @@ flowchart TB
 ```
 
 Resource-level access is an extension. Resource creation must establish its tenant relationship before it becomes visible. The product supplies the authoritative parent from stored data. Cross-tenant sharing needs an explicit policy and scenario set before support. See [[flows/authorization]] and [[scenarios]].
+
+[[explorations/resource-authorization|Product-defined resource authorization]] is the separate proposal for a shared resource contract.

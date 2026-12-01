@@ -1,5 +1,19 @@
 package contract
 
+import (
+	"slices"
+	"strings"
+)
+
+type ResourceRelation struct {
+	Kind   string `json:"kind"`
+	Manage string `json:"manage"`
+}
+type ResourceDefinition struct {
+	Relations   map[string]ResourceRelation `json:"relations"`
+	Permissions map[string][][]string       `json:"permissions"`
+}
+
 type Manifest struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	ProductID     string `json:"productId"`
@@ -8,10 +22,11 @@ type Manifest struct {
 		RedirectURIs     []string `json:"redirectUris"`
 		TransportProfile string   `json:"transportProfile,omitempty"`
 	} `json:"clients"`
-	Permissions []string            `json:"permissions"`
-	Roles       map[string][]string `json:"roles"`
-	OwnerRole   string              `json:"ownerRole"`
-	Delegation  map[string][]string `json:"delegation"`
+	Permissions []string                      `json:"permissions"`
+	Roles       map[string][]string           `json:"roles"`
+	OwnerRole   string                        `json:"ownerRole"`
+	Delegation  map[string][]string           `json:"delegation"`
+	Resources   map[string]ResourceDefinition `json:"resources,omitempty"`
 }
 type Binding struct {
 	ProductID        string `json:"productId"`
@@ -71,5 +86,34 @@ func ValidateManifestBinding(manifest Manifest, config Binding) error {
 			}
 		}
 	}
+	for _, resource := range manifest.Resources {
+		for _, relation := range resource.Relations {
+			if _, ok := resource.Permissions[relation.Manage]; !ok {
+				return ErrInvalidArgument
+			}
+		}
+		for _, alternatives := range resource.Permissions {
+			groups := map[string]bool{}
+			for _, terms := range alternatives {
+				sorted := slices.Clone(terms)
+				slices.Sort(sorted)
+				key := strings.Join(sorted, ",")
+				if groups[key] {
+					return ErrInvalidArgument
+				}
+				groups[key] = true
+				for _, term := range terms {
+					if name, ok := strings.CutPrefix(term, "relation:"); ok {
+						if _, ok := resource.Relations[name]; !ok {
+							return ErrInvalidArgument
+						}
+					} else if name, ok := strings.CutPrefix(term, "workspace:"); !ok || !permissions[name] {
+						return ErrInvalidArgument
+					}
+				}
+			}
+		}
+	}
+
 	return nil
 }

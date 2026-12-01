@@ -26,6 +26,7 @@
     "probe:openfga-recovery": "node tests/integration/openfga-recovery.mjs",
     "probe:federation-tenants": "node tests/integration/federation-tenants.mjs",
     "probe:browser-oidc": "node tests/integration/browser-oidc.mjs",
+    "probe:resource-model": "node tests/integration/resource-model.mjs",
     "probe:tenant-model": "node tests/integration/tenant-model.mjs",
     "check:package": "node scripts/check-runtime-package.mjs"
   },

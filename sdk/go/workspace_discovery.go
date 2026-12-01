@@ -44,11 +44,18 @@ type WorkspacePage struct {
 	NextCursor string
 }
 
+type resourceScan struct {
+	workspace, scope string
+	before           func(context.Context, string) (bool, error)
+	check            func(context.Context, *Principal, string, string) (bool, error)
+}
+
 type WorkspaceDiscovery struct {
-	source  WorkspaceSource
-	signer  *contract.CursorSigner
-	budget  int
-	runtime discoveryRuntime
+	source    WorkspaceSource
+	signer    *contract.CursorSigner
+	budget    int
+	runtime   discoveryRuntime
+	resources *resourceScan
 }
 
 type discoveryRuntime struct {
@@ -60,7 +67,14 @@ type discoveryRuntime struct {
 }
 
 func (c *Client) NewWorkspaceDiscovery(options DiscoveryOptions) (*WorkspaceDiscovery, error) {
-	if c == nil || c.discovery == nil || (c.discovery.managed == nil) == (options.Source == nil) || options.ScanBudget < 0 || options.ScanBudget > 500 {
+	if c == nil || c.discovery == nil || (c.discovery.managed == nil) == (options.Source == nil) {
+		return nil, ErrInvalidArgument
+	}
+	return newDiscovery(*c.discovery, options, nil)
+}
+
+func newDiscovery(runtime discoveryRuntime, options DiscoveryOptions, resources *resourceScan) (*WorkspaceDiscovery, error) {
+	if options.ScanBudget < 0 || options.ScanBudget > 500 {
 		return nil, ErrInvalidArgument
 	}
 	signer, err := contract.NewCursorSigner(options.ActiveKeyID, options.Keys)
@@ -71,7 +85,7 @@ func (c *Client) NewWorkspaceDiscovery(options DiscoveryOptions) (*WorkspaceDisc
 	if budget == 0 {
 		budget = 500
 	}
-	return &WorkspaceDiscovery{options.Source, signer, budget, *c.discovery}, nil
+	return &WorkspaceDiscovery{options.Source, signer, budget, runtime, resources}, nil
 }
 
 type discoveryCursor struct {
@@ -104,7 +118,7 @@ func (d *WorkspaceDiscovery) List(ctx context.Context, actor *Principal, options
 	}
 	id := actor.Identity()
 	source := d.source
-	if d.runtime.managed != nil {
+	if d.resources == nil && d.runtime.managed != nil {
 		source = d.runtime.managed.Source(id)
 	}
 	if source == nil {
@@ -114,7 +128,13 @@ func (d *WorkspaceDiscovery) List(ctx context.Context, actor *Principal, options
 	if err != nil {
 		return empty, err
 	}
-	digest := sha256.Sum256([]byte(user))
+	kind, workspace, action := "workspace_discovery", "", "workspaces.list"
+	identityKey := []byte(user)
+	if d.resources != nil {
+		kind, workspace, action = "resource_discovery", d.resources.workspace, "resources.list"
+		identityKey, _ = json.Marshal([]string{user, d.resources.scope})
+	}
+	digest := sha256.Sum256(identityKey)
 	scope := d.runtime.scope
 	scope.Principal = hex.EncodeToString(digest[:])
 	after := ""
@@ -122,7 +142,7 @@ func (d *WorkspaceDiscovery) List(ctx context.Context, actor *Principal, options
 		raw, err := d.signer.Verify(options.Cursor)
 		var cursor discoveryCursor
 		if err != nil || !contract.ValidJSONUnicode(raw) || json.Unmarshal(raw, &cursor) != nil ||
-			cursor.SchemaVersion != 1 || cursor.Kind != "workspace_discovery" || !discoveryText(cursor.Position, 2048) ||
+			cursor.SchemaVersion != 1 || cursor.Kind != kind || !discoveryText(cursor.Position, 2048) ||
 			cursor.IssuedAt < 0 || cursor.ExpiresAt > 9007199254740991 {
 			return empty, ErrInvalidArgument
 		}
@@ -137,7 +157,14 @@ func (d *WorkspaceDiscovery) List(ctx context.Context, actor *Principal, options
 	}
 	result := WorkspacePage{Items: make([]Workspace, 0, limit)}
 	exhausted := false
-	_, err = d.runtime.auth.CheckLinkedPermission(ctx, actor, "", "workspaces.list", scope.ModelID, d.runtime.version, "", func(ctx context.Context, parent string) (bool, error) {
+	_, err = d.runtime.auth.CheckLinkedPermission(ctx, actor, workspace, action, scope.ModelID, d.runtime.version, "", func(ctx context.Context, parent string) (bool, error) {
+		if d.resources != nil {
+			allowed, err := d.resources.before(ctx, user)
+			if err != nil || !allowed {
+				exhausted = true
+				return false, err
+			}
+		}
 		positions := map[string]bool{after: true}
 		ids := map[string]bool{}
 		for consumed := 0; consumed < d.budget && len(result.Items) < limit && !exhausted; {
@@ -160,16 +187,21 @@ func (d *WorkspaceDiscovery) List(ctx context.Context, actor *Principal, options
 					return false, ErrUnavailable
 				}
 				ids[item.ID], positions[position] = true, true
-				allowed, err := d.runtime.auth.CheckLinkedPermission(ctx, actor, item.ID, "workspace.member", scope.ModelID, d.runtime.version, parent,
-					func(ctx context.Context, _ string) (bool, error) {
-						if d.runtime.managed != nil {
-							allowed, err := d.runtime.managed.Allows(ctx, item.ID)
-							if err != nil || !allowed {
-								return false, err
+				var allowed bool
+				if d.resources != nil {
+					allowed, err = d.resources.check(ctx, actor, item.ID, parent)
+				} else {
+					allowed, err = d.runtime.auth.CheckLinkedPermission(ctx, actor, item.ID, "workspace.member", scope.ModelID, d.runtime.version, parent,
+						func(ctx context.Context, _ string) (bool, error) {
+							if d.runtime.managed != nil {
+								allowed, err := d.runtime.managed.Allows(ctx, item.ID)
+								if err != nil || !allowed {
+									return false, err
+								}
 							}
-						}
-						return d.runtime.model.CheckMembership(ctx, user, item.ID)
-					})
+							return d.runtime.model.CheckMembership(ctx, user, item.ID)
+						})
+				}
 				if err != nil {
 					return false, err
 				}
@@ -191,7 +223,7 @@ func (d *WorkspaceDiscovery) List(ctx context.Context, actor *Principal, options
 	}
 	if !exhausted && after != "" {
 		now := time.Now().UnixMilli()
-		raw, err := json.Marshal(discoveryCursor{1, "workspace_discovery", scope.ProductID, scope.Environment, scope.Principal, scope.ModelID, after, now, now + 900000})
+		raw, err := json.Marshal(discoveryCursor{1, kind, scope.ProductID, scope.Environment, scope.Principal, scope.ModelID, after, now, now + 900000})
 		if err != nil {
 			return empty, ErrUnavailable
 		}

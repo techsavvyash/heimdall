@@ -66,6 +66,7 @@ export type RuntimeStorage = {
 export type RuntimeOptions = {
   policyVersion: string;
   tenantSSOPolicy?: TenantSSOPolicySource;
+  resourceAccess?: ResourceAccess;
   authorizeWorkspaceCreation?: WorkspaceCreationPolicy;
   authorizeWorkspaceLifecycle?: WorkspaceLifecyclePolicy;
   authorizeManagedExport?: ManagedExportPolicy;
@@ -99,7 +100,45 @@ export type WorkspaceLifecyclePolicy = (
   signal: AbortSignal,
 ) => Promise<boolean>;
 type LifecycleChange = (actor: Principal, options: { signal: AbortSignal }) => Promise<void>;
+export type ResourceRef = Readonly<{ workspaceId: string; type: string; id: string }>;
+/** A trusted, read-only check of the authoritative binding and active lifecycle. */
+export type ResourceAccess = (resource: ResourceRef, signal: AbortSignal) => Promise<boolean>;
+export type Resource = Readonly<{
+  can(actor: Principal, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
+  require(actor: Principal, permission: string, options: { signal: AbortSignal }): Promise<void>;
+}>;
+export type ResourceSummary = { id: string; name: string };
+export type ResourceSource = {
+  scan(
+    input: { after: string | null; limit: number },
+    options: { signal: AbortSignal },
+  ): Promise<{
+    items: { resource: ResourceSummary; position: string }[];
+    exhausted: boolean;
+  }>;
+};
+export type ResourceDiscoveryOptions = Omit<DiscoveryOptions, "source"> & {
+  source: ResourceSource;
+  /** Bind to the product's stable candidate source and filter revision. */
+  queryKey: string;
+};
+export type ResourceDiscovery = {
+  list(
+    actor: Principal,
+    options: Parameters<WorkspaceDiscovery["list"]>[1],
+  ): Promise<{
+    items: ResourceSummary[];
+    nextCursor: string | null;
+  }>;
+};
+
 export type Tenant = Readonly<{
+  resource(type: string, id: string): Resource;
+  createResourceDiscovery(
+    type: string,
+    permission: string,
+    options: ResourceDiscoveryOptions,
+  ): ResourceDiscovery;
   memberships?: Memberships;
   suspend?: LifecycleChange;
   resume?: LifecycleChange;
@@ -154,6 +193,7 @@ export async function createHeimdall(
   if (
     !options ||
     typeof options.policyVersion !== "string" ||
+    (options.resourceAccess !== undefined && typeof options.resourceAccess !== "function") ||
     !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(options.policyVersion) ||
     (options.identityFreshnessMs !== undefined &&
       (!Number.isSafeInteger(options.identityFreshnessMs) ||
@@ -171,6 +211,7 @@ export async function createHeimdall(
   )
     throw new HeimdallError("invalid_argument");
   // Capture all ports before the first await; caller mutation cannot redirect this runtime.
+  const resourceAccess = options.resourceAccess;
   const ready = storage.ready.bind(storage);
   const append = storage.appendAudit.bind(storage);
   if (storage.browser && options.sessionStorage) throw new HeimdallError("invalid_argument");
@@ -399,6 +440,53 @@ export async function createHeimdall(
             options.signal,
           );
         };
+        const knownResource = (type: string, permission: string) =>
+          typeof type === "string" &&
+          artifact.resources &&
+          Object.hasOwn(artifact.resources, type) &&
+          typeof permission === "string" &&
+          Object.hasOwn(artifact.resources[type]!.permissions, permission);
+        const checkResource = (
+          actor: Principal,
+          type: string,
+          resourceId: string,
+          permission: string,
+          signal: AbortSignal,
+          parent?: string,
+        ) => {
+          if (
+            !resourceAccess ||
+            !knownResource(type, permission) ||
+            typeof resourceId !== "string" ||
+            !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(resourceId)
+          )
+            return Promise.reject(new HeimdallError("invalid_argument"));
+          const ref = Object.freeze({ workspaceId: id, type, id: resourceId });
+          return authentication.checkPermission(
+            actor,
+            id,
+            `${type}.${permission}`,
+            config.openfga.modelId,
+            config.manifestVersion,
+            async (signal) => {
+              if (managed && !(await managed.allows(id, signal))) return false;
+              const active = await resourceAccess(ref, signal);
+              if (typeof active !== "boolean") throw new HeimdallError("unavailable");
+              if (!active) return false;
+              return model.checkResource(
+                encodeIdentity(actor.issuer, actor.subject),
+                id,
+                type,
+                resourceId,
+                permission,
+                signal,
+              );
+            },
+            signal,
+            parent,
+            { type: `resource_${type}`, id: resourceId },
+          );
+        };
         const memberships =
           operations &&
           workspace &&
@@ -504,6 +592,72 @@ export async function createHeimdall(
               options.signal,
             );
             return result;
+          },
+          resource(type: string, resourceId: string): Resource {
+            const can: Resource["can"] = (actor, permission, call) => {
+              if (!(call?.signal instanceof AbortSignal))
+                return Promise.reject(new HeimdallError("invalid_argument"));
+              return checkResource(actor, type, resourceId, permission, call.signal);
+            };
+            return Object.freeze({
+              can,
+              async require(actor: Principal, permission: string, call: { signal: AbortSignal }) {
+                if (!(await can(actor, permission, call))) throw new HeimdallError("forbidden");
+              },
+            });
+          },
+          createResourceDiscovery(
+            type: string,
+            permission: string,
+            options: ResourceDiscoveryOptions,
+          ) {
+            const query = options?.queryKey;
+            if (
+              !resourceAccess ||
+              !knownResource(type, permission) ||
+              typeof options?.source?.scan !== "function" ||
+              typeof query !== "string" ||
+              !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(query)
+            )
+              throw new HeimdallError("invalid_argument");
+            const scan = options.source.scan.bind(options.source);
+            return workspaceDiscovery(
+              {
+                ...options,
+                source: {
+                  async scan(input, call) {
+                    const page = await scan(input, call);
+                    if (!Array.isArray(page?.items) || page.items.length > input.limit)
+                      throw new HeimdallError("unavailable");
+                    return {
+                      exhausted: page.exhausted,
+                      items: page.items.map((item) => ({
+                        workspace: item?.resource,
+                        position: item?.position,
+                      })),
+                    };
+                  },
+                },
+              },
+              {
+                productId: config.productId,
+                environment: config.environment,
+                modelId: config.openfga.modelId,
+                manifestVersion: config.manifestVersion,
+              },
+              authentication,
+              model,
+              undefined,
+              {
+                workspaceId: id,
+                scope: [id, type, permission, query, config.manifestVersion].join(":"),
+                before: async (user, signal) =>
+                  (!managed || (await managed.allows(id, signal))) &&
+                  model.checkMembership(user, id, signal),
+                check: (actor, resourceId, signal, parent) =>
+                  checkResource(actor, type, resourceId, permission, signal, parent),
+              },
+            );
           },
           can,
           async require(actor: Principal, permission: string, options: { signal: AbortSignal }) {

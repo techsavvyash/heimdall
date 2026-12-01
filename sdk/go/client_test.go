@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/golang-jwt/jwt/v5"
@@ -52,6 +54,18 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	if json.Unmarshal(raw, &base) != nil {
 		t.Fatal("fixtures")
 	}
+	if failure == "resource" {
+		raw, err := os.ReadFile("../../contracts/fixtures/resource-model-v1.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fixtures []struct{ Manifest map[string]any }
+		if json.Unmarshal(raw, &fixtures) != nil {
+			t.Fatal("resource fixtures")
+		}
+		base.Manifest = fixtures[0].Manifest
+		base.Config["manifestVersion"] = base.Manifest["version"]
+	}
 	raw, e = os.ReadFile("../../contracts/fixtures/oidc-discovery.json")
 	if e != nil {
 		t.Fatal(e)
@@ -78,6 +92,13 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 		var bindings map[string]struct{ URL, StoreID, ModelID string }
 		if json.Unmarshal([]byte(os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA")), &bindings) != nil {
 			t.Fatal("invalid pinned OpenFGA scope")
+		}
+		pinned = bindings["go"]
+	}
+	if failure == "resource" && os.Getenv("HEIMDALL_TEST_RESOURCE_RUNTIME") != "" {
+		var bindings map[string]struct{ URL, StoreID, ModelID string }
+		if json.Unmarshal([]byte(os.Getenv("HEIMDALL_TEST_RESOURCE_RUNTIME")), &bindings) != nil {
+			t.Fatal("resource pinned scope")
 		}
 		pinned = bindings["go"]
 	}
@@ -237,11 +258,23 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 				Model       string `json:"authorization_model_id"`
 				Consistency string
 				Tuple       map[string]string `json:"tuple_key"`
+				Contextual  struct {
+					TupleKeys []map[string]string `json:"tuple_keys"`
+				} `json:"contextual_tuples"`
 			}
 			user := "user:" + base64.RawURLEncoding.EncodeToString([]byte(`["`+issuer+`","runtime-user"]`))
 			if json.NewDecoder(r.Body).Decode(&check) != nil || check.Model != "model-1" ||
 				check.Consistency != "HIGHER_CONSISTENCY" || check.Tuple["user"] != user || !slices.Contains([]string{"member", "p_0", "e_0", "e_1", "e_2", "e_3", "d_0", "d_1", "d_2", "d_3"}, check.Tuple["relation"]) {
 				w.WriteHeader(400)
+				return
+			}
+			if failure == "resource" && strings.HasPrefix(check.Tuple["object"], "resource_") {
+				digest := sha256.Sum256([]byte("acme:invoice-42"))
+				object := "resource_invoice:" + hex.EncodeToString(digest[:])
+				keys := check.Contextual.TupleKeys
+				_ = json.NewEncoder(w).Encode(map[string]any{"allowed": check.Tuple["object"] == object && check.Tuple["relation"] == "p_0" &&
+					len(keys) == 1 && keys[0]["object"] == object && keys[0]["user"] == "workspace:acme" && keys[0]["relation"] == "parent",
+				})
 				return
 			}
 			if check.Tuple["object"] == "workspace:outage" {
@@ -354,6 +387,148 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	}
 	return h
 }
+
+type resourceTestSource struct{}
+
+func (resourceTestSource) Scan(_ context.Context, options heimdall.ScanOptions) (heimdall.ResourceCandidatePage, error) {
+	id := "invoice-43"
+	if options.After != "" {
+		id = "invoice-42"
+	}
+	return heimdall.ResourceCandidatePage{
+		Items:     []heimdall.ResourceCandidate{{Resource: heimdall.ResourceSummary{ID: id, Name: id}, Position: id}},
+		Exhausted: options.After != "",
+	}, nil
+}
+
+func TestRuntimeResourceCheck(t *testing.T) {
+	h := setupRuntime(t, "resource")
+	ctx := context.Background()
+	if raw := os.Getenv("HEIMDALL_TEST_RESOURCE_RUNTIME"); raw != "" {
+		var pinned map[string]struct{ URL, StoreID, ModelID string }
+		if json.Unmarshal([]byte(raw), &pinned) != nil {
+			t.Fatal("resource pinned scope")
+		}
+		binding := pinned["go"]
+		cfg, err := configuration.Parse(h.config, h.manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user, err := contract.EncodeIdentity(cfg.Config().Issuer, "runtime-user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tuples := []map[string]string{}
+		for _, r := range []string{"member", cfg.Artifact().Roles["approver"].Assignment} {
+			tuples = append(tuples, map[string]string{"user": user, "relation": r, "object": "workspace:acme"})
+		}
+		payload, _ := json.Marshal(map[string]any{"authorization_model_id": binding.ModelID, "writes": map[string]any{"tuple_keys": tuples}})
+		endpoint := binding.URL + "/stores/" + binding.StoreID + "/write"
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA_KEY"))
+		req.Header.Set("Content-Type", "application/json")
+		response, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != 200 {
+			t.Fatalf("seed resource model: %d", response.StatusCode)
+		}
+		h.options.Storage.Environment = "onboarding-go-pinned"
+	}
+	active := true
+	auditAvailable := true
+	h.options.ResourceAccess = func(_ context.Context, ref heimdall.ResourceRef) (bool, error) {
+		return active && ref.WorkspaceID == "acme" && ref.ID == "invoice-42", nil
+	}
+	appendAudit := h.options.Storage.AppendAudit
+	h.options.Storage.AppendAudit = func(ctx context.Context, event map[string]any) (heimdall.AuditReceipt, error) {
+		if !auditAvailable && event["outcome"] == "allow" {
+			return heimdall.AuditReceipt{}, errors.New("audit unavailable")
+		}
+		return appendAudit(ctx, event)
+	}
+	client, err := heimdall.New(ctx, h.config, h.manifest, h.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := client.Tokens().Verify(ctx, h.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice := client.Tenant("acme").Resource("invoice", "invoice-42")
+	if err := invoice.Require(ctx, actor, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := client.Tenant("globex").Resource("invoice", "invoice-42").Can(ctx, actor, "approve"); allowed || err != nil {
+		t.Fatalf("cross-workspace result: %v %v", allowed, err)
+	}
+	if err := invoice.Require(ctx, nil, "approve"); !errors.Is(err, heimdall.ErrUnauthenticated) {
+		t.Fatalf("unverified caller: %v", err)
+	}
+	if err := invoice.Require(ctx, actor, "missing"); !errors.Is(err, heimdall.ErrInvalidArgument) {
+		t.Fatalf("undeclared permission: %v", err)
+	}
+	active = false
+	if err := invoice.Require(ctx, actor, "approve"); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatalf("inactive resource: %v", err)
+	}
+	var outcomes []string
+	for _, event := range h.events {
+		if event["action"] == "invoice.approve" {
+			target := event["target"].(map[string]any)
+			if target["type"] != "resource_invoice" || target["id"] != "invoice-42" {
+				t.Fatal("missing resource audit target")
+			}
+			outcomes = append(outcomes, event["outcome"].(string))
+		}
+	}
+	if !slices.Equal(outcomes, []string{"requested", "allow", "requested", "deny", "requested", "deny"}) {
+		t.Fatalf("audit: %v", outcomes)
+	}
+	active = true
+	options := heimdall.ResourceDiscoveryOptions{
+		Source: resourceTestSource{}, QueryKey: "open", ScanBudget: 1,
+		ActiveKeyID: "cursor", Keys: map[string][]byte{"cursor": bytes.Repeat([]byte{5}, 32)},
+	}
+	discover, err := client.Tenant("acme").NewResourceDiscovery("invoice", "approve", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := discover.List(ctx, actor, heimdall.WorkspaceListOptions{})
+	if err != nil || len(first.Items) != 0 || first.NextCursor == "" {
+		t.Fatalf("sparse page: %v %v", first, err)
+	}
+	next := heimdall.WorkspaceListOptions{Cursor: first.NextCursor}
+	second, err := discover.List(ctx, actor, next)
+	if err != nil || len(second.Items) != 1 || second.Items[0].ID != "invoice-42" || second.NextCursor != "" {
+		t.Fatalf("second page: %v %v", second, err)
+	}
+	wrong, err := client.Tenant("globex").NewResourceDiscovery("invoice", "approve", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wrong.List(ctx, actor, next); !errors.Is(err, heimdall.ErrInvalidArgument) {
+		t.Fatalf("cross-workspace cursor: %v", err)
+	}
+	options.QueryKey = "closed"
+	wrong, err = client.Tenant("acme").NewResourceDiscovery("invoice", "approve", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wrong.List(ctx, actor, next); !errors.Is(err, heimdall.ErrInvalidArgument) {
+		t.Fatalf("cross-query cursor: %v", err)
+	}
+	auditAvailable = false
+	if err := invoice.Require(ctx, actor, "approve"); !errors.Is(err, heimdall.ErrAuditUnavailable) {
+		t.Fatalf("audit failure: %v", err)
+	}
+}
+
 func TestRuntimeStartup(t *testing.T) {
 	raw, e := os.ReadFile("../../contracts/fixtures/runtime-startup.json")
 	if e != nil {

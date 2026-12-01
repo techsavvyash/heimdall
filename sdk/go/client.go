@@ -54,6 +54,7 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
+	ResourceAccess              ResourceAccess
 	TenantSSOPolicy             TenantSSOPolicySource
 	AuthorizeManagedExport      ManagedExportPolicy
 	AuthorizeWorkspaceCreation  WorkspaceCreationPolicy
@@ -100,6 +101,7 @@ type Client struct {
 	authentication     *auditflow.Authentication
 	createSessions     func(context.Context, SessionOptions) (Sessions, error)
 	tenantCheck        func(context.Context, string, *Principal, string) (bool, error)
+	resourceCheck      func(context.Context, ResourceRef, *Principal, string, string) (bool, error)
 	tenantRoles        func(context.Context, string, *Principal) ([]string, error)
 }
 
@@ -302,6 +304,32 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			}
 			return model.Check(ctx, user, tenant, permission)
 		})
+	}
+
+	if access := options.ResourceAccess; access != nil {
+		client.resourceCheck = func(ctx context.Context, target ResourceRef, actor *Principal, permission, parent string) (bool, error) {
+			if !model.ResourcePermission(target.Type, permission) {
+				return false, ErrInvalidArgument
+			}
+			return authentication.CheckResourcePermission(ctx, actor, target.WorkspaceID, "resource_"+target.Type, target.ID, target.Type+"."+permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, parent, func(ctx context.Context) (bool, error) {
+				if managed != nil {
+					allowed, err := managed.Allows(ctx, target.WorkspaceID)
+					if err != nil || !allowed {
+						return false, err
+					}
+				}
+				allowed, err := access(ctx, target)
+				if err != nil || !allowed {
+					return false, err
+				}
+				id := actor.Identity()
+				user, err := contract.EncodeIdentity(id.Issuer, id.Subject)
+				if err != nil {
+					return false, err
+				}
+				return model.CheckResource(ctx, user, target.WorkspaceID, target.Type, target.ID, permission)
+			})
+		}
 	}
 	roleNames := slices.Sorted(maps.Keys(deployment.Manifest().Roles))
 	client.tenantRoles = func(ctx context.Context, tenant string, actor *Principal) ([]string, error) {

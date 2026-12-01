@@ -15,6 +15,15 @@ func (a *Authentication) CheckPermission(ctx context.Context, principal *identit
 }
 
 func (a *Authentication) CheckLinkedPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, evaluate func(context.Context, string) (bool, error)) (bool, error) {
+	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, nil, evaluate)
+}
+
+func (a *Authentication) CheckResourcePermission(ctx context.Context, principal *identity.Principal, tenant, resourceType, resourceID, permission, model string, version int, parent string, evaluate func(context.Context) (bool, error)) (bool, error) {
+	target := map[string]any{"type": resourceType, "id": resourceID}
+	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, target, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
+}
+
+func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, evaluate func(context.Context, string) (bool, error)) (bool, error) {
 	if !a.Owns(principal) {
 		return false, contract.ErrUnauthenticated
 	}
@@ -36,6 +45,9 @@ func (a *Authentication) CheckLinkedPermission(ctx context.Context, principal *i
 	if tenant == "" {
 		event["tenantId"] = nil
 		event["target"] = map[string]any{"type": "product", "id": a.writer.product}
+	}
+	if target != nil {
+		event["target"] = target
 	}
 	allowed, err := a.writer.run(ctx, event, func(ctx context.Context, decisionID string) (bool, error) {
 		if err := a.verifier.CheckCurrent(ctx, principal); err != nil {

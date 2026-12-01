@@ -3,6 +3,8 @@ package modelbinding
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"io"
@@ -84,6 +86,24 @@ func userset(value any) (any, bool) {
 		}
 		node["computedUserset"] = computed
 	}
+	if child, exists := node["tupleToUserset"]; exists {
+		tuple, ok := cloneObject(child)
+		if !ok {
+			return nil, false
+		}
+		for _, name := range []string{"tupleset", "computedUserset"} {
+			part, ok := cloneObject(tuple[name])
+			if !ok {
+				return nil, false
+			}
+			if _, exists := part["object"]; !exists {
+				part["object"] = ""
+			}
+			tuple[name] = part
+		}
+		node["tupleToUserset"] = tuple
+	}
+
 	for _, name := range []string{"union", "intersection"} {
 		if value, exists := node[name]; exists {
 			operation, ok := cloneObject(value)
@@ -258,11 +278,34 @@ func (p *PinnedModel) CheckRole(ctx context.Context, user, workspace, role strin
 }
 
 func (p *PinnedModel) checkRelation(ctx context.Context, user, workspace, relation string) (bool, error) {
-	body, err := json.Marshal(map[string]any{
+	return p.checkObject(ctx, user, "workspace:"+workspace, relation, "")
+}
+
+func (p *PinnedModel) ResourcePermission(kind, permission string) bool {
+	_, ok := p.compiled.Resources[kind].Permissions[permission]
+	return ok
+}
+
+func (p *PinnedModel) CheckResource(ctx context.Context, user, workspace, kind, id, permission string) (bool, error) {
+	mapping := p.compiled.Resources[kind]
+	relation, ok := mapping.Permissions[permission]
+	if !ok {
+		return false, contract.ErrInvalidArgument
+	}
+	digest := sha256.Sum256([]byte(workspace + ":" + id))
+	return p.checkObject(ctx, user, mapping.Type+":"+hex.EncodeToString(digest[:]), relation, workspace)
+}
+
+func (p *PinnedModel) checkObject(ctx context.Context, user, object, relation, parent string) (bool, error) {
+	input := map[string]any{
 		"authorization_model_id": p.config.ModelID,
-		"tuple_key":              map[string]string{"user": user, "object": "workspace:" + workspace, "relation": relation},
+		"tuple_key":              map[string]string{"user": user, "object": object, "relation": relation},
 		"consistency":            "HIGHER_CONSISTENCY",
-	})
+	}
+	if parent != "" {
+		input["contextual_tuples"] = map[string]any{"tuple_keys": []map[string]string{{"user": "workspace:" + parent, "object": object, "relation": "parent"}}}
+	}
+	body, err := json.Marshal(input)
 	if err != nil {
 		return false, contract.ErrUnavailable
 	}

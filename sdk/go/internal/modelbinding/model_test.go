@@ -77,11 +77,15 @@ func TestLiveBinding(t *testing.T) {
 	if raw == "" {
 		t.Skip("live credentials absent")
 	}
-	var config struct{ URL, StoreID, ModelID, Name string }
+	var config struct{ URL, StoreID, ModelID, Name, Fixture, Profile string }
 	if e := json.Unmarshal([]byte(raw), &config); e != nil {
 		t.Fatal(e)
 	}
-	data, e := os.ReadFile("../../../../contracts/fixtures/tenant-model-v1.json")
+	fixturePath := "tenant-model-v1.json"
+	if config.Fixture == "resource" {
+		fixturePath = "resource-model-v1.json"
+	}
+	data, e := os.ReadFile("../../../../contracts/fixtures/" + fixturePath)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -106,6 +110,13 @@ func TestLiveBinding(t *testing.T) {
 		if e = json.Unmarshal(data, &base); e != nil {
 			t.Fatal(e)
 		}
+		if config.Profile == "loopback" {
+			base.Config["transportProfile"] = "loopback"
+			for key, client := range f.Manifest.Clients {
+				client.TransportProfile = "loopback"
+				f.Manifest.Clients[key] = client
+			}
+		}
 		base.Config["productId"] = f.Manifest.ProductID
 		base.Config["manifestVersion"] = f.Binding.ManifestVersion
 		base.Config["clientKey"] = f.Binding.ClientKey
@@ -118,7 +129,11 @@ func TestLiveBinding(t *testing.T) {
 		}
 		bound := deployment.Config()
 		binding := contract.Binding{ProductID: bound.ProductID, ManifestVersion: bound.ManifestVersion, ClientKey: bound.ClientKey, TransportProfile: bound.TransportProfile}
-		p, e := New(Config{bound.OpenFGA.URL, bound.OpenFGA.StoreID, bound.OpenFGA.ModelID, "production"}, deployment.Manifest(), binding, deployment.Artifact(), func(context.Context) (string, error) { return os.Getenv("HEIMDALL_PROBE_OPENFGA_KEY"), nil })
+		profile := bound.TransportProfile
+		if profile == "" {
+			profile = "production"
+		}
+		p, e := New(Config{bound.OpenFGA.URL, bound.OpenFGA.StoreID, bound.OpenFGA.ModelID, profile}, deployment.Manifest(), binding, deployment.Artifact(), func(context.Context) (string, error) { return os.Getenv("HEIMDALL_PROBE_OPENFGA_KEY"), nil })
 		if e != nil {
 			t.Fatal(e)
 		}

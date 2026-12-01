@@ -46,9 +46,11 @@ Start with [[system-design|the complete system-design specification]] for the fu
 
 ## Explorations
 
-The following page preserves earlier alternatives. The selected scope now lives in [[design/built-in-adapters]].
+These pages are proposals or historical alternatives. The selected adapter scope lives in [[design/built-in-adapters]].
 
 - [[explorations/built-in-adapters|SDKs with built-in persistence adapters]] compares simpler sessions, workspace discovery and onboarding with the core SDK approach, including TypeScript and Go examples.
+
+- [[explorations/resource-authorization|Product-defined resource authorization]] proposes reusable resource, relation, grant and discovery primitives, illustrated with two independent products.
 
 ## Reading the diagrams
 

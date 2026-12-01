@@ -2,6 +2,13 @@ export { createHeimdall } from "./runtime.js";
 export type {
   Heimdall,
   Tenant,
+  Resource,
+  ResourceAccess,
+  ResourceRef,
+  ResourceDiscovery,
+  ResourceDiscoveryOptions,
+  ResourceSource,
+  ResourceSummary,
   RuntimeOptions,
   ManagedExportPolicy,
   ManagedExportRequest,

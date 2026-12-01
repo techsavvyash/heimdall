@@ -7,7 +7,10 @@ it.skipIf(!process.env.HEIMDALL_TEST_MODEL_BINDING)("verifies the live pinned mo
   const config = JSON.parse(process.env.HEIMDALL_TEST_MODEL_BINDING!);
   const cases = JSON.parse(
     readFileSync(
-      new URL("../../../contracts/fixtures/tenant-model-v1.json", import.meta.url),
+      new URL(
+        `../../../contracts/fixtures/${config.fixture === "resource" ? "resource" : "tenant"}-model-v1.json`,
+        import.meta.url,
+      ),
       "utf8",
     ),
   ) as {
@@ -26,12 +29,25 @@ it.skipIf(!process.env.HEIMDALL_TEST_MODEL_BINDING)("verifies the live pinned mo
   const deployment = parseDeployment(
     JSON.stringify({
       ...base,
+      ...(config.profile === "loopback" ? { transportProfile: "loopback" } : {}),
       productId: fixture.manifest.productId,
       manifestVersion: fixture.binding.manifestVersion,
       clientKey: fixture.binding.clientKey,
       openfga: { url: config.url, storeId: config.storeId, modelId: config.modelId },
     }),
-    JSON.stringify(fixture.manifest),
+    JSON.stringify(
+      config.profile === "loopback"
+        ? {
+            ...fixture.manifest,
+            clients: Object.fromEntries(
+              Object.entries(fixture.manifest.clients).map(([key, client]) => [
+                key,
+                { ...client, transportProfile: "loopback" },
+              ]),
+            ),
+          }
+        : fixture.manifest,
+    ),
   );
   const model = new PinnedModel(
     { ...deployment.config.openfga, profile: deployment.config.transportProfile ?? "production" },

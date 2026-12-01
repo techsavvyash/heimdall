@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProviderThrottled } from "./provider-backoff.js";
 import { bounded } from "./audited-decision.js";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +17,14 @@ function userset(value: unknown): unknown {
   const result = { ...node };
   if ("computedUserset" in node)
     result.computedUserset = { object: "", ...object(node.computedUserset) };
+  if ("tupleToUserset" in node) {
+    const value = object(node.tupleToUserset);
+    result.tupleToUserset = {
+      ...value,
+      tupleset: { object: "", ...object(value.tupleset) },
+      computedUserset: { object: "", ...object(value.computedUserset) },
+    };
+  }
   for (const operation of ["union", "intersection"]) {
     if (operation in node) {
       const operationNode = object(node[operation]);
@@ -248,20 +257,44 @@ export class PinnedModel {
       ...(deletes.length ? { deletes: { tuple_keys: tupleKeys(deletes) } } : {}),
     });
   }
-  private async checkRelation(
+  checkResource(
     user: string,
     workspace: string,
+    kind: string,
+    id: string,
+    permission: string,
+    signal: AbortSignal,
+  ) {
+    const resources = this.compiled.resources;
+    const mapping = resources && Object.hasOwn(resources, kind) ? resources[kind] : undefined;
+    if (!mapping || !Object.hasOwn(mapping.permissions, permission))
+      throw new HeimdallError("invalid_argument");
+    const object = `${mapping.type}:${createHash("sha256").update(`${workspace}:${id}`).digest("hex")}`;
+    return this.checkObject(user, object, mapping.permissions[permission]!, signal, workspace);
+  }
+
+  private checkRelation(user: string, workspace: string, relation: string, signal: AbortSignal) {
+    return this.checkObject(user, "workspace:" + workspace, relation, signal);
+  }
+
+  private async checkObject(
+    user: string,
+    object: string,
     relation: string,
     signal: AbortSignal,
+    parent?: string,
   ) {
     const result = await this.request("/check", signal, {
       authorization_model_id: this.config.modelId,
-      tuple_key: {
-        user,
-        object: "workspace:" + workspace,
-        relation,
-      },
+      tuple_key: { user, object, relation },
       consistency: "HIGHER_CONSISTENCY",
+      ...(parent
+        ? {
+            contextual_tuples: {
+              tuple_keys: [{ user: "workspace:" + parent, object, relation: "parent" }],
+            },
+          }
+        : {}),
     });
     if (typeof result.allowed !== "boolean") throw new HeimdallError("unavailable");
     return result.allowed;

@@ -4,6 +4,7 @@ import {
   recoverWorkspaceCreation,
 } from "../src/provisioning/index.js";
 import { Pool } from "pg";
+import { createHash } from "node:crypto";
 import {
   createDirectoryCleanup,
   createDirectoryEnrollment,
@@ -33,13 +34,19 @@ afterEach(() => {
 function setup(failure = "", environment = "production") {
   vi.spyOn(Date, "now").mockReturnValue(token.now);
   const config = { ...base.config, environment, issuer: token.issuer, audience: token.audience };
-  const pinned = environment === "onboarding-ts" && process.env.HEIMDALL_TEST_PINNED_OPENFGA;
+  const resourceRuntime = failure === "resource" && process.env.HEIMDALL_TEST_RESOURCE_RUNTIME;
+  const pinned =
+    resourceRuntime ||
+    (environment === "onboarding-ts" && process.env.HEIMDALL_TEST_PINNED_OPENFGA);
   if (pinned) {
     config.environment += "-pinned";
     config.openfga = JSON.parse(pinned).ts;
     config.transportProfile = "loopback";
   }
-  const manifest = structuredClone(base.manifest);
+  const manifest = structuredClone(
+    failure === "resource" ? read("resource-model-v1.json")[0].manifest : base.manifest,
+  );
+  config.manifestVersion = manifest.version;
   if (pinned)
     manifest.clients.web = {
       redirectUris: ["http://127.0.0.1:9090/callback"],
@@ -227,6 +234,9 @@ function setup(failure = "", environment = "production") {
               ).toString("base64url") ||
           ![
             "member",
+            ...(failure === "resource"
+              ? Object.values(artifact.resources!.invoice!.permissions)
+              : []),
             artifact.permissions["invoice.approve"],
             ...Object.values(artifact.roles).flatMap((r) => [r.effective, r.delegate]),
           ].includes(check.tuple_key.relation)
@@ -234,6 +244,18 @@ function setup(failure = "", environment = "production") {
           return new Response(null, { status: 400 });
         if (check.tuple_key.object === "workspace:outage")
           return new Response(null, { status: 503 });
+        if (failure === "resource" && check.tuple_key.object.startsWith("resource_")) {
+          const expected = `resource_invoice:${createHash("sha256").update("acme:invoice-42").digest("hex")}`;
+          return Response.json({
+            allowed:
+              check.tuple_key.object === expected &&
+              check.tuple_key.relation === artifact.resources!.invoice!.permissions.approve &&
+              check.contextual_tuples?.tuple_keys.length === 1 &&
+              check.contextual_tuples.tuple_keys[0].object === expected &&
+              check.contextual_tuples.tuple_keys[0].user === "workspace:acme" &&
+              check.contextual_tuples.tuple_keys[0].relation === "parent",
+          });
+        }
         const subjectTuples = tuples.filter(
           (tuple) => tuple.object === check.tuple_key.object && tuple.user === check.tuple_key.user,
         );
@@ -265,7 +287,7 @@ function setup(failure = "", environment = "production") {
       return Response.json(status.user);
     }),
   );
-  return { config, manifest, options, events, order, fga };
+  return { config, manifest, options, events, order, fga, realFetch, artifact, resourceRuntime };
 }
 test.each(cases)("public runtime startup $name", async (c) => {
   const s = setup(c.failure);
@@ -307,6 +329,113 @@ test("public bearer verification requires audit and preserves captured ports", a
   expect(s.events.map((e) => e.outcome)).toEqual(["succeeded"]);
   await expect(runtime.tokens.verify("invalid", { signal })).rejects.toThrow("unauthenticated");
   expect(s.events.map((e) => e.outcome)).toEqual(["succeeded", "deny"]);
+});
+test("typed resource checks bind scope and durably audit the resource", async () => {
+  const s = setup("resource");
+  if (s.resourceRuntime) {
+    s.options.storage.environment = s.config.environment;
+    const user = encodeIdentity(token.issuer, token.subject);
+    const response = await s.realFetch(
+      `${s.config.openfga.url}/stores/${s.config.openfga.storeId}/write`,
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + process.env.HEIMDALL_TEST_PINNED_OPENFGA_KEY,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          authorization_model_id: s.config.openfga.modelId,
+          writes: {
+            tuple_keys: ["member", s.artifact.roles.approver!.assignment].map((relation) => ({
+              user,
+              relation,
+              object: "workspace:acme",
+            })),
+          },
+        }),
+      },
+    );
+    await response.body?.cancel();
+    if (response.status !== 200) throw new Error(`seed resource model: ${response.status}`);
+  }
+  const signal = new AbortController().signal;
+  let active = true;
+  let auditAvailable = true;
+  s.options.resourceAccess = async (ref) =>
+    active && ref.workspaceId === "acme" && ref.id === "invoice-42";
+  const append = s.options.storage.appendAudit;
+  s.options.storage.appendAudit = async (...args) => {
+    if (!auditAvailable && args[0].outcome === "allow") throw new Error("audit unavailable");
+    return append(...args);
+  };
+  const runtime = await createHeimdall(
+    JSON.stringify(s.config),
+    JSON.stringify(s.manifest),
+    s.options,
+    { signal },
+  );
+  const actor = await runtime.tokens.verify(raw, { signal });
+  const invoice = runtime.tenant("acme").resource("invoice", "invoice-42");
+  expect(await invoice.can(actor, "approve", { signal })).toBe(true);
+  expect(
+    await runtime
+      .tenant("globex")
+      .resource("invoice", "invoice-42")
+      .can(actor, "approve", { signal }),
+  ).toBe(false);
+  await expect(invoice.require({ ...actor }, "approve", { signal })).rejects.toThrow(
+    "unauthenticated",
+  );
+  await expect(invoice.require(actor, "missing", { signal })).rejects.toThrow("invalid_argument");
+  active = false;
+  await expect(invoice.require(actor, "approve", { signal })).rejects.toThrow("forbidden");
+  expect(
+    s.events
+      .filter((e) => e.action === "invoice.approve")
+      .map((e) => [e.target, e.outcome, e.tenantId]),
+  ).toEqual([
+    [{ type: "resource_invoice", id: "invoice-42" }, "requested", "acme"],
+    [{ type: "resource_invoice", id: "invoice-42" }, "allow", "acme"],
+    [{ type: "resource_invoice", id: "invoice-42" }, "requested", "globex"],
+    [{ type: "resource_invoice", id: "invoice-42" }, "deny", "globex"],
+    [{ type: "resource_invoice", id: "invoice-42" }, "requested", "acme"],
+    [{ type: "resource_invoice", id: "invoice-42" }, "deny", "acme"],
+  ]);
+  active = true;
+  const options = {
+    queryKey: "open",
+    scanBudget: 1,
+    activeKeyId: "cursor",
+    keys: { cursor: Buffer.alloc(32, 5) },
+    source: {
+      async scan({ after }: { after: string | null }) {
+        const id = after ? "invoice-42" : "invoice-43";
+        return { items: [{ resource: { id, name: id }, position: id }], exhausted: !!after };
+      },
+    },
+  };
+  const discover = runtime.tenant("acme").createResourceDiscovery("invoice", "approve", options);
+  const first = await discover.list(actor, { signal });
+  expect(first.items).toEqual([]);
+  expect(first.nextCursor).toBeTruthy();
+  await expect(discover.list(actor, { signal, cursor: first.nextCursor! })).resolves.toEqual({
+    items: [{ id: "invoice-42", name: "invoice-42" }],
+    nextCursor: null,
+  });
+  await expect(
+    runtime
+      .tenant("acme")
+      .createResourceDiscovery("invoice", "approve", { ...options, queryKey: "closed" })
+      .list(actor, { signal, cursor: first.nextCursor! }),
+  ).rejects.toThrow("invalid_argument");
+  await expect(
+    runtime
+      .tenant("globex")
+      .createResourceDiscovery("invoice", "approve", options)
+      .list(actor, { signal, cursor: first.nextCursor! }),
+  ).rejects.toThrow("invalid_argument");
+  auditAvailable = false;
+  await expect(invoice.require(actor, "approve", { signal })).rejects.toThrow("audit_unavailable");
 });
 test("public runtime bounds nonsettling readiness and rejects absent audit", async () => {
   const s = setup();
