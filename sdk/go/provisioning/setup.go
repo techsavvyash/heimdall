@@ -22,6 +22,7 @@ import (
 type ProductSetupPlan struct {
 	ProductID, Environment, Issuer, OrganizationID, ProjectName, OpenFGAURL, TransportProfile string
 	ExistingProjectID, ExistingStoreID, ExistingModelID                                       string
+	OpenFGAPrivateHTTPOrigin                                                                  string
 	ExistingApplications                                                                      map[string]string
 }
 
@@ -49,10 +50,11 @@ func SetupProduct(ctx context.Context, db *sql.DB, plan ProductSetupPlan, manife
 		(len(plan.ExistingApplications) > 0 && plan.ExistingProjectID == "") {
 		return nil, invalid
 	}
+	if contract.ValidateEndpoint(plan.Issuer, profile) != nil ||
+		contract.ValidateOpenFGAEndpoint(plan.OpenFGAURL, profile, plan.OpenFGAPrivateHTTPOrigin) != nil {
+		return nil, invalid
+	}
 	for _, endpoint := range []string{plan.Issuer, plan.OpenFGAURL} {
-		if contract.ValidateEndpoint(endpoint, profile) != nil {
-			return nil, invalid
-		}
 		u, err := url.Parse(endpoint)
 		if err != nil || (u.Path != "" && u.Path != "/") {
 			return nil, invalid
@@ -80,6 +82,7 @@ func SetupProduct(ctx context.Context, db *sql.DB, plan ProductSetupPlan, manife
 		Issuer: plan.Issuer, Audience: "pending", ClientID: "pending", ZitadelProjectID: "pending", ClientKey: clients[0],
 		ManifestVersion: int(raw.Version), TransportProfile: profile}
 	seed.OpenFGA.URL, seed.OpenFGA.StoreID, seed.OpenFGA.ModelID = plan.OpenFGAURL, "pending", "pending"
+	seed.OpenFGA.PrivateHTTPOrigin = plan.OpenFGAPrivateHTTPOrigin
 	encoded, err := json.Marshal(seed)
 	if err != nil {
 		return nil, invalid
@@ -115,9 +118,13 @@ func SetupProduct(ctx context.Context, db *sql.DB, plan ProductSetupPlan, manife
 	var fingerprint strings.Builder
 	encoder := json.NewEncoder(&fingerprint)
 	encoder.SetEscapeHTML(false)
-	err = encoder.Encode([]any{"heimdall.setup.v1", plan.ProductID, plan.Environment, plan.Issuer, plan.OrganizationID,
+	fields := []any{"heimdall.setup.v1", plan.ProductID, plan.Environment, plan.Issuer, plan.OrganizationID,
 		plan.ProjectName, plan.OpenFGAURL, profile, fmt.Sprintf("%x", sha256.Sum256(manifestJSON)),
-		plan.ExistingProjectID, plan.ExistingStoreID, plan.ExistingModelID, applications})
+		plan.ExistingProjectID, plan.ExistingStoreID, plan.ExistingModelID, applications}
+	if plan.OpenFGAPrivateHTTPOrigin != "" {
+		fields = append(fields, plan.OpenFGAPrivateHTTPOrigin)
+	}
+	err = encoder.Encode(fields)
 	if err != nil {
 		return nil, invalid
 	}

@@ -3,9 +3,7 @@ package provisioning
 import (
 	"context"
 	"database/sql"
-	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/configuration"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
@@ -47,7 +45,7 @@ func provisionOpenFGA(ctx context.Context, db *sql.DB, o openFGAOptions) (modelb
 			return empty, contract.ErrInvalidArgument
 		}
 	}
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := modelbinding.HTTPClient(cfg.OpenFGA.PrivateHTTPOrigin != "")
 	claim := func(ordinal int, recover string) (postgres.SetupStep, error) {
 		if recover != "" {
 			if err := postgres.RequireSetupDispatch(ctx, db, o.scope, ordinal); err != nil {
@@ -102,7 +100,7 @@ func provisionOpenFGA(ctx context.Context, db *sql.DB, o openFGAOptions) (modelb
 	if err != nil {
 		return empty, err
 	}
-	binding := modelbinding.Config{URL: base, StoreID: storeID, ModelID: modelID, Profile: profile}
+	binding := modelbinding.Config{URL: base, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: storeID, ModelID: modelID, Profile: profile}
 	pinned, err := modelbinding.New(binding, manifest, contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile}, artifact, func(context.Context) (string, error) { return o.token, nil })
 	if err != nil {
 		return empty, err

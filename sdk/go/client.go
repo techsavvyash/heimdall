@@ -197,7 +197,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if metadata.IntrospectionEndpoint != strings.TrimSuffix(cfg.Issuer, "/")+"/oauth/v2/introspect" {
 		return nil, ErrUnavailable
 	}
-	model, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, StoreID: cfg.OpenFGA.StoreID, ModelID: cfg.OpenFGA.ModelID, Profile: profile}, deployment.Manifest(), contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile}, deployment.Artifact(), options.Credentials.OpenFGAKey)
+	model, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: cfg.OpenFGA.StoreID, ModelID: cfg.OpenFGA.ModelID, Profile: profile}, deployment.Manifest(), contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile}, deployment.Artifact(), options.Credentials.OpenFGAKey)
 	if err != nil {
 		return nil, err
 	}

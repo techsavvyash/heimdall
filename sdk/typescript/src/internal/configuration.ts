@@ -1,5 +1,5 @@
 import { compileTenantModel } from "./tenant-model.js";
-import { validateEndpoint, validClientId } from "./endpoints.js";
+import { validateEndpoint, validateOpenFGAEndpoint, validClientId } from "./endpoints.js";
 import { HeimdallError } from "./errors.js";
 
 type Obj = Record<string, unknown>;
@@ -69,7 +69,7 @@ type DeploymentConfig = {
   zitadelProjectId: string;
   clientKey: string;
   manifestVersion: number;
-  openfga: { url: string; storeId: string; modelId: string };
+  openfga: { url: string; storeId: string; modelId: string; privateHttpOrigin?: string };
   transportProfile?: "production" | "loopback";
 };
 export function validateDeploymentShape(value: unknown): void {
@@ -97,8 +97,11 @@ export function validateDeploymentShape(value: unknown): void {
   version(c.manifestVersion);
   const p = profile(c);
   validateEndpoint(string(c.issuer, 2048), p);
-  const f = fields(c.openfga, ["url", "storeId", "modelId"]);
-  validateEndpoint(string(f.url, 2048), p);
+  const f = fields(c.openfga, ["url", "storeId", "modelId"], ["privateHttpOrigin"]);
+  const origin = Object.hasOwn(f, "privateHttpOrigin")
+    ? string(f.privateHttpOrigin, 2048)
+    : undefined;
+  validateOpenFGAEndpoint(string(f.url, 2048), p, origin);
   string(f.storeId, 128, token);
   string(f.modelId, 128, token);
 }

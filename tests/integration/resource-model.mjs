@@ -8,7 +8,11 @@ const key = process.env.HEIMDALL_PROBE_OPENFGA_KEY;
 const endpoint = url && new URL(url);
 assert(key && endpoint?.origin === url);
 const loopback = endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1";
-assert(loopback || endpoint.protocol === "https:");
+const privateHttpOrigin = process.env.HEIMDALL_PROBE_OPENFGA_PRIVATE_HTTP_ORIGIN;
+assert(loopback || endpoint.protocol === "https:" || privateHttpOrigin === url);
+assert(
+  privateHttpOrigin === undefined || (privateHttpOrigin === url && endpoint.protocol === "http:"),
+);
 const fixtures = JSON.parse(
   readFileSync(new URL("../../contracts/fixtures/resource-model-v1.json", import.meta.url), "utf8"),
 );
@@ -42,7 +46,8 @@ const results = await Promise.allSettled(
           modelId,
           name: fixture.name,
           fixture: "resource",
-          ...(loopback ? { profile: "loopback" } : {}),
+          ...(loopback && !privateHttpOrigin ? { profile: "loopback" } : {}),
+          ...(privateHttpOrigin ? { privateHttpOrigin } : {}),
         }),
       };
       for (const [command, args, cwd] of [
@@ -62,7 +67,12 @@ const results = await Promise.allSettled(
       }
 
       if (fixture.name === "ledger-resources") {
-        const remote = { url, storeId: store.id, modelId };
+        const remote = {
+          url,
+          storeId: store.id,
+          modelId,
+          ...(privateHttpOrigin ? { privateHttpOrigin } : {}),
+        };
         const runtimeEnv = {
           ...env,
           HEIMDALL_TEST_RESOURCE_RUNTIME: JSON.stringify({ ts: remote, go: remote }),

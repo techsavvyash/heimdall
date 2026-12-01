@@ -33,7 +33,12 @@ it.skipIf(!process.env.HEIMDALL_TEST_MODEL_BINDING)("verifies the live pinned mo
       productId: fixture.manifest.productId,
       manifestVersion: fixture.binding.manifestVersion,
       clientKey: fixture.binding.clientKey,
-      openfga: { url: config.url, storeId: config.storeId, modelId: config.modelId },
+      openfga: {
+        url: config.url,
+        storeId: config.storeId,
+        modelId: config.modelId,
+        ...(config.privateHttpOrigin ? { privateHttpOrigin: config.privateHttpOrigin } : {}),
+      },
     }),
     JSON.stringify(
       config.profile === "loopback"

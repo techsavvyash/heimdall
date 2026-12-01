@@ -87,16 +87,16 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	var issuer string
 	var model map[string]any
 	var ownerRelation, ownerEffective string
-	var pinned struct{ URL, StoreID, ModelID string }
+	var pinned struct{ URL, StoreID, ModelID, PrivateHTTPOrigin string }
 	if len(environment) > 0 && environment[0] == "onboarding-go" && os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA") != "" {
-		var bindings map[string]struct{ URL, StoreID, ModelID string }
+		var bindings map[string]struct{ URL, StoreID, ModelID, PrivateHTTPOrigin string }
 		if json.Unmarshal([]byte(os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA")), &bindings) != nil {
 			t.Fatal("invalid pinned OpenFGA scope")
 		}
 		pinned = bindings["go"]
 	}
 	if failure == "resource" && os.Getenv("HEIMDALL_TEST_RESOURCE_RUNTIME") != "" {
-		var bindings map[string]struct{ URL, StoreID, ModelID string }
+		var bindings map[string]struct{ URL, StoreID, ModelID, PrivateHTTPOrigin string }
 		if json.Unmarshal([]byte(os.Getenv("HEIMDALL_TEST_RESOURCE_RUNTIME")), &bindings) != nil {
 			t.Fatal("resource pinned scope")
 		}
@@ -330,6 +330,10 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 		base.Config["environment"] = "onboarding-go-pinned"
 		base.Config["openfga"].(map[string]any)["storeId"] = pinned.StoreID
 		base.Config["openfga"].(map[string]any)["modelId"] = pinned.ModelID
+		if pinned.PrivateHTTPOrigin != "" {
+			// The Go test's loopback server forwards provider requests to the pinned service.
+			base.Config["openfga"].(map[string]any)["privateHttpOrigin"] = issuer
+		}
 	}
 	h.config, _ = json.Marshal(base.Config)
 	h.manifest, _ = json.Marshal(base.Manifest)

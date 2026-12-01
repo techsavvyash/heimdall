@@ -3,7 +3,7 @@ import { HeimdallError, checkCancellation } from "../internal/errors.js";
 import { encodeIdentity } from "../internal/identity-encoding.js";
 import { PinnedModel } from "../internal/model-binding.js";
 import { bounded, known } from "../internal/audited-decision.js";
-import { providerId, providerRequest } from "./provider-request.js";
+import { openFGAProviderRequest, providerId } from "./provider-request.js";
 
 export type TenantOwnerInput = {
   operationId: string;
@@ -36,9 +36,15 @@ export async function ensureTenantOwner(
   const { url, storeId, modelId } = config.openfga;
   const profile = config.transportProfile ?? "production";
   const operation = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-  const call = providerRequest(url, token, profile, operation);
+  const call = openFGAProviderRequest(
+    url,
+    token,
+    profile,
+    operation,
+    config.openfga.privateHttpOrigin,
+  );
   const verified = await new PinnedModel(
-    { url, storeId, modelId, profile },
+    { ...config.openfga, profile },
     manifest,
     config,
     artifact,

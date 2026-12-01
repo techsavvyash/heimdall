@@ -138,7 +138,7 @@ func recoverOperation(ctx context.Context, db *sql.DB, configJSON, manifestJSON 
 			profile = "production"
 		}
 		manifest := d.Manifest()
-		model, modelErr := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, StoreID: binding.StoreID, ModelID: binding.ModelID, Profile: profile},
+		model, modelErr := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: binding.StoreID, ModelID: binding.ModelID, Profile: profile},
 			manifest, contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile},
 			d.Artifact(), func(context.Context) (string, error) { return options.RecoveryToken, nil })
 		err = modelErr

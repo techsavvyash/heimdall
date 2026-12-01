@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-type Config struct{ URL, StoreID, ModelID, Profile string }
+type Config struct{ URL, StoreID, ModelID, Profile, PrivateHTTPOrigin string }
 type PinnedModel struct {
 	config     Config
 	compiled   contract.TenantModel
@@ -47,7 +47,7 @@ var credentialValue = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
 // New requires manifest and binding to have passed structural schema validation.
 func New(config Config, manifest contract.Manifest, binding contract.Binding, artifact contract.TenantModel, credential func(context.Context) (string, error)) (*PinnedModel, error) {
-	if contract.ValidateEndpoint(config.URL, config.Profile) != nil || !identifier.MatchString(config.StoreID) || !identifier.MatchString(config.ModelID) || credential == nil {
+	if contract.ValidateOpenFGAEndpoint(config.URL, config.Profile, config.PrivateHTTPOrigin) != nil || !identifier.MatchString(config.StoreID) || !identifier.MatchString(config.ModelID) || credential == nil {
 		return nil, contract.ErrInvalidArgument
 	}
 	compiled, e := contract.CompileTenantModel(manifest, binding)
@@ -58,8 +58,20 @@ func New(config Config, manifest contract.Manifest, binding contract.Binding, ar
 	if e != nil || len(raw) > 1048576 {
 		return nil, contract.ErrInvalidArgument
 	}
-	return &PinnedModel{config, compiled, credential, &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &PinnedModel{config, compiled, credential, HTTPClient(config.PrivateHTTPOrigin != "")}, nil
 }
+
+var privateTransport = &http.Transport{MaxIdleConns: 32, IdleConnTimeout: 90 * time.Second}
+
+// HTTPClient bypasses environment proxies for an already validated private origin.
+func HTTPClient(privateHTTP bool) *http.Client {
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if privateHTTP {
+		client.Transport = privateTransport
+	}
+	return client
+}
+
 func cloneObject(value any) (map[string]any, bool) {
 	original, ok := value.(map[string]any)
 	if !ok {

@@ -3,10 +3,17 @@ import { ProviderThrottled } from "./provider-backoff.js";
 import { bounded } from "./audited-decision.js";
 import { isDeepStrictEqual } from "node:util";
 import { compileTenantModel } from "./tenant-model.js";
-import { validateEndpoint } from "./endpoints.js";
+import { openFGAHTTP } from "./openfga-http.js";
+import { validateOpenFGAEndpoint } from "./endpoints.js";
 import { HeimdallError, checkCancellation } from "./errors.js";
 type Compiled = ReturnType<typeof compileTenantModel>;
-type Config = { url: string; storeId: string; modelId: string; profile: "production" | "loopback" };
+type Config = {
+  url: string;
+  storeId: string;
+  modelId: string;
+  profile: "production" | "loopback";
+  privateHttpOrigin?: string;
+};
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
@@ -105,7 +112,7 @@ export class PinnedModel {
     private readonly credential: (signal: AbortSignal) => Promise<string>,
   ) {
     try {
-      validateEndpoint(config.url, config.profile);
+      validateOpenFGAEndpoint(config.url, config.profile, config.privateHttpOrigin);
       if (
         ![config.storeId, config.modelId].every(
           (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v),
@@ -311,14 +318,14 @@ export class PinnedModel {
       if (typeof key !== "string" || !/^[\x21-\x7e]{1,8192}$/.test(key)) throw new Error();
       const headers = new Headers({ authorization: `Bearer ${key}` });
       if (body) headers.set("content-type", "application/json");
-      const response = await fetch(
+      const response = await openFGAHTTP(
         `${this.config.url.replace(/\/$/, "")}/stores/${this.config.storeId}${path}`,
         {
           headers,
-          redirect: "error",
           signal,
           ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
         },
+        this.config.privateHttpOrigin !== undefined,
       );
       if (response.status !== 200 || !response.body) {
         await response.body?.cancel();

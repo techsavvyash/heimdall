@@ -1,5 +1,6 @@
 import { ProviderThrottled } from "../internal/provider-backoff.js";
-import { validateEndpoint } from "../internal/endpoints.js";
+import { openFGAHTTP } from "../internal/openfga-http.js";
+import { validateEndpoint, validateOpenFGAEndpoint } from "../internal/endpoints.js";
 import { checkCancellation, HeimdallError } from "../internal/errors.js";
 
 export const providerId = (value: unknown): value is string =>
@@ -13,6 +14,27 @@ export function providerRequest(
   headers: Record<string, string> = {},
 ) {
   validateEndpoint(base, profile);
+  return requestProvider(base, token, signal, headers, false);
+}
+
+export function openFGAProviderRequest(
+  base: string,
+  token: string,
+  profile: "production" | "loopback",
+  signal: AbortSignal,
+  privateHttpOrigin?: string,
+) {
+  validateOpenFGAEndpoint(base, profile, privateHttpOrigin);
+  return requestProvider(base, token, signal, {}, privateHttpOrigin !== undefined);
+}
+
+function requestProvider(
+  base: string,
+  token: string,
+  signal: AbortSignal,
+  headers: Record<string, string>,
+  privateHttp: boolean,
+) {
   if (
     new URL(base).pathname !== "/" ||
     typeof token !== "string" ||
@@ -23,17 +45,20 @@ export function providerRequest(
     const operation = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
     checkCancellation(operation);
     try {
-      const response = await fetch(base.replace(/\/$/, "") + path, {
-        method: body === undefined ? "GET" : "POST",
-        redirect: "error",
-        signal: operation,
-        headers: {
-          "content-type": "application/json",
-          ...headers,
-          authorization: "Bearer " + token,
+      const response = await openFGAHTTP(
+        base.replace(/\/$/, "") + path,
+        {
+          method: body === undefined ? "GET" : "POST",
+          signal: operation,
+          headers: {
+            "content-type": "application/json",
+            ...headers,
+            authorization: "Bearer " + token,
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+        privateHttp,
+      );
       if (!response.ok) {
         await response.body?.cancel();
         if (response.status === 429)

@@ -104,10 +104,21 @@ func ValidateDeploymentShape(value any) error {
 	if !ok || !text(c["audience"], 2048, nil) || !version(c["manifestVersion"]) || !endpoint(c["issuer"], p) {
 		return contract.ErrInvalidArgument
 	}
-	f, ok := fields(c["openfga"], []string{"url", "storeId", "modelId"}, nil)
-	if !ok || !endpoint(f["url"], p) || !text(f["storeId"], 128, token) || !text(f["modelId"], 128, token) {
+	f, ok := fields(c["openfga"], []string{"url", "storeId", "modelId"}, []string{"privateHttpOrigin"})
+	if !ok || !text(f["url"], 2048, nil) || !text(f["storeId"], 128, token) || !text(f["modelId"], 128, token) {
 		return contract.ErrInvalidArgument
 	}
+	origin := ""
+	if raw, exists := f["privateHttpOrigin"]; exists {
+		if !text(raw, 2048, nil) {
+			return contract.ErrInvalidArgument
+		}
+		origin = raw.(string)
+	}
+	if contract.ValidateOpenFGAEndpoint(f["url"].(string), p, origin) != nil {
+		return contract.ErrInvalidArgument
+	}
+
 	return nil
 }
 func ValidateManifestShape(value any) error {
@@ -218,9 +229,10 @@ type Config struct {
 	ClientKey        string `json:"clientKey"`
 	ManifestVersion  int    `json:"manifestVersion"`
 	OpenFGA          struct {
-		URL     string `json:"url"`
-		StoreID string `json:"storeId"`
-		ModelID string `json:"modelId"`
+		URL               string `json:"url"`
+		StoreID           string `json:"storeId"`
+		ModelID           string `json:"modelId"`
+		PrivateHTTPOrigin string `json:"privateHttpOrigin,omitempty"`
 	} `json:"openfga"`
 	TransportProfile string `json:"transportProfile,omitempty"`
 }

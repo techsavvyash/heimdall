@@ -5,7 +5,7 @@ import { HeimdallError } from "../internal/errors.js";
 import { provisionApplication } from "./application.js";
 import { provisionOpenFGA } from "./openfga.js";
 import { provisionProject } from "./project.js";
-import { providerId, providerRequest } from "./provider-request.js";
+import { openFGAProviderRequest, providerId, providerRequest } from "./provider-request.js";
 
 export type ProductSetupPlan = {
   productId: string;
@@ -14,6 +14,7 @@ export type ProductSetupPlan = {
   organizationId: string;
   projectName: string;
   openfgaUrl: string;
+  openfgaPrivateHttpOrigin?: string;
   transportProfile?: "production" | "loopback";
   existing?: {
     projectId?: string;
@@ -41,6 +42,7 @@ export async function setupProduct(
   signal: AbortSignal,
 ) {
   const { productId, environment, issuer, organizationId, projectName, openfgaUrl } = plan;
+  const privateHttpOrigin = plan.openfgaPrivateHttpOrigin;
   const profile = plan.transportProfile ?? "production";
   const { projectId, storeId, modelId } = plan.existing ?? {};
   const applications = { ...plan.existing?.applications };
@@ -75,7 +77,7 @@ export async function setupProduct(
     throw new HeimdallError("invalid_argument");
   // Validate both provider endpoints and credentials before the first write.
   providerRequest(issuer, zitadelToken, profile, signal);
-  providerRequest(openfgaUrl, openfgaToken, profile, signal);
+  openFGAProviderRequest(openfgaUrl, openfgaToken, profile, signal, privateHttpOrigin);
   let raw: { clients: Record<string, unknown>; version: number };
   try {
     raw = JSON.parse(manifestJSON);
@@ -95,7 +97,12 @@ export async function setupProduct(
     clientKey: clients[0],
     manifestVersion: raw.version,
     transportProfile: profile,
-    openfga: { url: openfgaUrl, storeId: "pending", modelId: "pending" },
+    openfga: {
+      url: openfgaUrl,
+      storeId: "pending",
+      modelId: "pending",
+      ...(privateHttpOrigin !== undefined ? { privateHttpOrigin } : {}),
+    },
   };
   const { manifest, artifact } = parseDeployment(JSON.stringify(seed), manifestJSON);
   if (
@@ -120,6 +127,7 @@ export async function setupProduct(
         storeId ?? "",
         modelId ?? "",
         clients.map((key) => [key, applications[key] ?? ""]),
+        ...(privateHttpOrigin !== undefined ? [privateHttpOrigin] : []),
       ]).replace(/\u2028|\u2029/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029")),
     )
     .digest("hex");

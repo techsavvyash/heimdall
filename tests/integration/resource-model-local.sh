@@ -15,4 +15,4 @@ until curl --silent --fail --max-time 2 "http://$address/healthz" >/dev/null; do
   fi
   sleep 0.5
 done
-HEIMDALL_PROBE_OPENFGA_URL="http://$address" HEIMDALL_PROBE_OPENFGA_KEY="$key" pnpm run probe:resource-model
+HEIMDALL_PROBE_OPENFGA_URL="http://$address" HEIMDALL_PROBE_OPENFGA_PRIVATE_HTTP_ORIGIN="http://$address" HEIMDALL_PROBE_OPENFGA_KEY="$key" pnpm run probe:resource-model

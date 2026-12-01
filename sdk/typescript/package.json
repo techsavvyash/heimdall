@@ -1,6 +1,6 @@
 {
   "name": "@techsavvyash/heimdall-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Heimdall TypeScript SDK for product authentication and authorization",
   "bin": {
     "heimdall-setup": "./dist/cli.js"
