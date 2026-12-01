@@ -29,6 +29,12 @@ pnpm run check
 
 Both SDKs expose audited bearer-token authentication and tenant authorization, PostgreSQL browser sessions, workspace discovery and managed onboarding. Ledger and Support demonstrate those integrations in TypeScript and Go. Follow the [reference product setup](docs/content/evidence/phase-4-reference-backends.md) and [implementation phases](docs/content/implementation-phases.md) for the verified scope and release progress. The ESM-only TypeScript package is distributed as a verified tarball on GitHub Releases.
 
+## Product resource authorization
+
+The 0.2.0 TypeScript and Go SDKs add scoped permission checks and discovery for workspace-owned resources. Both accept product-defined resource types and permissions in the pinned manifest. The product supplies an authoritative active-resource resolver and, for discovery, a scoped candidate source. See the [resource authorization contract and examples](docs/content/design/explorations/resource-authorization.md#compiler-and-read-api-checkpoint).
+
+This release exposes read operations. Manage graph relationships through a trusted operator workflow. Use inherited permissions where the operators cannot guarantee that retired direct grants are cleared before membership reactivation.
+
 ## Layout
 
 ```text

@@ -25,7 +25,7 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
   return result.status === 204 ? null : result.json();
 }
 
-await Promise.all(
+const results = await Promise.allSettled(
   fixtures.map(async (fixture) => {
     const store = await api("/stores", { name: `heimdall-${fixture.name}-${randomUUID()}` });
     const path = `/stores/${store.id}`;
@@ -184,3 +184,5 @@ await Promise.all(
     }
   }),
 );
+
+for (const result of results) if (result.status === "rejected") throw result.reason;

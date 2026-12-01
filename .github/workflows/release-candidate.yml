@@ -42,6 +42,8 @@ jobs:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"
           HEIMDALL_PROBE_SDK_RECOVERY: "1"
         run: python3 tests/integration/postgres-records.py
+      - name: Verify product resource authorization against pinned OpenFGA
+        run: sh tests/integration/resource-model-local.sh
       - name: Verify Go module tag in a clean consumer
         run: sh scripts/check-go-consumer.sh "${GITHUB_REF_NAME#sdk/go/}"
       - name: Pack and hash the TypeScript candidate
