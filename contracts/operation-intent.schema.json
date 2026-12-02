@@ -26,6 +26,7 @@
     "kind": {
       "enum": [
         "create_workspace",
+        "retire_workspace",
         "add_member",
         "remove_member",
         "assign_roles",

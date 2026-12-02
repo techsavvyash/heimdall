@@ -64,7 +64,7 @@ func decodeExportRow(row map[string]any, kind, product, environment string, work
 			return nil, bad
 		}
 	} else {
-		if !valid(str("operationId"), 128) || !valid(str("storeId"), 128) || !valid(str("modelId"), 128) || !exportHash.MatchString(str("modelHash")) || !(slices.Contains([]string{"create_workspace", "add_member", "remove_member", "assign_roles"}, str("kind")) || contract.IsOwnershipOperation(str("kind"))) || !slices.Contains([]string{"pending", "retryable", "dispatching", "confirmed", "uncertain", "completed", "cancelled"}, str("state")) {
+		if !valid(str("operationId"), 128) || !valid(str("storeId"), 128) || !valid(str("modelId"), 128) || !exportHash.MatchString(str("modelHash")) || !(slices.Contains([]string{"create_workspace", "retire_workspace", "add_member", "remove_member", "assign_roles"}, str("kind")) || contract.IsOwnershipOperation(str("kind"))) || !slices.Contains([]string{"pending", "retryable", "dispatching", "confirmed", "uncertain", "completed", "cancelled"}, str("state")) {
 			return nil, bad
 		}
 		count := out["dispatchCount"].(int64)

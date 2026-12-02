@@ -12,8 +12,19 @@ import (
 
 // UpgradeManagedOwnership activates the immutable managed protocol 2 migration.
 func UpgradeManagedOwnership(ctx context.Context, db *sql.DB, migration []byte) error {
+	readiness := "SELECT ownership.ready OR retirement.ready FROM (" + managedOwnershipReadinessSQL +
+		") ownership CROSS JOIN (" + managedRetirementReadinessSQL + ") retirement"
+	return upgradeManaged(ctx, db, migration, 2, managedOwnershipChecksum, managedLegacyReadinessSQL, readiness)
+}
+
+// UpgradeManagedRetirement activates the immutable managed protocol 3 migration.
+func UpgradeManagedRetirement(ctx context.Context, db *sql.DB, migration []byte) error {
+	return upgradeManaged(ctx, db, migration, 3, managedRetirementChecksum, managedOwnershipReadinessSQL, managedRetirementReadinessSQL)
+}
+
+func upgradeManaged(ctx context.Context, db *sql.DB, migration []byte, version int, checksum, previous, readiness string) error {
 	digest := sha256.Sum256(migration)
-	if ctx == nil || db == nil || hex.EncodeToString(digest[:]) != managedOwnershipChecksum {
+	if ctx == nil || db == nil || hex.EncodeToString(digest[:]) != checksum {
 		return contract.ErrInvalidArgument
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -30,22 +41,22 @@ func UpgradeManagedOwnership(ctx context.Context, db *sql.DB, migration []byte) 
 		return databaseError(ctx)
 	}
 	var current, legacy bool
-	if err = tx.QueryRowContext(ctx, managedOwnershipReadinessSQL, managedChecksum).Scan(&current); err != nil {
+	if err = tx.QueryRowContext(ctx, readiness, managedChecksum).Scan(&current); err != nil {
 		return databaseError(ctx)
 	}
 	if current {
 		return nil
 	}
-	if err = tx.QueryRowContext(ctx, managedLegacyReadinessSQL, managedChecksum).Scan(&legacy); err != nil || !legacy {
+	if err = tx.QueryRowContext(ctx, previous, managedChecksum).Scan(&legacy); err != nil || !legacy {
 		return databaseError(ctx)
 	}
 	if _, err = tx.ExecContext(ctx, string(migration)); err != nil {
 		return databaseError(ctx)
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO heimdall_managed.migrations(version,checksum) VALUES(2,$1)", managedOwnershipChecksum); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO heimdall_managed.migrations(version,checksum) VALUES($1,$2)", version, checksum); err != nil {
 		return databaseError(ctx)
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE heimdall_managed.schema_metadata SET database_version=2,reader_min=2,reader_max=2,writer_min=2,writer_max=2 WHERE singleton"); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE heimdall_managed.schema_metadata SET database_version=$1,reader_min=$1,reader_max=$1,writer_min=$1,writer_max=$1 WHERE singleton", version); err != nil {
 		return databaseError(ctx)
 	}
 	if err = contract.CheckCancellation(ctx); err != nil {

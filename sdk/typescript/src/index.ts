@@ -47,6 +47,9 @@ export type {
   MembershipInput,
   MembershipImportInput,
   MembershipImportPolicy,
+  WorkspaceRetirementInput,
+  WorkspaceRetirementPolicy,
+  WorkspaceRetirementStatus,
   MembershipStatus,
   Memberships,
 } from "./internal/managed-memberships.js";

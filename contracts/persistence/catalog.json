@@ -37,6 +37,11 @@
       "version": 2,
       "path": "managed/0002.sql",
       "checksum": "04e4119ec0cd01b2ffd07bf2d783dfaf3c6a2cd974fda287aa0cce4507ecc8e6"
+    },
+    {
+      "version": 3,
+      "path": "managed/0003.sql",
+      "checksum": "a16f75a1cd9fd8c4c759707123f4c9abc46fdb3ea487f54bbe9cf0df34a1eb46"
     }
   ],
   "keys": [

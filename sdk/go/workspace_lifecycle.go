@@ -10,6 +10,30 @@ import (
 // WorkspaceLifecyclePolicy authorizes a local suspension or resumption for the verified principal.
 type WorkspaceLifecyclePolicy func(ctx context.Context, actor *Principal, workspaceID, action string) (bool, error)
 
+type WorkspaceRetirementPolicy func(ctx context.Context, actor *Principal, workspaceID string) (bool, error)
+
+type WorkspaceRetirementInput struct{ IdempotencyKey string }
+type WorkspaceRetirementStatus MembershipStatus
+
+// Retire closes access, purges direct workspace tuples and commits a tombstone.
+func (t *Tenant) Retire(ctx context.Context, actor *Principal, input WorkspaceRetirementInput) (WorkspaceRetirementStatus, error) {
+	members := t.Memberships()
+	if ctx == nil || members == nil {
+		return WorkspaceRetirementStatus{}, ErrInvalidArgument
+	}
+	if !t.client.onboarding.auth.Owns(actor) {
+		return WorkspaceRetirementStatus{}, ErrUnauthenticated
+	}
+	result, err := members.mutate(ctx, actor, "retire_workspace", MembershipRolesInput{
+		MembershipInput: MembershipInput{Target: actor.Identity(), IdempotencyKey: input.IdempotencyKey},
+		Roles:           []string{},
+	})
+	if result.Status == "confirmed" {
+		result.Status = "retired"
+	}
+	return WorkspaceRetirementStatus(result), err
+}
+
 // Suspend closes the local authorization gate and preserves any outstanding operation.
 func (t *Tenant) Suspend(ctx context.Context, actor *Principal) error {
 	return t.setLifecycle(ctx, actor, "suspend", "suspended")

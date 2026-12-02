@@ -67,10 +67,8 @@ func (o *OperationRecords) Advance(ctx context.Context, id string, actor contrac
 	if dispatch {
 		count++
 	}
-	family, stage, outcome := "membership", "completed", "failed"
-	if contract.IsOwnershipOperation(before.Intent.Kind) {
-		family = "ownership"
-	}
+	family, stage, outcome := contract.OperationFamily(before.Intent.Kind), "completed", "failed"
+	retiring := before.Intent.Kind == "retire_workspace"
 	switch transition {
 	case "dispatch":
 		stage, outcome = "attempt", "attempted"
@@ -113,7 +111,7 @@ func (o *OperationRecords) Advance(ctx context.Context, id string, actor contrac
 			return err
 		}
 		creating := before.Intent.Kind == "create_workspace"
-		if w == nil || !w.MutationBlocked || m.RecordedAt < w.UpdatedAt || (creating && w.Lifecycle != "pending") || (!creating && w.Lifecycle != "active" && w.Lifecycle != "suspended") || (!creating && transition == "dispatch" && w.Lifecycle != "active") {
+		if w == nil || !w.MutationBlocked || m.RecordedAt < w.UpdatedAt || (creating && w.Lifecycle != "pending") || (!creating && w.Lifecycle != "active" && w.Lifecycle != "suspended") || (!creating && !retiring && transition == "dispatch" && w.Lifecycle != "active") {
 			return contract.ErrConflict
 		}
 		changed, err := tx.ExecContext(ctx, `UPDATE heimdall_managed.operations SET state=$5,dispatch_count=$6,generation=generation+1,next_attempt_at=$7,updated_at=$8
@@ -130,7 +128,9 @@ func (o *OperationRecords) Advance(ctx context.Context, id string, actor contrac
 		}
 		if transition == "complete" {
 			targetHash, _ := identityBinding(before.Intent.Target.Issuer, before.Intent.Target.Subject)
-			if before.Intent.Kind == "remove_member" || before.Intent.Kind == "remove_owner" {
+			if retiring {
+				_, err = tx.ExecContext(ctx, "DELETE FROM heimdall_managed.membership_candidates WHERE product_id=$1 AND environment=$2 AND workspace_id=$3", b.ProductID, b.Environment, before.WorkspaceID)
+			} else if before.Intent.Kind == "remove_member" || before.Intent.Kind == "remove_owner" {
 				_, err = tx.ExecContext(ctx, "DELETE FROM heimdall_managed.membership_candidates WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND identity_hash=$4", b.ProductID, b.Environment, before.WorkspaceID, targetHash)
 			} else {
 				principal, _ := contract.EncodeIdentity(before.Intent.Target.Issuer, before.Intent.Target.Subject)
@@ -153,7 +153,7 @@ func (o *OperationRecords) Advance(ctx context.Context, id string, actor contrac
 		if creating && transition == "complete" {
 			lifecycle = "active"
 		}
-		if creating && transition == "cancel" {
+		if (creating && transition == "cancel") || (retiring && transition == "complete") {
 			lifecycle = "tombstoned"
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE heimdall_managed.workspaces SET lifecycle=$4,mutation_blocked=$5,updated_at=$6

@@ -30,8 +30,19 @@ const managedOwnershipSQL = `SELECT NOT pg_is_in_recovery()
  AND (SELECT count(*) FROM heimdall_managed.migrations)=2
  AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
  AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='${managedOwnershipChecksum}') AS ready`;
+const managedRetirementChecksum =
+  "a16f75a1cd9fd8c4c759707123f4c9abc46fdb3ea487f54bbe9cf0df34a1eb46";
+const managedRetirementSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall_managed.schema_metadata)=1
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=3 AND state='ready'
+   AND reader_min=3 AND reader_max=3 AND writer_min=3 AND writer_max=3)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=3
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='${managedOwnershipChecksum}')
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=3 AND checksum='${managedRetirementChecksum}') AS ready`;
 const managedLegacySQL = sql.replaceAll("heimdall.", "heimdall_managed.");
-const managedOnlySQL = `SELECT legacy.ready OR upgraded.ready AS ready FROM (${managedLegacySQL}) legacy CROSS JOIN (${managedOwnershipSQL}) upgraded`;
+const managedOnlySQL = `SELECT legacy.ready OR upgraded.ready OR retired.ready AS ready FROM (${managedLegacySQL}) legacy CROSS JOIN (${managedOwnershipSQL}) upgraded CROSS JOIN (${managedRetirementSQL}) retired`;
 const managedSQL = `SELECT base.ready AND managed.ready AS ready FROM (${sql}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$2")}) managed`;
 export async function checkManagedReadiness(pool: Pool, signal?: AbortSignal): Promise<void> {
   const rows = await query<{ ready: boolean }>(

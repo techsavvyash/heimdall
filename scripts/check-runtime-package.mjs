@@ -64,7 +64,7 @@ try {
   );
   writeFileSync(
     join(work, "consumer.ts"),
-    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus } from '@techsavvyash/heimdall-sdk';
+    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
 declare const pool: Parameters<typeof createPostgresStorage>[0];
 const storage = createPostgresStorage(pool,{productId:'ledger',environment:'production',auditSinks:['siem']});
@@ -80,7 +80,9 @@ const input: MembershipImportInput = {
   target: {issuer: 'https://accounts.example.test', subject: 'member'}, roles: ['viewer'], idempotencyKey: 'import-1',
 };
 const imported: Promise<MembershipStatus> = runtime.tenant('acme').memberships!.importMember('operator-token', input, {signal});
-void imported;
+const ownerImport: Promise<MembershipStatus> = runtime.tenant('acme').memberships!.importOwner('operator-token', input, {signal});
+const retirement: Promise<WorkspaceRetirementStatus> = runtime.tenant('acme').retire!(principal, {idempotencyKey: 'retire-1'}, {signal});
+void imported; void ownerImport; void retirement;
 void principal; void digest;
 // @ts-expect-error Caller-created objects lack verified principal provenance.
 const forged: Principal = {issuer:'x',subject:'x',kind:'human',productId:'x',environment:'x',policyVersion:'x',identityValidatedAt:0,expiresAt:1};
@@ -92,8 +94,9 @@ void forged;
     `import {createHeimdall,HeimdallError,auditEventDigest} from '@techsavvyash/heimdall-sdk';
 import {createPostgresStorage} from '@techsavvyash/heimdall-sdk/postgres';
 import {verifySessionStore} from '@techsavvyash/heimdall-sdk/sessionstoretest';
-import {setupProduct,inspectModelRollout} from '@techsavvyash/heimdall-sdk/provisioning';
+import {setupProduct,inspectModelRollout,recoverWorkspaceRetirement} from '@techsavvyash/heimdall-sdk/provisioning';
 if (typeof setupProduct !== 'function') throw new Error('missing provisioning export');
+if (typeof recoverWorkspaceRetirement !== 'function') throw new Error('missing workspace retirement recovery export');
 if (typeof inspectModelRollout !== 'function') throw new Error('missing rollout inspection export');
 if (typeof verifySessionStore !== 'function') throw new Error('missing session store conformance export');
 const storage = createPostgresStorage({connect(){}},{productId:'ledger',environment:'production',auditSinks:[]});

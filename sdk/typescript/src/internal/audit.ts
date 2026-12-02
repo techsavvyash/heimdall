@@ -13,6 +13,9 @@ export const auditTypes: Readonly<Record<string, readonly string[]>> = {
   "heimdall.membership.intent": ["requested"],
   "heimdall.membership.attempt": ["attempted"],
   "heimdall.membership.completed": ["succeeded", "failed", "outcome_unknown"],
+  "heimdall.workspace.retirement.intent": ["requested"],
+  "heimdall.workspace.retirement.attempt": ["attempted"],
+  "heimdall.workspace.retirement.completed": ["succeeded", "failed", "outcome_unknown"],
   "heimdall.ownership.intent": ["requested"],
   "heimdall.ownership.attempt": ["attempted"],
   "heimdall.ownership.completed": ["succeeded", "failed", "outcome_unknown"],
@@ -185,12 +188,22 @@ export function validateAuditEvent(
     invalid();
   if (
     (event.eventType.startsWith("heimdall.membership.") ||
-      event.eventType.startsWith("heimdall.ownership.")) &&
+      event.eventType.startsWith("heimdall.ownership.") ||
+      event.eventType.startsWith("heimdall.workspace.retirement.")) &&
     (!event.operationId ||
       !event.tenantId ||
       !event.modelId ||
       !event.manifestVersion ||
       event.actor.kind === "unknown")
+  )
+    invalid();
+  if (
+    event.eventType.startsWith("heimdall.workspace.retirement.") &&
+    (!event.tenantId ||
+      event.source !== "sdk" ||
+      event.target?.type !== "workspace" ||
+      event.target.id !== event.tenantId ||
+      !event.policyVersion)
   )
     invalid();
   if (event.eventType === "heimdall.policy.completed" && !event.policyVersion) invalid();

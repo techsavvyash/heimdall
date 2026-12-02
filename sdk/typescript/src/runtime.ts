@@ -8,6 +8,9 @@ import {
   managedMemberships,
   type Memberships,
   type MembershipImportPolicy,
+  type WorkspaceRetirementInput,
+  type WorkspaceRetirementPolicy,
+  type WorkspaceRetirementStatus,
 } from "./internal/managed-memberships.js";
 import type { ManagedWorkspace, WorkspaceRecords } from "./internal/postgres/workspaces.js";
 import { managedOnboarding } from "./internal/managed-onboarding.js";
@@ -75,6 +78,7 @@ export type RuntimeOptions = {
   authorizeMembershipImport?: MembershipImportPolicy;
   authorizeOwnerImport?: MembershipImportPolicy;
   authorizeWorkspaceLifecycle?: WorkspaceLifecyclePolicy;
+  authorizeWorkspaceRetirement?: WorkspaceRetirementPolicy;
   authorizeManagedExport?: ManagedExportPolicy;
   identityFreshnessMs?: number;
   credentials: {
@@ -146,6 +150,11 @@ export type Tenant = Readonly<{
     options: ResourceDiscoveryOptions,
   ): ResourceDiscovery;
   memberships?: Memberships;
+  retire?(
+    actor: Principal,
+    input: WorkspaceRetirementInput,
+    call: { signal: AbortSignal },
+  ): Promise<WorkspaceRetirementStatus>;
   suspend?: LifecycleChange;
   resume?: LifecycleChange;
   roles(actor: Principal, options: { signal: AbortSignal }): Promise<string[]>;
@@ -277,6 +286,9 @@ export async function createHeimdall(
     throw new HeimdallError("invalid_argument");
   const authorize = options.authorizeWorkspaceCreation;
   const authorizeLifecycle = options.authorizeWorkspaceLifecycle;
+  const authorizeRetirement = options.authorizeWorkspaceRetirement;
+  if (authorizeRetirement !== undefined && typeof authorizeRetirement !== "function")
+    throw new HeimdallError("invalid_argument");
   const authorizeImport = options.authorizeMembershipImport;
   const authorizeOwnerImport = options.authorizeOwnerImport;
   if (
@@ -501,7 +513,7 @@ export async function createHeimdall(
             { type: `resource_${type}`, id: resourceId },
           );
         };
-        const memberships =
+        const administration =
           operations &&
           workspace &&
           managedMemberships(
@@ -516,6 +528,7 @@ export async function createHeimdall(
             gate,
             authorizeImport,
             manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
+            authorizeRetirement,
           );
         const setLifecycle = async (
           actor: Principal,
@@ -564,9 +577,9 @@ export async function createHeimdall(
           );
         };
         return Object.freeze({
-          ...(memberships
+          ...(administration
             ? {
-                memberships,
+                ...administration,
                 suspend: (actor: Principal, call: { signal: AbortSignal }) =>
                   setLifecycle(actor, "suspend", call),
                 resume: (actor: Principal, call: { signal: AbortSignal }) =>

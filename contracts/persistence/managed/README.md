@@ -173,3 +173,13 @@ lock. The constraint, migration ledger, and managed protocol 2 publish
 atomically. Repeat the same command to verify a deployment after a lost
 commit response. The new SDK accepts managed protocol 1 for existing operations.
 Legacy SDKs refuse protocol 2.
+
+## Workspace retirement upgrade
+
+After protocol 2, drain managed writers and run
+`heimdall-migrate --upgrade-managed-retirement --writers-drained --sql <path-to-managed/0003.sql>`.
+The checksum-pinned change adds a retirement journal kind and activates managed
+protocol 3. The new SDK continues to accept protocols 1 and 2 for their
+supported operations. Protocol 3 is required for retirement and rejects legacy
+managed clients. It reuses the existing scoped workspace tombstone and candidate
+tables. It does not delete application data or run migrations from the SDK.

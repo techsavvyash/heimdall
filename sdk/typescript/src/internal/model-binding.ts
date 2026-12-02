@@ -256,6 +256,59 @@ export class PinnedModel {
     }
     return { users: [...users], next: next || null };
   }
+  async purgeWorkspace(workspace: string, operationId: string, signal: AbortSignal) {
+    const object = "workspace:" + workspace;
+    try {
+      await this.verify(signal);
+      // Each successful deletion changes the result set. Always read its first page.
+      for (;;) {
+        checkCancellation(signal);
+        const page = await this.request(
+          "/read",
+          signal,
+          {
+            tuple_key: { object },
+            consistency: "HIGHER_CONSISTENCY",
+            page_size: 20,
+          },
+          1048576,
+        );
+        const cursor = page.continuation_token === undefined ? "" : page.continuation_token;
+        if (
+          !Array.isArray(page.tuples) ||
+          page.tuples.length > 20 ||
+          typeof cursor !== "string" ||
+          (cursor && !page.tuples.length)
+        )
+          throw new HeimdallError("unavailable");
+        if (page.tuples.length === 0) return;
+        const keys = new Set<string>();
+        const deletes = page.tuples.map((row) => {
+          const key = row?.key;
+          if (
+            !key ||
+            key.object !== object ||
+            typeof key.user !== "string" ||
+            !key.user ||
+            typeof key.relation !== "string" ||
+            !key.relation
+          )
+            throw new HeimdallError("unavailable");
+          const hash = JSON.stringify([key.user, key.relation]);
+          if (keys.has(hash)) throw new HeimdallError("unavailable");
+          keys.add(hash);
+          return { user: key.user, relation: key.relation, object };
+        });
+        await this.request("/write", signal, {
+          authorization_model_id: this.config.modelId,
+          deletes: { tuple_keys: deletes },
+        });
+      }
+    } catch {
+      throw new HeimdallError("outcome_unknown", operationId);
+    }
+  }
+
   async writeDirectMembership(
     user: string,
     workspace: string,

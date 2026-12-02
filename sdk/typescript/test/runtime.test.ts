@@ -1,6 +1,7 @@
 import {
   recoverMembership,
   recoverOwnershipTransfer,
+  recoverWorkspaceRetirement,
   recoverWorkspaceCreation,
 } from "../src/provisioning/index.js";
 import { Pool } from "pg";
@@ -1632,6 +1633,7 @@ test.skipIf(!process.env.HEIMDALL_TEST_DATABASE_URL || !!process.env.HEIMDALL_TE
       ).rejects.toThrow("forbidden");
       if (process.env.HEIMDALL_TEST_PINNED_OPENFGA) {
         await verifyMultipleOwners(s, pool, admin, operatorToken, targetToken, importTarget, call);
+        await verifyWorkspaceRetirement(s, pool, admin, targetToken, importTarget, call);
       }
     } finally {
       await Promise.all([pool.end(), admin.end()]);
@@ -1764,4 +1766,179 @@ async function verifyMultipleOwners(
       await tenant.can(member, fixture.testedPermission, call),
     ].sort(),
   ).toEqual([false, true]);
+}
+
+async function verifyWorkspaceRetirement(
+  s: ReturnType<typeof setup>,
+  pool: Pool,
+  admin: Pool,
+  targetToken: string,
+  target: { issuer: string; subject: string },
+  call: { signal: AbortSignal },
+) {
+  const f = read("workspace-retirement.json");
+  let allowed = false;
+  s.options.authorizeWorkspaceRetirement = async () => allowed;
+  s.options.authorizeWorkspaceLifecycle = async () => true;
+  const runtime = await createHeimdall(
+    JSON.stringify(s.config),
+    JSON.stringify(s.manifest),
+    s.options,
+    call,
+  );
+  const actor = await runtime.tokens.verify(raw, call);
+  const member = await runtime.tokens.verify(targetToken, call);
+  const create = { name: "Retirement", idempotencyKey: "retire-workspace-create" };
+  const created = await runtime.onboarding!.create(actor, create, call);
+  const other = await runtime.onboarding!.create(
+    actor,
+    { ...create, idempotencyKey: "retirement-neighbor" },
+    call,
+  );
+  const tenant = runtime.tenant(created.workspaceId);
+  const members = tenant.memberships!;
+  const retire = () => tenant.retire!(actor, { idempotencyKey: "retire" }, call);
+  await members.add(actor, { target, roles: [f.memberRole], idempotencyKey: "member" }, call);
+  await expect(retire()).rejects.toThrow("forbidden");
+  allowed = true;
+  await expect(tenant.retire!(member, { idempotencyKey: "retire" }, call)).rejects.toThrow(
+    "forbidden",
+  );
+
+  async function provider(path: string, body: object) {
+    const result = await s.realFetch(
+      `${s.config.openfga.url}/stores/${s.config.openfga.storeId}${path}`,
+      {
+        method: "POST",
+        signal: call.signal,
+        headers: {
+          authorization: "Bearer " + process.env.HEIMDALL_TEST_PINNED_OPENFGA_KEY,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    expect(result.ok).toBe(true);
+    return result.json();
+  }
+  const object = "workspace:" + created.workspaceId;
+  const list = async () =>
+    (
+      await provider("/read", {
+        tuple_key: { object },
+        consistency: "HIGHER_CONSISTENCY",
+        page_size: 100,
+      })
+    ).tuples;
+  await provider("/write", {
+    authorization_model_id: s.config.openfga.modelId,
+    writes: {
+      tuple_keys: Array.from({ length: f.extraMembers }, (_, index) => ({
+        user: encodeIdentity(actor.issuer, "retirement-probe-" + index),
+        object,
+        relation: "member",
+      })),
+    },
+  });
+  const total = (await list()).length;
+  expect(total).toBeGreaterThan(f.batchSize * 2);
+  // Retirement can also begin from a suspended workspace with no outstanding mutations.
+  await tenant.suspend!(actor, call);
+  const previousWrites = s.fga.writes;
+  s.fga.fault = f.fault;
+  const pending = await retire();
+  expect(pending).toMatchObject({ status: "pending", reason: "recovery_required" });
+  expect(await retire()).toEqual(pending);
+  expect(s.fga.writes - previousWrites).toBe(1);
+  expect((await list()).length).toBe(total - f.batchSize);
+  await expect(tenant.resume!(actor, call)).rejects.toThrow("conflict");
+  await expect(
+    members.remove(actor, { target, idempotencyKey: "while-retiring" }, call),
+  ).rejects.toThrow("forbidden");
+  expect(await tenant.can(actor, f.permission, call)).toBe(false);
+  expect(await runtime.tenant(other.workspaceId).can(actor, f.permission, call)).toBe(true);
+  s.fga.fault = "none";
+  const row = await admin.query(
+    "SELECT generation FROM heimdall_managed.operations WHERE operation_id=$1",
+    [pending.operationId],
+  );
+  const recover = (
+    verifyQuiescence: Parameters<typeof recoverWorkspaceRetirement>[3]["verifyQuiescence"],
+  ) =>
+    recoverWorkspaceRetirement(
+      pool,
+      JSON.stringify(s.config),
+      JSON.stringify(s.manifest),
+      {
+        operationId: pending.operationId,
+        expectedGeneration: Number(row.rows[0].generation),
+        policyVersion: "p1",
+        initiatingActor: { issuer: actor.issuer, subject: actor.subject },
+        recoveryToken: process.env.HEIMDALL_TEST_PINNED_OPENFGA_KEY!,
+        auditSinks: ["siem"],
+        verifyQuiescence,
+      },
+      call.signal,
+    );
+  await expect(recover(async () => null)).rejects.toThrow("forbidden");
+  const retired = await recover(async (scope) =>
+    scope.kind === "retire_workspace" && scope.workspaceId === created.workspaceId
+      ? { operatorId: "operator", evidenceId: "retirement-drain" }
+      : null,
+  );
+  expect(retired).toEqual({
+    operationId: pending.operationId,
+    workspaceId: pending.workspaceId,
+    status: "retired",
+  });
+  expect(await retire()).toEqual(retired);
+  expect(s.fga.writes - previousWrites).toBe(Math.ceil(total / f.batchSize));
+  expect(await list()).toEqual([]);
+  const ws = await admin.query(
+    `SELECT lifecycle, mutation_blocked,
+    (SELECT count(*)::int FROM heimdall_managed.membership_candidates c
+      WHERE (c.product_id,c.environment,c.workspace_id) = (w.product_id,w.environment,w.workspace_id)) AS candidates
+    FROM heimdall_managed.workspaces w WHERE product_id=$1 AND environment=$2 AND workspace_id=$3`,
+    [s.config.productId, s.config.environment, created.workspaceId],
+  );
+  expect(ws.rows).toEqual([{ lifecycle: "tombstoned", mutation_blocked: false, candidates: 0 }]);
+  const events = await admin.query(
+    `SELECT event->>'payload' AS payload FROM heimdall.audit_events
+    WHERE product_id=$1 AND environment=$2 AND strpos(convert_from(decode(translate(event->>'payload','-_','+/') ||
+      repeat('=',(4-length(event->>'payload')%4)%4),'base64'),'UTF8'),$3)>0`,
+    [s.config.productId, s.config.environment, retired.operationId],
+  );
+  const kinds = events.rows
+    .map(({ payload }) => JSON.parse(Buffer.from(payload, "base64url").toString("utf8")))
+    .filter((event) => event.operationId === retired.operationId)
+    .map((event) => event.eventType + ":" + event.outcome);
+  expect(kinds.sort()).toEqual([
+    "heimdall.recovery.completed:succeeded",
+    "heimdall.workspace.retirement.attempt:attempted",
+    "heimdall.workspace.retirement.completed:outcome_unknown",
+    "heimdall.workspace.retirement.completed:succeeded",
+    "heimdall.workspace.retirement.completed:succeeded",
+    "heimdall.workspace.retirement.intent:requested",
+  ]);
+  const discovery = runtime.createWorkspaceDiscovery({
+    activeKeyId: "cursor",
+    keys: { cursor: Buffer.alloc(32, 3) },
+  });
+  expect((await discovery.list(actor, call)).items.map(({ id }) => id)).not.toContain(
+    created.workspaceId,
+  );
+  await expect(tenant.resume!(actor, call)).rejects.toThrow("conflict");
+  await expect(tenant.retire!(actor, { idempotencyKey: "new-key" }, call)).rejects.toThrow(
+    "forbidden",
+  );
+  expect(await runtime.onboarding!.create(actor, create, call)).toEqual(created);
+  expect(await tenant.can(actor, f.permission, call)).toBe(false);
+  await expect(
+    admin.query(
+      `INSERT INTO heimdall_managed.workspaces
+    (product_id,environment,workspace_id,name,lifecycle,mutation_blocked,created_at,updated_at)
+    VALUES ($1,$2,$3,'reuse','active',false,0,0)`,
+      [s.config.productId, s.config.environment, created.workspaceId],
+    ),
+  ).rejects.toMatchObject({ code: "23505" });
 }

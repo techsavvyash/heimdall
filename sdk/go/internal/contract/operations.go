@@ -43,6 +43,16 @@ func IsOwnershipOperation(kind string) bool {
 	return kind == "transfer_owner" || IsOwnerChange(kind)
 }
 
+func OperationFamily(kind string) string {
+	if kind == "retire_workspace" {
+		return "workspace.retirement"
+	}
+	if IsOwnershipOperation(kind) {
+		return "ownership"
+	}
+	return "membership"
+}
+
 type IntentDigest struct{ Fingerprint, KeyDigest string }
 
 func stringArray(items []string) string {
@@ -67,7 +77,7 @@ func ValidateIntent(i Intent) error {
 		return ErrInvalidArgument
 	}
 	switch i.Kind {
-	case "create_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner", "grant_owner", "revoke_owner", "remove_owner", "import_owner":
+	case "create_workspace", "retire_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner", "grant_owner", "revoke_owner", "remove_owner", "import_owner":
 	default:
 		return ErrInvalidArgument
 	}
@@ -93,7 +103,7 @@ func ValidateIntent(i Intent) error {
 		if i.WorkspaceID != "" || strings.TrimFunc(i.Name, func(r rune) bool { return unicode.IsSpace(r) || r == 0xfeff }) == "" || len(i.Roles) != 0 || actor != target {
 			return ErrInvalidArgument
 		}
-	} else if i.WorkspaceID == "" || i.Name != "" || ((i.Kind == "remove_member" || IsOwnershipOperation(i.Kind)) && len(i.Roles) != 0) {
+	} else if i.WorkspaceID == "" || i.Name != "" || ((i.Kind == "remove_member" || i.Kind == "retire_workspace" || IsOwnershipOperation(i.Kind)) && len(i.Roles) != 0) || (i.Kind == "retire_workspace" && actor != target) {
 		return ErrInvalidArgument
 	}
 

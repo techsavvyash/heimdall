@@ -86,6 +86,20 @@ export async function recoverOwnershipTransfer(
   return { ...result, status: "confirmed" as const };
 }
 
+/** Finish a recorded workspace retirement after verifying writer quiescence. */
+export async function recoverWorkspaceRetirement(
+  pool: Pool,
+  configJSON: string,
+  manifestJSON: string,
+  options: WorkspaceRecoveryOptions,
+  caller: AbortSignal,
+) {
+  const result = await recoverOperation(pool, configJSON, manifestJSON, options, caller, [
+    "retire_workspace",
+  ]);
+  return { ...result, status: "retired" as const };
+}
+
 async function recoverOperation(
   pool: Pool,
   configJSON: string,
@@ -191,13 +205,17 @@ async function recoverOperation(
         artifact,
         async () => recoveryToken,
       );
-      const apply =
-        op.intent.kind === "transfer_owner"
-          ? await planOwnershipTransfer(model, manifest.ownerRole, op.intent, signal, true)
-          : ownerChangeKinds.some((kind) => kind === op!.intent.kind)
-            ? await planOwnerChange(model, manifest.ownerRole, op.intent, signal, true)
-            : await planMembership(model, manifest.ownerRole, op.intent, signal, false);
-      await apply(operationId, signal);
+      if (op.intent.kind === "retire_workspace") {
+        await model.purgeWorkspace(op.workspaceId, operationId, signal);
+      } else {
+        const apply =
+          op.intent.kind === "transfer_owner"
+            ? await planOwnershipTransfer(model, manifest.ownerRole, op.intent, signal, true)
+            : ownerChangeKinds.some((kind) => kind === op!.intent.kind)
+              ? await planOwnerChange(model, manifest.ownerRole, op.intent, signal, true)
+              : await planMembership(model, manifest.ownerRole, op.intent, signal, false);
+        await apply(operationId, signal);
+      }
     }
   } catch (error) {
     if (["conflict", "forbidden", "not_found"].includes(known(error).code))

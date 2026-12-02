@@ -30,6 +30,10 @@ export const ownershipKinds = [
   "import_owner",
 ] as const;
 export const ownerChangeKinds = ownershipKinds.slice(1);
+export function operationFamily(kind: string) {
+  if (kind === "retire_workspace") return "workspace.retirement";
+  return ownershipKinds.some((choice) => choice === kind) ? "ownership" : "membership";
+}
 export type OwnerChangeKind = Exclude<(typeof ownershipKinds)[number], "transfer_owner">;
 
 const intentFields = [
@@ -65,6 +69,7 @@ function validateIntent(value: unknown): asserts value is Intent {
     typeof value.kind !== "string" ||
     ![
       "create_workspace",
+      "retire_workspace",
       "add_member",
       "remove_member",
       "assign_roles",
@@ -107,7 +112,9 @@ function validateIntent(value: unknown): asserts value is Intent {
   } else if (
     !i.workspaceId ||
     i.name !== "" ||
-    (["remove_member", ...ownershipKinds].includes(i.kind) && i.roles.length !== 0)
+    (["remove_member", "retire_workspace", ...ownershipKinds].includes(i.kind) &&
+      i.roles.length !== 0) ||
+    (i.kind === "retire_workspace" && actor !== target)
   ) {
     throw new HeimdallError("invalid_argument");
   }

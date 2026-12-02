@@ -1,4 +1,4 @@
-import { ownershipKinds } from "../operations.js";
+import { operationFamily } from "../operations.js";
 import { sdkVersion } from "../version.js";
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
@@ -506,9 +506,8 @@ export class OperationRecords {
     )
       throw new HeimdallError("unavailable");
     const count = before.dispatchCount + (dispatch ? 1 : 0);
-    const family = ownershipKinds.some((kind) => kind === before.intent.kind)
-      ? "ownership"
-      : "membership";
+    const family = operationFamily(before.intent.kind);
+    const retiring = before.intent.kind === "retire_workspace";
     const stage =
       transition === "dispatch" ? "attempt" : transition === "retry" ? "intent" : "completed";
     const outcome =
@@ -582,7 +581,7 @@ export class OperationRecords {
             (creating
               ? w.lifecycle !== "pending"
               : !["active", "suspended"].includes(w.lifecycle)) ||
-            (!creating && transition === "dispatch" && w.lifecycle !== "active")
+            (!creating && !retiring && transition === "dispatch" && w.lifecycle !== "active")
           )
             throw new HeimdallError("conflict");
           const changed = await tx.query(
@@ -603,7 +602,12 @@ export class OperationRecords {
           if (changed.rowCount !== 1) throw new HeimdallError("conflict");
           if (transition === "complete") {
             const targetHash = Buffer.from(hash(before.intent.target), "hex");
-            if (["remove_member", "remove_owner"].includes(before.intent.kind)) {
+            if (retiring) {
+              await tx.query(
+                "DELETE FROM heimdall_managed.membership_candidates WHERE product_id=$1 AND environment=$2 AND workspace_id=$3",
+                [b.productId, b.environment, before.workspaceId],
+              );
+            } else if (["remove_member", "remove_owner"].includes(before.intent.kind)) {
               await tx.query(
                 "DELETE FROM heimdall_managed.membership_candidates WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND identity_hash=$4",
                 [b.productId, b.environment, before.workspaceId, targetHash],
@@ -635,7 +639,7 @@ export class OperationRecords {
               before.workspaceId,
               creating && transition === "complete"
                 ? "active"
-                : creating && transition === "cancel"
+                : (creating && transition === "cancel") || (retiring && transition === "complete")
                   ? "tombstoned"
                   : w.lifecycle,
               !["complete", "cancel"].includes(transition),
@@ -887,9 +891,7 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
     const event = {
       schemaVersion: 1,
       eventId: a.eventId,
-      eventType: ownershipKinds.some((kind) => kind === i.kind)
-        ? "heimdall.ownership.intent"
-        : "heimdall.membership.intent",
+      eventType: `heimdall.${operationFamily(i.kind)}.intent`,
       eventVersion: 1,
       occurredAt: a.occurredAt,
       recordedAt: a.recordedAt,
@@ -933,10 +935,18 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
             const reserved = await tx.query(
               `UPDATE heimdall_managed.workspaces SET mutation_blocked=true,updated_at=$5
               WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND revision=$4::bigint
-              AND lifecycle='active' AND NOT mutation_blocked AND updated_at<=$5
+              AND (lifecycle='active' OR ($6::boolean AND lifecycle='suspended'))
+              AND NOT mutation_blocked AND updated_at<=$5
               RETURNING NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off' AS primary,
                product_id,environment,workspace_id,name,lifecycle,mutation_blocked,revision::text,created_at::text,updated_at::text`,
-              [b.productId, b.environment, a.workspaceId, expectedRevision, a.recordedAt],
+              [
+                b.productId,
+                b.environment,
+                a.workspaceId,
+                expectedRevision,
+                a.recordedAt,
+                i.kind === "retire_workspace",
+              ],
             );
             if (reserved.rows.length !== 1) throw new HeimdallError("conflict");
             if (

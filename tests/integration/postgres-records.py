@@ -209,6 +209,10 @@ try:
                                "--writers-drained", "--sql", str(ROOT / "contracts/persistence/managed/0002.sql")]
         for _ in range(2):
             subprocess.run(ownership_migration, cwd=ROOT / "sdk/go", env=runtime_env, check=True)
+        retirement_migration = ["go", "run", "./cmd/heimdall-migrate", "--upgrade-managed-retirement",
+                                "--writers-drained", "--sql", str(ROOT / "contracts/persistence/managed/0003.sql")]
+        for migration in (retirement_migration, retirement_migration, ownership_migration):
+            subprocess.run(migration, cwd=ROOT / "sdk/go", env=runtime_env, check=True)
         from pinned_openfga import pinned_openfga
         with pinned_openfga(ROOT) as provider:
             pinned_env = dict(runtime_env, **provider)

@@ -201,6 +201,10 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 	if kind == "transfer_owner" {
 		action = "ownership.transfer"
 	}
+	retiring := kind == "retire_workspace"
+	if retiring {
+		action = "workspace.retire"
+	}
 	ownerChange := contract.IsOwnerChange(kind)
 	importingOwner := kind == "import_owner"
 	if ownerChange {
@@ -246,7 +250,7 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 			return true, nil
 		}
 		workspace, err := port.workspace(operation, workspaceID)
-		if err != nil || workspace == nil || workspace.Lifecycle != "active" || workspace.MutationBlocked != (existing != nil) {
+		if err != nil || workspace == nil || (workspace.Lifecycle != "active" && !(retiring && workspace.Lifecycle == "suspended")) || workspace.MutationBlocked != (existing != nil) {
 			return false, err
 		}
 		plan := intent
@@ -258,6 +262,24 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 			plan.Actor = contract.Identity{Issuer: inviter.Issuer, Subject: inviter.Subject}
 		}
 		revision = workspace.Revision
+		if retiring {
+			if c.workspaceRetirement == nil || principal.Kind() != "human" {
+				return false, nil
+			}
+			permitted, err := c.workspaceRetirement(operation, principal, workspaceID)
+			if err != nil || !permitted {
+				return false, err
+			}
+			encoded, _ := contract.EncodeIdentity(actor.Issuer, actor.Subject)
+			allowed, err := port.model.CheckRole(operation, encoded, workspaceID, port.ownerRole)
+			if err != nil || !allowed {
+				return false, err
+			}
+			apply = func(ctx context.Context, id string) error {
+				return port.model.PurgeWorkspace(ctx, workspaceID, id)
+			}
+			return true, nil
+		}
 		if kind == "transfer_owner" {
 			apply, err = port.model.PlanOwnershipTransfer(operation, port.ownerRole, intent, false)
 		} else if ownerChange {

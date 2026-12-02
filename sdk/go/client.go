@@ -54,18 +54,19 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
-	ResourceAccess              ResourceAccess
-	TenantSSOPolicy             TenantSSOPolicySource
-	AuthorizeManagedExport      ManagedExportPolicy
-	AuthorizeWorkspaceCreation  WorkspaceCreationPolicy
-	AuthorizeMembershipImport   MembershipImportPolicy
-	AuthorizeOwnerImport        MembershipImportPolicy
-	AuthorizeWorkspaceLifecycle WorkspaceLifecyclePolicy
-	PolicyVersion               string
-	IdentityFreshnessMs         *int64
-	Credentials                 Credentials
-	Storage                     RuntimeStorage
-	SessionStorage              *SessionStoreOptions
+	ResourceAccess               ResourceAccess
+	TenantSSOPolicy              TenantSSOPolicySource
+	AuthorizeManagedExport       ManagedExportPolicy
+	AuthorizeWorkspaceCreation   WorkspaceCreationPolicy
+	AuthorizeMembershipImport    MembershipImportPolicy
+	AuthorizeOwnerImport         MembershipImportPolicy
+	AuthorizeWorkspaceLifecycle  WorkspaceLifecyclePolicy
+	AuthorizeWorkspaceRetirement WorkspaceRetirementPolicy
+	PolicyVersion                string
+	IdentityFreshnessMs          *int64
+	Credentials                  Credentials
+	Storage                      RuntimeStorage
+	SessionStorage               *SessionStoreOptions
 }
 type ManagedStorage struct {
 	ExportReader *postgres.ManagedExport
@@ -95,16 +96,17 @@ type Sessions interface {
 }
 
 type Client struct {
-	managedExport      *managedExportRuntime
-	onboarding         *WorkspaceOnboarding
-	membership         *membershipRuntime
-	workspaceLifecycle WorkspaceLifecyclePolicy
-	discovery          *discoveryRuntime
-	authentication     *auditflow.Authentication
-	createSessions     func(context.Context, SessionOptions) (Sessions, error)
-	tenantCheck        func(context.Context, string, *Principal, string) (bool, error)
-	resourceCheck      func(context.Context, ResourceRef, *Principal, string, string) (bool, error)
-	tenantRoles        func(context.Context, string, *Principal) ([]string, error)
+	managedExport       *managedExportRuntime
+	onboarding          *WorkspaceOnboarding
+	membership          *membershipRuntime
+	workspaceLifecycle  WorkspaceLifecyclePolicy
+	workspaceRetirement WorkspaceRetirementPolicy
+	discovery           *discoveryRuntime
+	authentication      *auditflow.Authentication
+	createSessions      func(context.Context, SessionOptions) (Sessions, error)
+	tenantCheck         func(context.Context, string, *Principal, string) (bool, error)
+	resourceCheck       func(context.Context, ResourceRef, *Principal, string, string) (bool, error)
+	tenantRoles         func(context.Context, string, *Principal) ([]string, error)
 }
 
 // VerifyEnterpriseProviderTest checks fresh login evidence for an administrator's candidate test.
@@ -253,7 +255,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		snapshot := *storage.Managed
 		managed = &snapshot
 	}
-	client := &Client{authentication: authentication, workspaceLifecycle: options.AuthorizeWorkspaceLifecycle, discovery: &discoveryRuntime{
+	client := &Client{authentication: authentication, workspaceLifecycle: options.AuthorizeWorkspaceLifecycle, workspaceRetirement: options.AuthorizeWorkspaceRetirement, discovery: &discoveryRuntime{
 		scope:   contract.CursorScope{ProductID: cfg.ProductID, Environment: cfg.Environment, ModelID: cfg.OpenFGA.ModelID},
 		version: cfg.ManifestVersion, auth: authentication, model: model, managed: managed,
 	}}

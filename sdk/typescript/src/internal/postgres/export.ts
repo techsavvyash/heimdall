@@ -88,6 +88,7 @@ export function decodeExportRow(
       !/^[a-f0-9]{64}(?![\s\S])/.test(String(out.modelHash)) ||
       ![
         "create_workspace",
+        "retire_workspace",
         "add_member",
         "remove_member",
         "assign_roles",

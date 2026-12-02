@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1852,6 +1853,7 @@ func testManagedMembershipImport(t *testing.T, h *runtimeHarness, db, admin *sql
 	}
 	if os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA") != "" {
 		testMultipleOwners(t, h, db, admin, operatorToken, targetToken, input.Target, recoveryKey)
+		testWorkspaceRetirement(t, h, db, admin, targetToken, input.Target, recoveryKey)
 	}
 }
 
@@ -2009,4 +2011,231 @@ func testMultipleOwners(t *testing.T, h *runtimeHarness, db, admin *sql.DB, oper
 		t.Fatal(err)
 	}
 	can(member, !left)
+}
+
+func testWorkspaceRetirement(t *testing.T, h *runtimeHarness, db, admin *sql.DB, targetToken string, target heimdall.Identity, recoveryKey string) {
+	t.Helper()
+	ctx := context.Background()
+	var f struct {
+		ExtraMembers, BatchSize       int
+		MemberRole, Permission, Fault string
+	}
+	raw, err := os.ReadFile("../../contracts/fixtures/workspace-retirement.json")
+	if err != nil || json.Unmarshal(raw, &f) != nil {
+		t.Fatal("retirement fixture", err)
+	}
+	var pinned struct {
+		Go struct{ URL, StoreID, ModelID string }
+	}
+	if err := json.Unmarshal([]byte(os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA")), &pinned); err != nil {
+		t.Fatal(err)
+	}
+	options := h.options
+	var approved atomic.Bool
+	options.AuthorizeWorkspaceRetirement = func(context.Context, *heimdall.Principal, string) (bool, error) {
+		return approved.Load(), nil
+	}
+	options.AuthorizeWorkspaceCreation = func(context.Context, *heimdall.Principal, string) (bool, error) { return true, nil }
+	runtime, err := heimdall.New(ctx, h.config, h.manifest, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := runtime.Tokens().Verify(ctx, h.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := runtime.Tokens().Verify(ctx, targetToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := heimdall.WorkspaceCreateInput{Name: "Retirement", IdempotencyKey: "retire-workspace-create"}
+	created, err := runtime.Onboarding().Create(ctx, actor, create)
+	if err != nil || created.Status != "active" {
+		t.Fatal("workspace", created, err)
+	}
+	other, err := runtime.Onboarding().Create(ctx, actor, heimdall.WorkspaceCreateInput{Name: "Neighbor", IdempotencyKey: "retirement-neighbor"})
+	if err != nil || other.Status != "active" {
+		t.Fatal("neighbor", other, err)
+	}
+	tenant := runtime.Tenant(created.WorkspaceID)
+	members := tenant.Memberships()
+	input := heimdall.WorkspaceRetirementInput{IdempotencyKey: "retire"}
+	if _, err := members.Add(ctx, actor, heimdall.MembershipRolesInput{
+		MembershipInput: heimdall.MembershipInput{Target: target, IdempotencyKey: "member"},
+		Roles:           []string{f.MemberRole},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenant.Retire(ctx, actor, input); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("retirement without approval", err)
+	}
+	approved.Store(true)
+	if _, err := tenant.Retire(ctx, member, input); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("non-owner retirement", err)
+	}
+	fgaHTTP := &http.Client{Timeout: 10 * time.Second}
+	provider := func(path string, body any, result any) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", pinned.Go.URL+"/stores/"+pinned.Go.StoreID+path, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("authorization", "Bearer "+recoveryKey)
+		req.Header.Set("content-type", "application/json")
+		resp, err := fgaHTTP.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(result) != nil {
+			t.Fatal("provider response", path, resp.StatusCode)
+		}
+	}
+	object := "workspace:" + created.WorkspaceID
+	var keys []map[string]string
+	for i := range f.ExtraMembers {
+		user, err := contract.EncodeIdentity(target.Issuer, "retirement-probe-"+strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, map[string]string{"user": user, "object": object, "relation": "member"})
+	}
+	var write any
+	provider("/write", map[string]any{"authorization_model_id": pinned.Go.ModelID, "writes": map[string]any{"tuple_keys": keys}}, &write)
+	count := func() int {
+		var page struct{ Tuples []json.RawMessage }
+		provider("/read", map[string]any{"tuple_key": map[string]string{"object": object}, "consistency": "HIGHER_CONSISTENCY", "page_size": 100}, &page)
+		return len(page.Tuples)
+	}
+	total := count()
+	if total <= 2*f.BatchSize {
+		t.Fatal("expected multiple pages", total)
+	}
+	if err := tenant.Suspend(ctx, actor); err != nil {
+		t.Fatal(err)
+	}
+	before := h.writes.Load()
+	h.providerFault.Store(f.Fault)
+	pending, err := tenant.Retire(ctx, actor, input)
+	if err != nil || pending.Status != "pending" || pending.Reason != "recovery_required" {
+		t.Fatal("partial retirement", pending, err)
+	}
+	if again, err := tenant.Retire(ctx, actor, input); err != nil || again != pending || h.writes.Load()-before != 1 || count() != total-f.BatchSize {
+		t.Fatal("retirement replay or partial purge", again, err)
+	}
+	if err := tenant.Resume(ctx, actor); !errors.Is(err, heimdall.ErrConflict) {
+		t.Fatal("resume during uncertain retirement", err)
+	}
+	if _, err := members.Remove(ctx, actor, heimdall.MembershipInput{Target: target, IdempotencyKey: "while-retiring"}); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("membership change during retirement", err)
+	}
+	if allowed, err := tenant.Can(ctx, actor, f.Permission); err != nil || allowed {
+		t.Fatal("access during retirement", allowed, err)
+	}
+	if allowed, err := runtime.Tenant(other.WorkspaceID).Can(ctx, actor, f.Permission); err != nil || !allowed {
+		t.Fatal("neighboring workspace affected", allowed, err)
+	}
+	h.providerFault.Store("none")
+	var generation int64
+	if err := admin.QueryRow("SELECT generation FROM heimdall_managed.operations WHERE operation_id=$1", pending.OperationID).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	repair := provisioning.WorkspaceRecoveryOptions{
+		OperationID: pending.OperationID, ExpectedGeneration: generation, PolicyVersion: "p1",
+		InitiatingIssuer: actor.Identity().Issuer, InitiatingSubject: actor.Identity().Subject,
+		RecoveryToken: recoveryKey, AuditSinks: []string{"siem"},
+		VerifyQuiescence: func(context.Context, provisioning.WorkspaceRecoveryScope) (provisioning.WorkspaceRecoveryEvidence, error) {
+			return provisioning.WorkspaceRecoveryEvidence{}, nil
+		},
+	}
+	if _, err := provisioning.RecoverWorkspaceRetirement(ctx, db, h.config, h.manifest, repair); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("recovery without proof", err)
+	}
+	repair.VerifyQuiescence = func(_ context.Context, scope provisioning.WorkspaceRecoveryScope) (provisioning.WorkspaceRecoveryEvidence, error) {
+		if scope.Kind != "retire_workspace" || scope.WorkspaceID != created.WorkspaceID {
+			return provisioning.WorkspaceRecoveryEvidence{}, heimdall.ErrForbidden
+		}
+		return provisioning.WorkspaceRecoveryEvidence{OperatorID: "operator", EvidenceID: "retirement-drain"}, nil
+	}
+	retired, err := provisioning.RecoverWorkspaceRetirement(ctx, db, h.config, h.manifest, repair)
+	if err != nil || retired.Status != "retired" || retired.OperationID != pending.OperationID || retired.WorkspaceID != created.WorkspaceID {
+		t.Fatal("retirement recovery", retired, err)
+	}
+	if again, err := tenant.Retire(ctx, actor, input); err != nil || again.Status != "retired" || again.OperationID != retired.OperationID || count() != 0 || h.writes.Load()-before != int64((total+f.BatchSize-1)/f.BatchSize) {
+		t.Fatal("completed replay or purge", again, err)
+	}
+	var lifecycle string
+	var blocked bool
+	var candidates int
+	err = admin.QueryRow(`SELECT lifecycle, mutation_blocked,
+		(SELECT count(*) FROM heimdall_managed.membership_candidates c WHERE
+		  (c.product_id,c.environment,c.workspace_id)=(w.product_id,w.environment,w.workspace_id))
+		FROM heimdall_managed.workspaces w WHERE product_id='ledger' AND environment=$1 AND workspace_id=$2`,
+		h.options.Storage.Environment, created.WorkspaceID).Scan(&lifecycle, &blocked, &candidates)
+	if err != nil || lifecycle != "tombstoned" || blocked || candidates != 0 {
+		t.Fatal("tombstone or candidate cleanup", lifecycle, blocked, candidates, err)
+	}
+	rows, err := admin.Query(`SELECT event->>'payload' FROM heimdall.audit_events
+		WHERE product_id='ledger' AND environment=$1 AND strpos(convert_from(decode(translate(event->>'payload','-_','+/') ||
+		  repeat('=',(4-length(event->>'payload')%4)%4),'base64'),'UTF8'),$2)>0`,
+		h.options.Storage.Environment, retired.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var audit []string
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		eventBytes, err := base64.RawURLEncoding.DecodeString(payload)
+		var event struct{ EventType, Outcome, OperationID string }
+		if err != nil || json.Unmarshal(eventBytes, &event) != nil {
+			t.Fatal("retirement audit envelope", err)
+		}
+		if event.OperationID == retired.OperationID {
+			audit = append(audit, event.EventType+":"+event.Outcome)
+		}
+	}
+	slices.Sort(audit)
+	if err := rows.Err(); err != nil || !slices.Equal(audit, []string{
+		"heimdall.recovery.completed:succeeded",
+		"heimdall.workspace.retirement.attempt:attempted",
+		"heimdall.workspace.retirement.completed:outcome_unknown",
+		"heimdall.workspace.retirement.completed:succeeded",
+		"heimdall.workspace.retirement.completed:succeeded",
+		"heimdall.workspace.retirement.intent:requested",
+	}) {
+		t.Fatal("retirement audit trail", audit, err)
+	}
+	discovery, err := runtime.NewWorkspaceDiscovery(heimdall.DiscoveryOptions{ActiveKeyID: "cursor", Keys: map[string][]byte{"cursor": make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := discovery.List(ctx, actor, heimdall.WorkspaceListOptions{})
+	if err != nil || slices.ContainsFunc(page.Items, func(item heimdall.Workspace) bool { return item.ID == created.WorkspaceID }) {
+		t.Fatal("retired workspace in discovery", err)
+	}
+	if err := tenant.Resume(ctx, actor); !errors.Is(err, heimdall.ErrConflict) {
+		t.Fatal("resumed tombstone", err)
+	}
+	if _, err := tenant.Retire(ctx, actor, heimdall.WorkspaceRetirementInput{IdempotencyKey: "new-key"}); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("new operation on tombstone", err)
+	}
+	if again, err := runtime.Onboarding().Create(ctx, actor, create); err != nil || again != created {
+		t.Fatal("historical create receipt", again, err)
+	}
+	if allowed, err := tenant.Can(ctx, actor, f.Permission); err != nil || allowed {
+		t.Fatal("retired workspace accessed", allowed, err)
+	}
+	if _, err := admin.Exec(`INSERT INTO heimdall_managed.workspaces
+			(product_id,environment,workspace_id,name,lifecycle,mutation_blocked,created_at,updated_at)
+			VALUES ('ledger',$1,$2,'reuse','active',false,0,0)`, h.options.Storage.Environment, created.WorkspaceID); err == nil {
+		t.Fatal("reused retired workspace ID")
+	}
 }

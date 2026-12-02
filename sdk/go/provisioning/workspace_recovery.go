@@ -52,6 +52,11 @@ func RecoverOwnershipTransfer(ctx context.Context, db *sql.DB, configJSON, manif
 	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "transfer_owner")
 }
 
+// RecoverWorkspaceRetirement finishes a recorded retirement after verifying writer quiescence.
+func RecoverWorkspaceRetirement(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions) (WorkspaceRecoveryResult, error) {
+	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "retire_workspace")
+}
+
 func recoverOperation(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions, kinds ...string) (WorkspaceRecoveryResult, error) {
 	empty := WorkspaceRecoveryResult{}
 	configJSON, manifestJSON = append([]byte(nil), configJSON...), append([]byte(nil), manifestJSON...)
@@ -142,7 +147,10 @@ func recoverOperation(ctx context.Context, db *sql.DB, configJSON, manifestJSON 
 			manifest, contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile},
 			d.Artifact(), func(context.Context) (string, error) { return options.RecoveryToken, nil })
 		err = modelErr
-		if err == nil {
+		if err == nil && op.Intent.Kind == "retire_workspace" {
+			status = "retired"
+			err = model.PurgeWorkspace(ctx, op.WorkspaceID, id)
+		} else if err == nil {
 			var apply func(context.Context, string) error
 			if op.Intent.Kind == "transfer_owner" {
 				apply, err = model.PlanOwnershipTransfer(ctx, manifest.OwnerRole, op.Intent, true)

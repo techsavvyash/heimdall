@@ -8,19 +8,22 @@ import (
 )
 
 var AuditTypes = map[string][]string{
-	"heimdall.authorization.requested":  {"requested"},
-	"heimdall.authorization.completed":  {"allow", "deny", "invalid", "unavailable", "cancelled", "outcome_unknown"},
-	"heimdall.membership.intent":        {"requested"},
-	"heimdall.membership.attempt":       {"attempted"},
-	"heimdall.membership.completed":     {"succeeded", "failed", "outcome_unknown"},
-	"heimdall.ownership.intent":         {"requested"},
-	"heimdall.ownership.attempt":        {"attempted"},
-	"heimdall.ownership.completed":      {"succeeded", "failed", "outcome_unknown"},
-	"heimdall.authentication.completed": {"succeeded", "deny", "invalid", "unavailable", "cancelled"},
-	"heimdall.recovery.completed":       {"succeeded", "failed", "outcome_unknown"},
-	"heimdall.policy.completed":         {"succeeded", "failed"},
-	"heimdall.export.completed":         {"succeeded", "failed"},
-	"heimdall.identity.observed":        {"succeeded", "failed"},
+	"heimdall.authorization.requested":        {"requested"},
+	"heimdall.authorization.completed":        {"allow", "deny", "invalid", "unavailable", "cancelled", "outcome_unknown"},
+	"heimdall.membership.intent":              {"requested"},
+	"heimdall.membership.attempt":             {"attempted"},
+	"heimdall.membership.completed":           {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.workspace.retirement.intent":    {"requested"},
+	"heimdall.workspace.retirement.attempt":   {"attempted"},
+	"heimdall.workspace.retirement.completed": {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.ownership.intent":               {"requested"},
+	"heimdall.ownership.attempt":              {"attempted"},
+	"heimdall.ownership.completed":            {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.authentication.completed":       {"succeeded", "deny", "invalid", "unavailable", "cancelled"},
+	"heimdall.recovery.completed":             {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.policy.completed":               {"succeeded", "failed"},
+	"heimdall.export.completed":               {"succeeded", "failed"},
+	"heimdall.identity.observed":              {"succeeded", "failed"},
 }
 
 type AuditEvent struct {
@@ -163,8 +166,12 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 			return ErrInvalidArgument
 		}
 	}
-	if (strings.HasPrefix(e.EventType, "heimdall.membership.") || strings.HasPrefix(e.EventType, "heimdall.ownership.")) &&
+	if (strings.HasPrefix(e.EventType, "heimdall.membership.") || strings.HasPrefix(e.EventType, "heimdall.ownership.") || strings.HasPrefix(e.EventType, "heimdall.workspace.retirement.")) &&
 		(e.OperationID == "" || !hasTenant || e.ModelID == "" || e.ManifestVersion == 0 || e.Actor.Kind == "unknown") {
+		return ErrInvalidArgument
+	}
+	if strings.HasPrefix(e.EventType, "heimdall.workspace.retirement.") &&
+		(!hasTenant || e.Source != "sdk" || e.Target.Type != "workspace" || e.Target.ID != *e.TenantID || e.PolicyVersion == "") {
 		return ErrInvalidArgument
 	}
 	if e.EventType == "heimdall.policy.completed" && e.PolicyVersion == "" {

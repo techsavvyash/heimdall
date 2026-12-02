@@ -32,6 +32,9 @@ func main() {
 		return scope.WorkspaceID == "acme", nil
 	}
 	var _ func(*heimdall.Memberships, context.Context, string, heimdall.MembershipImportInput) (heimdall.MembershipStatus, error) = (*heimdall.Memberships).ImportMember
+	var _ func(*heimdall.Memberships, context.Context, string, heimdall.MembershipInput) (heimdall.MembershipStatus, error) = (*heimdall.Memberships).ImportOwner
+	var _ func(*heimdall.Tenant, context.Context, *heimdall.Principal, heimdall.WorkspaceRetirementInput) (heimdall.WorkspaceRetirementStatus, error) = (*heimdall.Tenant).Retire
+	_ = provisioning.RecoverWorkspaceRetirement
 }
 GO
 go mod tidy

@@ -249,14 +249,11 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	if (creating && i.Kind != "create_workspace") || (!creating && (i.Kind == "create_workspace" || i.WorkspaceID != a.WorkspaceID || !revisionValid)) || i.ProductID != b.ProductID || i.Environment != b.Environment || i.ManifestVersion != b.ManifestVersion || !valid(a.WorkspaceID, 128) || !valid(a.OperationID, 128) || a.OccurredAt < 0 || a.RecordedAt < a.OccurredAt || a.RecordedAt > maxSafe {
 		return nil, contract.ErrInvalidArgument
 	}
-	eventType, action := "heimdall.membership.intent", i.Kind
+	eventType, action := "heimdall."+contract.OperationFamily(i.Kind)+".intent", i.Kind
 	if creating {
 		action = "workspace.create"
 	} else if importing {
 		action = "membership.import"
-	}
-	if contract.IsOwnershipOperation(i.Kind) {
-		eventType = "heimdall.ownership.intent"
 	}
 	event := map[string]any{"schemaVersion": float64(1), "eventId": a.EventID, "eventType": eventType, "eventVersion": float64(1), "occurredAt": float64(a.OccurredAt), "recordedAt": float64(a.RecordedAt), "productId": b.ProductID, "environment": b.Environment, "tenantId": a.WorkspaceID, "actor": map[string]any{"kind": "user", "issuer": i.Actor.Issuer, "subject": i.Actor.Subject}, "target": map[string]any{"type": "workspace", "id": a.WorkspaceID}, "action": action, "outcome": "requested", "requestId": a.RequestID, "source": "sdk", "sdkVersion": contract.SDKVersion, "attributes": map[string]any{}, "operationId": a.OperationID, "modelId": b.ModelID, "manifestVersion": float64(b.ManifestVersion), "policyVersion": a.PolicyVersion}
 	if e = validateOperationAudit(event); e != nil {
@@ -285,10 +282,11 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 			var row workspaceRow
 			err := tx.QueryRowContext(ctx, `UPDATE heimdall_managed.workspaces SET mutation_blocked=true,updated_at=$5
             WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND revision=$4::bigint
-            AND lifecycle='active' AND NOT mutation_blocked AND updated_at<=$5
+            AND (lifecycle='active' OR ($6::boolean AND lifecycle='suspended'))
+            AND NOT mutation_blocked AND updated_at<=$5
             RETURNING NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off' AS primary,
              product_id,environment,workspace_id,name,lifecycle,mutation_blocked,revision::text,created_at::text,updated_at::text`,
-				b.ProductID, b.Environment, a.WorkspaceID, expectedRevision, a.RecordedAt).Scan(&row.Primary, &row.Product, &row.Environment, &row.Workspace, &row.Name, &row.Lifecycle, &row.Blocked, &row.Revision, &row.Created, &row.Updated)
+				b.ProductID, b.Environment, a.WorkspaceID, expectedRevision, a.RecordedAt, i.Kind == "retire_workspace").Scan(&row.Primary, &row.Product, &row.Environment, &row.Workspace, &row.Name, &row.Lifecycle, &row.Blocked, &row.Revision, &row.Created, &row.Updated)
 			if errors.Is(err, sql.ErrNoRows) {
 				return contract.ErrConflict
 			}

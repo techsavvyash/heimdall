@@ -46,6 +46,20 @@ export type MembershipStatus = Readonly<{
   status: "confirmed" | "pending";
   reason?: "recovery_required";
 }>;
+export type WorkspaceRetirementInput = Readonly<{ idempotencyKey: string }>;
+export type WorkspaceRetirementStatus = Readonly<
+  Omit<MembershipStatus, "status"> & { status: "retired" | "pending" }
+>;
+export type WorkspaceRetirementPolicy = (
+  actor: Principal,
+  workspaceId: string,
+  signal: AbortSignal,
+) => Promise<boolean>;
+type RetireWorkspace = (
+  actor: Principal,
+  input: WorkspaceRetirementInput,
+  call: Call,
+) => Promise<WorkspaceRetirementStatus>;
 export type Memberships = Readonly<{
   /** Import exact direct roles using a verified operator bearer and deployment policy. */
   importMember(
@@ -108,9 +122,16 @@ export function managedMemberships(
   gate: IdentityGate,
   authorizeImport?: MembershipImportPolicy,
   ownership?: { authorizeImport: MembershipImportPolicy | undefined },
-): Memberships {
+  authorizeRetirement?: WorkspaceRetirementPolicy,
+): { memberships: Memberships; retire: RetireWorkspace } {
   async function mutate(
-    kind: "add_member" | "assign_roles" | "remove_member" | "transfer_owner" | OwnerChangeKind,
+    kind:
+      | "add_member"
+      | "assign_roles"
+      | "remove_member"
+      | "transfer_owner"
+      | "retire_workspace"
+      | OwnerChangeKind,
     principal: Awaited<ReturnType<AuditedAuthentication["verifyMembershipOperator"]>>,
     input: MembershipInput | RolesInput,
     call: Call,
@@ -165,6 +186,7 @@ export function managedMemberships(
     let existing: ManagedOperation | null = null;
     let revision = "";
     let apply: Awaited<ReturnType<typeof planMembership>> | undefined;
+    const retiring = kind === "retire_workspace";
     const ownerChange = ownerChangeKinds.some((choice) => choice === kind);
     const importingOwner = kind === "import_owner";
     const policy = importingOwner ? ownership?.authorizeImport : authorizeImport;
@@ -179,7 +201,9 @@ export function managedMemberships(
             ? "invitation.accept"
             : kind === "transfer_owner"
               ? "ownership.transfer"
-              : (ownerChange ? "ownership." : "membership.") + kind,
+              : retiring
+                ? "workspace.retire"
+                : (ownerChange ? "ownership." : "membership.") + kind,
       config.openfga.modelId,
       config.manifestVersion,
       async (operation) => {
@@ -205,12 +229,29 @@ export function managedMemberships(
         const workspace = await workspaces.get(workspaceId, operation);
         if (
           !workspace ||
-          workspace.lifecycle !== "active" ||
+          (workspace.lifecycle !== "active" &&
+            !(retiring && workspace.lifecycle === "suspended")) ||
           workspace.mutationBlocked !== !!existing
         )
           return false;
         if (sponsor && (await gate.check(sponsor, operation)) !== false) return false;
         revision = workspace.revision;
+        if (retiring) {
+          if (
+            principal.kind !== "human" ||
+            !authorizeRetirement ||
+            (await authorizeRetirement(principal as Principal, workspaceId, operation)) !== true ||
+            !(await model.checkRole(
+              encodeIdentity(actor.issuer, actor.subject),
+              workspaceId,
+              ownerRole,
+              operation,
+            ))
+          )
+            return false;
+          apply = (operationId, signal) => model.purgeWorkspace(workspaceId, operationId, signal);
+          return true;
+        }
         apply =
           kind === "transfer_owner"
             ? await planOwnershipTransfer(model, ownerRole, intent, operation)
@@ -294,7 +335,7 @@ export function managedMemberships(
     }
   }
   const execute = async (...args: Parameters<typeof mutate>) => (await mutate(...args))!;
-  return Object.freeze({
+  const memberships: Memberships = Object.freeze({
     async importMember(operatorBearer, input, call) {
       if (!(call?.signal instanceof AbortSignal)) throw new HeimdallError("invalid_argument");
       const signal = AbortSignal.any([call.signal, AbortSignal.timeout(30_000)]);
@@ -336,4 +377,20 @@ export function managedMemberships(
     transferOwnership: (actor, input, call) => execute("transfer_owner", actor, input, call),
     remove: (actor, input, call) => execute("remove_member", actor, input, call),
   });
+  return {
+    memberships,
+    async retire(actor, input, call) {
+      if (!auth.owns(actor)) throw new HeimdallError("unauthenticated");
+      const result = await execute(
+        "retire_workspace",
+        actor,
+        {
+          target: { issuer: actor.issuer, subject: actor.subject },
+          idempotencyKey: input?.idempotencyKey,
+        },
+        call,
+      );
+      return { ...result, status: result.status === "confirmed" ? "retired" : "pending" };
+    },
+  };
 }

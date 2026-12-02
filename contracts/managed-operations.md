@@ -204,3 +204,20 @@ These factories do not authenticate actors, validate remote confirmations or
 implement a scheduler. Standalone workspace/candidate readers now have matching retained factories
 (documented in managed-candidates.md). Public managed orchestration remains open. No public
 managed endpoint or automatic quarantine recovery is introduced.
+
+## Ownership and workspace retirement
+
+Managed protocol 2 adds `grant_owner`, `revoke_owner`, `remove_owner`, and
+`import_owner`. The runtime uses the `heimdall.ownership` intent, attempt, and
+completion events. These intents carry no ordinary roles. `remove_owner`
+removes the target from the discovery projection. Grant, revoke, and import
+preserve membership and update the candidate observation.
+
+Managed protocol 3 adds `retire_workspace`. The intent target is the verified
+initiating principal and the roles array is empty. The workspace may be active
+or suspended at reservation. The `heimdall.workspace.retirement` audit family
+has intent, attempt, and completion events with the bound workspace, operation,
+model, and manifest. The final audited completion transaction deletes every
+discovery candidate for the workspace and commits its permanent tombstone. The
+journal and idempotency key persist. All dispatched retirement attempts use
+the same generation fencing and writer-quiescence requirements as membership.

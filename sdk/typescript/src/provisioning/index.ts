@@ -195,6 +195,7 @@ export {
   recoverWorkspaceCreation,
   recoverMembership,
   recoverOwnershipTransfer,
+  recoverWorkspaceRetirement,
 } from "./workspace-recovery.js";
 export type { WorkspaceRecoveryOptions, WorkspaceRecoveryScope } from "./workspace-recovery.js";
 export { rebuildDiscovery } from "./discovery-rebuild.js";
