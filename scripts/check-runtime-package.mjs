@@ -64,7 +64,7 @@ try {
   );
   writeFileSync(
     join(work, "consumer.ts"),
-    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions } from '@techsavvyash/heimdall-sdk';
+    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
 declare const pool: Parameters<typeof createPostgresStorage>[0];
 const storage = createPostgresStorage(pool,{productId:'ledger',environment:'production',auditSinks:['siem']});
@@ -74,6 +74,13 @@ const signal = new AbortController().signal;
 const runtime = await createHeimdall(config, manifest, options, {signal});
 const principal: Principal = await runtime.tokens.verify('access-token', {signal});
 const digest: string = auditEventDigest({});
+const importPolicy: MembershipImportPolicy = async (scope) => scope.workspaceId === 'acme';
+options.authorizeMembershipImport = importPolicy;
+const input: MembershipImportInput = {
+  target: {issuer: 'https://accounts.example.test', subject: 'member'}, roles: ['viewer'], idempotencyKey: 'import-1',
+};
+const imported: Promise<MembershipStatus> = runtime.tenant('acme').memberships!.importMember('operator-token', input, {signal});
+void imported;
 void principal; void digest;
 // @ts-expect-error Caller-created objects lack verified principal provenance.
 const forged: Principal = {issuer:'x',subject:'x',kind:'human',productId:'x',environment:'x',policyVersion:'x',identityValidatedAt:0,expiresAt:1};
