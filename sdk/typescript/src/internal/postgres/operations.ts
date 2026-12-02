@@ -425,8 +425,8 @@ export class OperationRecords {
     if (!token(operationId, 128)) throw new HeimdallError("invalid_argument");
     return this.read(operationId, hash(actor), false, signal);
   }
-  async findIntent(intent: Intent, key: string, signal: AbortSignal) {
-    const { fingerprint, keyDigest } = intentDigests(intent, key);
+  async findIntent(intent: Intent, key: string, signal: AbortSignal, importing = false) {
+    const { fingerprint, keyDigest } = intentDigests(intent, key, importing);
     const record = await this.read(keyDigest, hash(intent.actor), true, signal);
     if (record && record.fingerprint !== fingerprint) throw new HeimdallError("conflict");
     return record;
@@ -845,8 +845,9 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
     allocation: Allocation,
     expectedRevision: string,
     caller?: AbortSignal,
+    importing = false,
   ): Promise<ManagedOperation> {
-    return this.begin(intentJSON, key, allocation, false, expectedRevision, caller);
+    return this.begin(intentJSON, key, allocation, false, expectedRevision, caller, importing);
   }
   private async begin(
     intentJSON: string,
@@ -855,13 +856,14 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
     creating: boolean,
     expectedRevision: string | undefined,
     caller?: AbortSignal,
+    importing = false,
   ): Promise<ManagedOperation> {
     const signal = caller
       ? AbortSignal.any([caller, AbortSignal.timeout(5000)])
       : AbortSignal.timeout(5000);
     checkCancellation(signal);
     const i = parseIntent(intentJSON),
-      d = intentDigests(i, key),
+      d = intentDigests(i, key, importing),
       b = this.binding,
       a = { ...allocation };
     if (
@@ -892,7 +894,7 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
       tenantId: a.workspaceId,
       actor: { kind: "user", ...i.actor },
       target: { type: "workspace", id: a.workspaceId },
-      action: creating ? "workspace.create" : i.kind,
+      action: creating ? "workspace.create" : importing ? "membership.import" : i.kind,
       outcome: "requested",
       requestId: a.requestId,
       source: "sdk",

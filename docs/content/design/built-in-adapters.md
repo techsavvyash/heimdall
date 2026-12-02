@@ -228,11 +228,80 @@ Recovery is at-least-once execution with idempotent local transitions, not exact
 
 ## Migration, adoption and exit
 
-New products may choose managed mode. Existing products keep their IDs and the core WorkspaceSource path, with built-in sessions if useful. There is no runtime mode switch. A future import must validate namespace collisions, relationships and ownership, freeze writers, and reconcile before cutover; do not silently copy tables or regenerate tenant IDs.
+New products may choose managed mode. Existing products keep their IDs and the core WorkspaceSource path, with built-in sessions if useful. There is no runtime mode switch. Adopting an existing workspace requires validating namespace collisions, relationships and ownership, freezing writers, and reconciling before cutover. Once a workspace is active, use operator membership import for its non-owner members.
 
 Provide a documented export of workspace IDs/lifecycle and sanitized operation metadata, plus a mapping of the model/relations needed for exit. Session secrets are not included in ordinary export; replacing session storage may require users to log in again. Exiting managed mode requires a maintenance window, resolved dispatched operations, preserved IDs and an explicit transfer of lifecycle/recovery responsibility. It is not a package uninstall operation.
 
 Back up adapter state and encryption keys. Restoring PostgreSQL independently of OpenFGA can lose revocation intents or replay old grants. After a restore, keep managed authorization disabled until an operator reconciles the two systems and session/operation replay policy. Do not automatically run a restored backlog against live tuples.
+
+## Operator membership import
+
+A backend backfill can import one member at a time after managed onboarding activates the workspace with its owner. A low-level owner tuple write alone does not create an active managed workspace. OpenFGA remains authoritative for membership and grants. The product supplies the migration input and decides when to stop importing.
+
+Configure a read-only `authorizeMembershipImport` / `AuthorizeMembershipImport` policy against the operator's verified issuer and subject, product, environment, and workspace. The policy also receives the target identity and requested roles. Imports are denied by default. For an unattended job, configure a ZITADEL service account to issue JWT access tokens. Request the product API audience for introspection and the ZITADEL API audience for the active-user lookup. Heimdall verifies the bearer in the import flow. Regular user authentication continues to require a human account. [ZITADEL client credentials](https://zitadel.com/docs/guides/integrate/service-accounts/client-credentials) · [ZITADEL API access](https://zitadel.com/docs/guides/integrate/zitadel-apis/access-zitadel-apis)
+
+```ts
+// Set this option on the product's existing managed createHeimdall call.
+options.authorizeMembershipImport = async (scope) =>
+  scope.productId === productId &&
+  scope.environment === environment &&
+  scope.actor.issuer === issuer &&
+  scope.actor.subject === importServiceSubject &&
+  importWorkspaces.has(scope.workspaceId);
+
+const receipt = await heimdall.tenant(workspaceId).memberships!.importMember(
+  operatorAccessToken,
+  { target: { issuer, subject }, roles: ["viewer"], idempotencyKey },
+  { signal },
+);
+```
+
+```go
+// Set this option on the product's existing managed heimdall.New call.
+options.AuthorizeMembershipImport = func(_ context.Context, scope heimdall.MembershipImportScope) (bool, error) {
+    return scope.ProductID == productID && scope.Environment == environment &&
+        scope.Actor.Issuer == issuer && scope.Actor.Subject == importServiceSubject &&
+        importWorkspaces[scope.WorkspaceID], nil
+}
+
+receipt, err := client.Tenant(workspaceID).Memberships().ImportMember(
+    ctx, operatorAccessToken, heimdall.MembershipImportInput{
+        Target: heimdall.Identity{Issuer: issuer, Subject: subject},
+        Roles: []string{"viewer"}, IdempotencyKey: idempotencyKey,
+    },
+)
+```
+
+```mermaid
+sequenceDiagram
+    participant Job as Product backfill
+    participant SDK as Heimdall managed SDK
+    participant ID as ZITADEL
+    participant Policy as Product import policy
+    participant DB as Managed journal and audit
+    participant FGA as OpenFGA
+    Job->>SDK: Operator JWT, workspace, target, roles, and retry key
+    SDK->>ID: Check JWT, introspection, and active operator
+    SDK->>DB: Commit authorization request
+    SDK->>Policy: Evaluate scoped import
+    SDK->>DB: Check for a receipt and read active workspace
+    SDK->>FGA: Read direct grants and check owner
+    SDK->>DB: Commit authorization decision
+    SDK->>DB: Reserve operation and block workspace
+    SDK->>FGA: Apply role difference and verify direct grants
+    alt Write and readback confirmed
+        SDK->>DB: Confirm, update candidate, and unblock workspace
+        SDK-->>Job: Confirmed receipt
+    else Write outcome uncertain
+        SDK->>DB: Keep workspace blocked
+        SDK-->>Job: Pending receipt requiring recovery
+    end
+```
+
+- Use the configured issuer and the target's stable subject. Exact replacement applies to direct product roles. An empty role list retains the member tuple. Import rejects the manifest's owner role and rejects a target who already owns the workspace.
+- A new import requires an active workspace and a free mutation gate. The SDK commits the journal and audit before a remote write. If the grants already match OpenFGA, a new operation can confirm without sending a provider mutation.
+- Reuse the same key for transport retries. The key is scoped to the import action, product, environment, and verified operator. The fingerprint binds the target, workspace, role set, and manifest version. Each call rechecks policy. An authorized replay returns the recorded operation status without reapplying old grants. Use a new key for a deliberate update. Keep the SDK-generated journal operation ID.
+- For a receipt requiring recovery, use the existing managed membership recovery procedure with verified writer quiescence. The journal uses the existing `add_member` kind and a separate import key namespace. The authorization and intent audit actions are `membership.import`.
 
 ## Tradeoffs and footguns
 

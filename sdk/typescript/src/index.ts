@@ -45,6 +45,8 @@ export type {
 
 export type {
   MembershipInput,
+  MembershipImportInput,
+  MembershipImportPolicy,
   MembershipStatus,
   Memberships,
 } from "./internal/managed-memberships.js";

@@ -4,7 +4,11 @@ import type {
   TenantSSOPolicySource,
 } from "./internal/audited-authentication.js";
 import { randomUUID } from "node:crypto";
-import { managedMemberships, type Memberships } from "./internal/managed-memberships.js";
+import {
+  managedMemberships,
+  type Memberships,
+  type MembershipImportPolicy,
+} from "./internal/managed-memberships.js";
 import type { ManagedWorkspace, WorkspaceRecords } from "./internal/postgres/workspaces.js";
 import { managedOnboarding } from "./internal/managed-onboarding.js";
 import type {
@@ -68,6 +72,7 @@ export type RuntimeOptions = {
   tenantSSOPolicy?: TenantSSOPolicySource;
   resourceAccess?: ResourceAccess;
   authorizeWorkspaceCreation?: WorkspaceCreationPolicy;
+  authorizeMembershipImport?: MembershipImportPolicy;
   authorizeWorkspaceLifecycle?: WorkspaceLifecyclePolicy;
   authorizeManagedExport?: ManagedExportPolicy;
   identityFreshnessMs?: number;
@@ -271,6 +276,9 @@ export async function createHeimdall(
     throw new HeimdallError("invalid_argument");
   const authorize = options.authorizeWorkspaceCreation;
   const authorizeLifecycle = options.authorizeWorkspaceLifecycle;
+  const authorizeImport = options.authorizeMembershipImport;
+  if (authorizeImport !== undefined && typeof authorizeImport !== "function")
+    throw new HeimdallError("invalid_argument");
   const operations = storage.managed?.operations?.({
     productId: config.productId,
     environment: config.environment,
@@ -500,6 +508,7 @@ export async function createHeimdall(
             authentication,
             model,
             gate,
+            authorizeImport,
           );
         const setLifecycle = async (
           actor: Principal,

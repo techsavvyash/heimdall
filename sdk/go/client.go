@@ -58,6 +58,7 @@ type Options struct {
 	TenantSSOPolicy             TenantSSOPolicySource
 	AuthorizeManagedExport      ManagedExportPolicy
 	AuthorizeWorkspaceCreation  WorkspaceCreationPolicy
+	AuthorizeMembershipImport   MembershipImportPolicy
 	AuthorizeWorkspaceLifecycle WorkspaceLifecyclePolicy
 	PolicyVersion               string
 	IdentityFreshnessMs         *int64
@@ -273,7 +274,10 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			return nil, ErrInvalidArgument
 		}
 		if managed.Workspace != nil {
-			client.membership = &membershipRuntime{deployment.Manifest().OwnerRole, gate, model, managed.Workspace}
+			client.membership = &membershipRuntime{
+				ownerRole: deployment.Manifest().OwnerRole, authorizeImport: options.AuthorizeMembershipImport,
+				gate: gate, model: model, workspace: managed.Workspace,
+			}
 		}
 		client.onboarding = &WorkspaceOnboarding{
 			config: configJSON, manifest: manifestJSON,

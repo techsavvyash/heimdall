@@ -134,9 +134,11 @@ export function parseIntent(raw: string): Intent {
 export function intentDigests(
   i: Intent,
   idempotencyKey: string,
+  importing = false,
 ): { fingerprint: string; keyDigest: string } {
   validateIntent(i);
   if (
+    (importing && i.kind !== "add_member") ||
     typeof idempotencyKey !== "string" ||
     !idempotencyKey.isWellFormed() ||
     !idempotencyKey ||
@@ -159,7 +161,7 @@ export function intentDigests(
       i.manifestVersion,
     ]),
     keyDigest: digest([
-      "heimdall.idempotency.v1",
+      importing ? "heimdall.membership-import.idempotency.v1" : "heimdall.idempotency.v1",
       i.productId,
       i.environment,
       i.kind,

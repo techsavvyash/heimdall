@@ -147,6 +147,17 @@ func ParseIntent(raw []byte) (Intent, error) {
 
 // IntentDigests always validates before hashing and never authorizes the intent.
 func IntentDigests(i Intent, idempotencyKey string) (IntentDigest, error) {
+	return intentDigests(i, idempotencyKey, "heimdall.idempotency.v1")
+}
+
+func MembershipImportDigests(i Intent, key string) (IntentDigest, error) {
+	if i.Kind != "add_member" {
+		return IntentDigest{}, ErrInvalidArgument
+	}
+	return intentDigests(i, key, "heimdall.membership-import.idempotency.v1")
+}
+
+func intentDigests(i Intent, idempotencyKey, domain string) (IntentDigest, error) {
 	if err := ValidateIntent(i); err != nil {
 		return IntentDigest{}, err
 	}
@@ -161,7 +172,7 @@ func IntentDigests(i Intent, idempotencyKey string) (IntentDigest, error) {
 	fields := []string{"heimdall.intent.v1", i.ProductID, i.Environment, i.Kind, actor, target, i.WorkspaceID, i.Name}
 	prefix := stringArray(fields)
 	canonical := prefix[:len(prefix)-1] + "," + stringArray(roles) + "," + strconv.Itoa(i.ManifestVersion) + "]"
-	keyScope := stringArray([]string{"heimdall.idempotency.v1", i.ProductID, i.Environment, i.Kind, actor, idempotencyKey})
+	keyScope := stringArray([]string{domain, i.ProductID, i.Environment, i.Kind, actor, idempotencyKey})
 	return IntentDigest{sha(canonical), sha(keyScope)}, nil
 }
 

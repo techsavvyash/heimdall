@@ -15,15 +15,20 @@ func (a *Authentication) CheckPermission(ctx context.Context, principal *identit
 }
 
 func (a *Authentication) CheckLinkedPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, evaluate func(context.Context, string) (bool, error)) (bool, error) {
-	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, nil, evaluate)
+	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, nil, false, evaluate)
+}
+
+// CheckMembershipImport uses deployment policy in place of tenant user SSO.
+func (a *Authentication) CheckMembershipImport(ctx context.Context, principal *identity.Principal, tenant, model string, version int, evaluate func(context.Context) (bool, error)) (bool, error) {
+	return a.checkTargetPermission(ctx, principal, tenant, "membership.import", model, version, "", nil, true, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
 }
 
 func (a *Authentication) CheckResourcePermission(ctx context.Context, principal *identity.Principal, tenant, resourceType, resourceID, permission, model string, version int, parent string, evaluate func(context.Context) (bool, error)) (bool, error) {
 	target := map[string]any{"type": resourceType, "id": resourceID}
-	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, target, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
+	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, target, false, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
 }
 
-func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, evaluate func(context.Context, string) (bool, error)) (bool, error) {
+func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, operatorImport bool, evaluate func(context.Context, string) (bool, error)) (bool, error) {
 	if !a.Owns(principal) {
 		return false, contract.ErrUnauthenticated
 	}
@@ -53,8 +58,10 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 		if err := a.verifier.CheckCurrent(ctx, principal); err != nil {
 			return false, err
 		}
-		if allowed, err := a.permitsTenant(ctx, principal, tenant); err != nil || !allowed {
-			return false, err
+		if !operatorImport {
+			if allowed, err := a.permitsTenant(ctx, principal, tenant); err != nil || !allowed {
+				return false, err
+			}
 		}
 		return evaluate(ctx, decisionID)
 	})

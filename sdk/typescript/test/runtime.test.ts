@@ -4,7 +4,7 @@ import {
   recoverWorkspaceCreation,
 } from "../src/provisioning/index.js";
 import { Pool } from "pg";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   createDirectoryCleanup,
   createDirectoryEnrollment,
@@ -25,6 +25,7 @@ const read = (name: string) =>
 const base = read("configuration-v1.json");
 const token = read("token-verification.json");
 const status = read("identity-status.json")[0];
+const membershipImport = read("membership-import.json");
 const raw = token.vectors.find((v: { name: string }) => v.name === "valid").token;
 const cases = read("runtime-startup.json") as { name: string; failure: string; expected: string }[];
 afterEach(() => {
@@ -63,6 +64,27 @@ function setup(failure = "", environment = "production") {
   metadata.jwks_uri = token.issuer + "/keys";
   if (failure === "issuer") metadata.issuer += "/";
   if (failure === "introspection") metadata.introspection_endpoint = token.issuer + "/unexpected";
+  const importKey =
+    environment === "onboarding-ts" ? generateKeyPairSync("rsa", { modulusLength: 2048 }) : null;
+  const extraSubjects = new Map<string, string>();
+  const issue = (subject: string) => {
+    const body = [
+      JSON.stringify({ alg: "RS256", kid: "membership-import" }),
+      JSON.stringify({
+        iss: config.issuer,
+        sub: subject,
+        aud: config.audience,
+        iat: Math.floor(token.now / 1000),
+        exp: status.introspection.exp,
+      }),
+    ]
+      .map((value) => Buffer.from(value).toString("base64url"))
+      .join(".");
+    const bearer =
+      body + "." + sign("sha256", Buffer.from(body), importKey!.privateKey).toString("base64url");
+    extraSubjects.set(bearer, subject);
+    return bearer;
+  };
   const events: Record<string, unknown>[] = [];
   const fga = { writes: 0, fault: "none", ownerCount: 0 };
   const tuples: { user: string; object: string; relation: string }[] = [];
@@ -221,6 +243,31 @@ function setup(failure = "", environment = "production") {
       if (url.endsWith("/check")) {
         order.push("check");
         const check = JSON.parse(String(init?.body));
+        const importedUser = encodeIdentity(config.issuer, membershipImport.target);
+        if (
+          check.authorization_model_id === config.openfga.modelId &&
+          check.consistency === "HIGHER_CONSISTENCY" &&
+          check.tuple_key.user === importedUser
+        ) {
+          const direct = tuples.filter(
+            (tuple) => tuple.user === importedUser && tuple.object === check.tuple_key.object,
+          );
+          const member = direct.some((tuple) => tuple.relation === "member");
+          const permission = Object.keys(artifact.permissions).find(
+            (name) => artifact.permissions[name] === check.tuple_key.relation,
+          );
+          return Response.json({
+            allowed:
+              member &&
+              (check.tuple_key.relation === "member" ||
+                Object.keys(artifact.roles).some(
+                  (role) =>
+                    permission &&
+                    manifest.roles[role]?.includes(permission) &&
+                    direct.some((tuple) => tuple.relation === artifact.roles[role]!.assignment),
+                )),
+          });
+        }
         if (
           check.authorization_model_id !== config.openfga.modelId ||
           check.consistency !== "HIGHER_CONSISTENCY" ||
@@ -282,12 +329,54 @@ function setup(failure = "", environment = "production") {
               )),
         });
       }
-      if (url.endsWith("/keys")) return Response.json(token.jwks);
-      if (url.endsWith("/introspect")) return Response.json(status.introspection);
+      if (url.endsWith("/keys"))
+        return Response.json(
+          importKey
+            ? {
+                keys: [
+                  ...token.jwks.keys,
+                  {
+                    ...importKey.publicKey.export({ format: "jwk" }),
+                    kid: "membership-import",
+                    alg: "RS256",
+                  },
+                ],
+              }
+            : token.jwks,
+        );
+      if (url.endsWith("/introspect")) {
+        const subject = extraSubjects.get(
+          new URLSearchParams(String(init?.body)).get("token") ?? "",
+        );
+        return Response.json(
+          subject ? { ...status.introspection, sub: subject } : status.introspection,
+        );
+      }
+      for (const subject of extraSubjects.values()) {
+        if (url === config.issuer + "/v2/users/" + subject)
+          return Response.json({
+            user: {
+              userId: subject,
+              state: "USER_STATE_ACTIVE",
+              ...(subject === membershipImport.operator ? { machine: {} } : { human: {} }),
+            },
+          });
+      }
       return Response.json(status.user);
     }),
   );
-  return { config, manifest, options, events, order, fga, realFetch, artifact, resourceRuntime };
+  return {
+    config,
+    manifest,
+    options,
+    events,
+    order,
+    fga,
+    realFetch,
+    artifact,
+    resourceRuntime,
+    issue,
+  };
 }
 test.each(cases)("public runtime startup $name", async (c) => {
   const s = setup(c.failure);
@@ -1396,6 +1485,148 @@ test.skipIf(!process.env.HEIMDALL_TEST_DATABASE_URL || !!process.env.HEIMDALL_TE
         call.signal,
       );
       await expect(release(reactivation, call.signal)).rejects.toThrow("conflict");
+
+      const f = membershipImport;
+      const operatorToken = s.issue(f.operator);
+      const targetToken = s.issue(f.target);
+      const importTarget = { issuer: actor.issuer, subject: f.target };
+      const initial = {
+        target: importTarget,
+        roles: f.initialRoles,
+        idempotencyKey: "import-first",
+      };
+      let importAllowed = true;
+      s.options.authorizeMembershipImport = async (scope) =>
+        importAllowed &&
+        scope.actor.issuer === actor.issuer &&
+        scope.actor.subject === f.operator &&
+        scope.productId === s.config.productId &&
+        scope.environment === s.config.environment &&
+        [winner.workspaceId, f.missingWorkspace].includes(scope.workspaceId);
+      s.options.authorizeWorkspaceLifecycle = async () => true;
+      const importer = await open();
+      const tenant = importer.tenant(winner.workspaceId);
+      const memberships = tenant.memberships!;
+      const owner = await importer.tokens.verify(raw, call);
+      await expect(importer.tokens.verify(operatorToken, call)).rejects.toThrow("unauthenticated");
+      await expect(changes.importMember(operatorToken, initial, call)).rejects.toThrow("forbidden");
+      await expect(memberships.importMember(raw, initial, call)).rejects.toThrow("forbidden");
+      await expect(memberships.importMember("key", initial, call)).rejects.toThrow(
+        "unauthenticated",
+      );
+      await expect(
+        importer.tenant(f.missingWorkspace).memberships!.importMember(operatorToken, initial, call),
+      ).rejects.toThrow("forbidden");
+      await expect(
+        importer.tenant(expectedActive[0]!).memberships!.importMember(operatorToken, initial, call),
+      ).rejects.toThrow("forbidden");
+      await expect(
+        memberships.importMember(
+          operatorToken,
+          { ...initial, roles: [s.manifest.ownerRole] },
+          call,
+        ),
+      ).rejects.toThrow("invalid_argument");
+      await expect(
+        memberships.importMember(
+          operatorToken,
+          { ...initial, target: { issuer: "https://other.invalid", subject: f.target } },
+          call,
+        ),
+      ).rejects.toThrow("invalid_argument");
+      await expect(
+        memberships.importMember(
+          operatorToken,
+          { ...initial, target: { issuer: owner.issuer, subject: owner.subject } },
+          call,
+        ),
+      ).rejects.toThrow("forbidden");
+      const beforeImport = s.fga.writes;
+      const imported = await memberships.importMember(operatorToken, initial, call);
+      expect(imported.status).toBe("confirmed");
+      expect(await memberships.importMember(operatorToken, initial, call)).toEqual(imported);
+      expect(s.fga.writes - beforeImport).toBe(1);
+      const recordedImport = await admin.query(
+        `SELECT event->>'payload' AS payload FROM heimdall.audit_events
+         WHERE environment=$1 AND strpos(convert_from(decode(translate(event->>'payload','-_','+/') ||
+           repeat('=',(4-length(event->>'payload')%4)%4),'base64'),'UTF8'),$2)>0`,
+        [s.config.environment, imported.operationId],
+      );
+      const importIntents = recordedImport.rows
+        .map(({ payload }) => JSON.parse(Buffer.from(payload, "base64url").toString("utf8")))
+        .filter((event) => event.eventType === "heimdall.membership.intent");
+      expect(importIntents).toMatchObject([
+        {
+          action: "membership.import",
+          operationId: imported.operationId,
+          actor: { subject: f.operator },
+        },
+      ]);
+      const importedPrincipal = await importer.tokens.verify(targetToken, call);
+      await expect(tenant.can(importedPrincipal, f.allowedPermission, call)).resolves.toBe(true);
+      await expect(tenant.can(importedPrincipal, f.deniedPermission, call)).resolves.toBe(false);
+      importAllowed = false;
+      await expect(memberships.importMember(operatorToken, initial, call)).rejects.toThrow(
+        "forbidden",
+      );
+      importAllowed = true;
+      const changed = { ...initial, roles: f.replacementRoles };
+      await expect(memberships.importMember(operatorToken, changed, call)).rejects.toThrow(
+        "conflict",
+      );
+      const next = { ...changed, idempotencyKey: "import-next" };
+      expect((await memberships.importMember(operatorToken, next, call)).status).toBe("confirmed");
+      expect(await memberships.importMember(operatorToken, initial, call)).toEqual(imported);
+      const beforeNoop = s.fga.writes;
+      expect(
+        (
+          await memberships.importMember(
+            operatorToken,
+            { ...next, idempotencyKey: "import-noop" },
+            call,
+          )
+        ).status,
+      ).toBe("confirmed");
+      expect(s.fga.writes).toBe(beforeNoop);
+      await expect(tenant.can(importedPrincipal, f.deniedPermission, call)).resolves.toBe(true);
+      await tenant.suspend!(owner, call);
+      const last = { ...initial, idempotencyKey: "import-final", roles: [] };
+      await expect(memberships.importMember(operatorToken, last, call)).rejects.toThrow(
+        "forbidden",
+      );
+      await tenant.resume!(owner, call);
+      s.fga.fault = f.writeFault;
+      const pendingImport = await memberships.importMember(operatorToken, last, call);
+      expect(pendingImport).toMatchObject({ status: "pending", reason: "recovery_required" });
+      expect(await memberships.importMember(operatorToken, last, call)).toEqual(pendingImport);
+      expect(await s.options.storage.managed!.allows(winner.workspaceId, call.signal)).toBe(false);
+      s.fga.fault = "none";
+      const row = await admin.query(
+        "SELECT generation FROM heimdall_managed.operations WHERE operation_id=$1",
+        [pendingImport.operationId],
+      );
+      const repair = {
+        operationId: pendingImport.operationId,
+        expectedGeneration: Number(row.rows[0]?.generation),
+        policyVersion: "p1",
+        initiatingActor: { issuer: actor.issuer, subject: f.operator },
+        recoveryToken: process.env.HEIMDALL_TEST_PINNED_OPENFGA_KEY ?? "new-key",
+        auditSinks: ["siem"],
+        verifyQuiescence: async () => ({
+          operatorId: "repair-operator",
+          evidenceId: "import-drain",
+        }),
+      };
+      const confirmed = await recoverMembership(
+        pool,
+        JSON.stringify(s.config),
+        JSON.stringify(s.manifest),
+        repair,
+        call.signal,
+      );
+      expect(confirmed.status).toBe("confirmed");
+      expect(await memberships.importMember(operatorToken, last, call)).toEqual(confirmed);
+      await expect(tenant.can(importedPrincipal, f.allowedPermission, call)).resolves.toBe(false);
     } finally {
       await Promise.all([pool.end(), admin.end()]);
     }

@@ -23,7 +23,7 @@ type Gate = {
 };
 type Principal = Readonly<
   Identity & {
-    kind: "human";
+    kind: "human" | "machine";
     productId: string;
     environment: string;
     policyVersion: string;
@@ -70,8 +70,9 @@ export class IdentityVerifier {
   owns(value: unknown) {
     return typeof value === "object" && value !== null && this.principals.has(value);
   }
-  sessionPrincipal(principal: Principal): Principal {
-    if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
+  sessionPrincipal<P extends Principal>(principal: P): P {
+    if (!this.owns(principal) || principal.kind !== "human")
+      throw new HeimdallError("unauthenticated");
     const copy = Object.freeze({ ...principal });
     this.principals.add(copy);
     return copy;
@@ -169,7 +170,12 @@ export class IdentityVerifier {
     )
       throw new HeimdallError("unavailable");
   }
-  async verify(raw: string, context = "bearer", signal?: AbortSignal): Promise<Principal> {
+  async verify(
+    raw: string,
+    context = "bearer",
+    signal?: AbortSignal,
+    operator = false,
+  ): Promise<Principal> {
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
     checkCancellation(bounded);
     if (!/^[A-Za-z0-9:_-]{1,256}$/.test(context)) throw new HeimdallError("invalid_argument");
@@ -185,6 +191,7 @@ export class IdentityVerifier {
           identity,
           digest,
           context,
+          operator,
         ]),
       )
       .digest("hex");
@@ -278,13 +285,16 @@ export class IdentityVerifier {
       const user = lookup.body?.user as Record<string, unknown> | undefined;
       if (!user || typeof user !== "object" || user.userId !== token.subject)
         throw new HeimdallError("unavailable");
-      if (
-        !user.human ||
-        typeof user.human !== "object" ||
-        Array.isArray(user.human) ||
-        user.machine !== undefined
-      )
-        return deny("token_inactive");
+      const human = user.human && typeof user.human === "object" && !Array.isArray(user.human);
+      const machine =
+        user.machine && typeof user.machine === "object" && !Array.isArray(user.machine);
+      const kind =
+        human && user.machine === undefined
+          ? "human"
+          : operator && machine && user.human === undefined
+            ? "machine"
+            : null;
+      if (!kind) return deny("token_inactive");
       if (user.state === "USER_STATE_DELETED") return deny("identity_deleted");
       if (user.state === "USER_STATE_INACTIVE" || user.state === "USER_STATE_LOCKED")
         return deny("identity_inactive");
@@ -297,7 +307,7 @@ export class IdentityVerifier {
       const principal = Object.freeze({
         issuer: token.issuer,
         subject: token.subject,
-        kind: "human" as const,
+        kind,
         productId: this.config.productId,
         environment: this.config.environment,
         policyVersion: this.config.policyVersion,

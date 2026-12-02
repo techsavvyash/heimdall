@@ -29,6 +29,11 @@ import (
 	"time"
 )
 
+type membershipImportFixture struct {
+	Operator, Target, MissingWorkspace, AllowedPermission, DeniedPermission, WriteFault string
+	InitialRoles, ReplacementRoles                                                      []string
+}
+
 type runtimeHarness struct {
 	checks           atomic.Int64
 	writes           atomic.Int64
@@ -37,6 +42,8 @@ type runtimeHarness struct {
 	config, manifest []byte
 	options          heimdall.Options
 	token            string
+	issue            func(string) string
+	importFixture    membershipImportFixture
 	mu               sync.Mutex
 	events           []map[string]any
 }
@@ -79,6 +86,12 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 		t.Fatal(e)
 	}
 	h := &runtimeHarness{}
+	if len(environment) > 0 && environment[0] == "onboarding-go" {
+		raw, err := os.ReadFile("../../contracts/fixtures/membership-import.json")
+		if err != nil || json.Unmarshal(raw, &h.importFixture) != nil {
+			t.Fatal("membership import fixture", err)
+		}
+	}
 	h.providerFault.Store("none")
 	var tupleMu sync.Mutex
 	var tuples []map[string]string
@@ -304,7 +317,19 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 		case "/oauth/v2/keys":
 			body = map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": "runtime", "alg": "RS256", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": "AQAB"}}}
 		case "/oauth/v2/introspect":
-			body = map[string]any{"active": true, "iss": issuer, "sub": "runtime-user", "aud": "ledger-api", "exp": expiresAt}
+			subject := "runtime-user"
+			_ = r.ParseForm()
+			claims := jwt.MapClaims{}
+			if _, _, err := jwt.NewParser().ParseUnverified(r.Form.Get("token"), claims); err == nil {
+				if sub, _ := claims.GetSubject(); sub != "" && (sub == h.importFixture.Target || sub == h.importFixture.Operator) {
+					subject = sub
+				}
+			}
+			body = map[string]any{"active": true, "iss": issuer, "sub": subject, "aud": "ledger-api", "exp": expiresAt}
+		case "/v2/users/" + h.importFixture.Operator:
+			body = map[string]any{"user": map[string]any{"userId": h.importFixture.Operator, "state": "USER_STATE_ACTIVE", "machine": map[string]any{}}}
+		case "/v2/users/" + h.importFixture.Target:
+			body = map[string]any{"user": map[string]any{"userId": h.importFixture.Target, "state": "USER_STATE_ACTIVE", "human": map[string]any{}}}
 		case "/v2/users/runtime-user":
 			body = map[string]any{"user": map[string]any{"userId": "runtime-user", "state": "USER_STATE_ACTIVE", "human": map[string]any{}}}
 		case "/v2/users/member-to-administer":
@@ -357,12 +382,16 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	if failure == "introspection" {
 		discovery.Metadata["introspection_endpoint"] = issuer + "/unexpected"
 	}
-	signed := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": "ledger-api", "sub": "runtime-user", "iat": time.Now().Unix(), "exp": expiresAt})
-	signed.Header["kid"] = "runtime"
-	h.token, e = signed.SignedString(key)
-	if e != nil {
-		t.Fatal(e)
+	h.issue = func(subject string) string {
+		signed := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": "ledger-api", "sub": subject, "iat": time.Now().Unix(), "exp": expiresAt})
+		signed.Header["kid"] = "runtime"
+		value, err := signed.SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
 	}
+	h.token = h.issue("runtime-user")
 	h.options = heimdall.Options{PolicyVersion: "p1", Credentials: heimdall.Credentials{ClientSecret: func(context.Context) (string, error) { return "secret", nil }, OpenFGAKey: func(context.Context) (string, error) {
 		if failure == "credential" {
 			return "", errors.New("secret")
@@ -1645,4 +1674,177 @@ VALUES('ledger',$1,sha256(convert_to($2,'UTF8')),$3,$4,'org-a',1,'inactive') RET
 	if err := release(ctx, target.Subject, revision, approved); !errors.Is(err, heimdall.ErrConflict) {
 		t.Fatal("release replay accepted newer denial", err)
 	}
+	testManagedMembershipImport(t, h, db, admin, workspaceID, active[0], recoveryKey, client)
+}
+
+func testManagedMembershipImport(t *testing.T, h *runtimeHarness, db, admin *sql.DB, workspaceID, otherWorkspace, recoveryKey string, original *heimdall.Client) {
+	t.Helper()
+	ctx := context.Background()
+	f := h.importFixture
+	operatorToken, targetToken := h.issue(f.Operator), h.issue(f.Target)
+	base, err := original.Tokens().Verify(ctx, h.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator := heimdall.Identity{Issuer: base.Identity().Issuer, Subject: f.Operator}
+	input := heimdall.MembershipImportInput{
+		Target: heimdall.Identity{Issuer: operator.Issuer, Subject: f.Target},
+		Roles:  f.InitialRoles, IdempotencyKey: "import-first",
+	}
+	var permitted atomic.Bool
+	permitted.Store(true)
+	h.options.AuthorizeMembershipImport = func(_ context.Context, scope heimdall.MembershipImportScope) (bool, error) {
+		return permitted.Load() && scope.Actor == operator && scope.ProductID == "ledger" &&
+			scope.Environment == h.options.Storage.Environment &&
+			(scope.WorkspaceID == workspaceID || scope.WorkspaceID == f.MissingWorkspace), nil
+	}
+	h.options.AuthorizeWorkspaceLifecycle = func(context.Context, *heimdall.Principal, string, string) (bool, error) {
+		return true, nil
+	}
+	client, err := heimdall.New(ctx, h.config, h.manifest, h.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := client.Tokens().Verify(ctx, h.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Tokens().Verify(ctx, operatorToken); !errors.Is(err, heimdall.ErrUnauthenticated) {
+		t.Fatal("operator usable as product user", err)
+	}
+	tenant := client.Tenant(workspaceID)
+	members := tenant.Memberships()
+	verifyError := func(api *heimdall.Memberships, credential string, in heimdall.MembershipImportInput, want error) {
+		t.Helper()
+		if _, err := api.ImportMember(ctx, credential, in); !errors.Is(err, want) {
+			t.Fatalf("import error = %v, want %v", err, want)
+		}
+	}
+	verifyError(original.Tenant(workspaceID).Memberships(), operatorToken, input, heimdall.ErrForbidden)
+	verifyError(members, h.token, input, heimdall.ErrForbidden)
+	verifyError(members, "key", input, heimdall.ErrUnauthenticated)
+	verifyError(client.Tenant(f.MissingWorkspace).Memberships(), operatorToken, input, heimdall.ErrForbidden)
+	verifyError(client.Tenant(otherWorkspace).Memberships(), operatorToken, input, heimdall.ErrForbidden)
+	ownerRole := input
+	ownerRole.Roles = []string{"owner"}
+	verifyError(members, operatorToken, ownerRole, heimdall.ErrInvalidArgument)
+	wrongIssuer := input
+	wrongIssuer.Target.Issuer = "https://other.invalid"
+	verifyError(members, operatorToken, wrongIssuer, heimdall.ErrInvalidArgument)
+	ownerTarget := input
+	ownerTarget.Target = owner.Identity()
+	verifyError(members, operatorToken, ownerTarget, heimdall.ErrForbidden)
+	before := h.writes.Load()
+	first, err := members.ImportMember(ctx, operatorToken, input)
+	if err != nil || first.Status != "confirmed" {
+		t.Fatal("initial import", first, err)
+	}
+	if again, err := members.ImportMember(ctx, operatorToken, input); err != nil || first != again || h.writes.Load()-before != 1 {
+		t.Fatal("idempotent import", again, err)
+	}
+	events, err := admin.Query(`
+		SELECT event->>'payload' FROM heimdall.audit_events
+		WHERE environment=$1 AND strpos(convert_from(decode(translate(event->>'payload','-_','+/') ||
+		  repeat('=',(4-length(event->>'payload')%4)%4),'base64'),'UTF8'),$2)>0`,
+		h.options.Storage.Environment, first.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close()
+	intentCount := 0
+	for events.Next() {
+		var payload string
+		if err := events.Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		var event struct {
+			EventType, Action, OperationID string
+			Actor                          heimdall.Identity
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(payload)
+		if err != nil || json.Unmarshal(raw, &event) != nil {
+			t.Fatal("invalid audit event", err)
+		}
+		if event.EventType == "heimdall.membership.intent" {
+			if event.Action != "membership.import" || event.OperationID != first.OperationID || event.Actor != operator {
+				t.Fatal("wrong import intent audit", event)
+			}
+			intentCount++
+		}
+	}
+	if err := events.Err(); err != nil || intentCount != 1 {
+		t.Fatal("import intent audit count", intentCount, err)
+	}
+	importedPrincipal, err := client.Tokens().Verify(ctx, targetToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	can := func(permission string, want bool) {
+		t.Helper()
+		if os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA") != "" {
+			if got, err := tenant.Can(ctx, importedPrincipal, permission); err != nil || got != want {
+				t.Fatal(permission, got, want, err)
+			}
+		}
+	}
+	can(f.AllowedPermission, true)
+	can(f.DeniedPermission, false)
+	permitted.Store(false)
+	verifyError(members, operatorToken, input, heimdall.ErrForbidden)
+	permitted.Store(true)
+	changed := input
+	changed.Roles = f.ReplacementRoles
+	verifyError(members, operatorToken, changed, heimdall.ErrConflict)
+	changed.IdempotencyKey = "import-next"
+	if result, err := members.ImportMember(ctx, operatorToken, changed); err != nil || result.Status != "confirmed" {
+		t.Fatal("role replacement", result, err)
+	}
+	if again, err := members.ImportMember(ctx, operatorToken, input); err != nil || again != first {
+		t.Fatal("historical replay", again, err)
+	}
+	before = h.writes.Load()
+	changed.IdempotencyKey = "import-noop"
+	if result, err := members.ImportMember(ctx, operatorToken, changed); err != nil || result.Status != "confirmed" || h.writes.Load() != before {
+		t.Fatal("no-op writes", result, err)
+	}
+	can(f.DeniedPermission, true)
+	last := input
+	last.IdempotencyKey, last.Roles = "import-final", []string{}
+	if err := tenant.Suspend(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	verifyError(members, operatorToken, last, heimdall.ErrForbidden)
+	if err := tenant.Resume(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	h.providerFault.Store(f.WriteFault)
+	pending, err := members.ImportMember(ctx, operatorToken, last)
+	if err != nil || pending.Status != "pending" || pending.Reason != "recovery_required" {
+		t.Fatal("import fault", pending, err)
+	}
+	if again, err := members.ImportMember(ctx, operatorToken, last); err != nil || again != pending {
+		t.Fatal("uncertain replay", again, err)
+	}
+	if allowed, err := h.options.Storage.Managed.Allows(ctx, workspaceID); err != nil || allowed {
+		t.Fatal("workspace gate", err)
+	}
+	h.providerFault.Store("none")
+	var generation int64
+	if err := admin.QueryRow("SELECT generation FROM heimdall_managed.operations WHERE operation_id=$1", pending.OperationID).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := provisioning.RecoverMembership(ctx, db, h.config, h.manifest, provisioning.WorkspaceRecoveryOptions{
+		OperationID: pending.OperationID, ExpectedGeneration: generation, PolicyVersion: "p1",
+		InitiatingIssuer: operator.Issuer, InitiatingSubject: operator.Subject, RecoveryToken: recoveryKey, AuditSinks: []string{"siem"},
+		VerifyQuiescence: func(context.Context, provisioning.WorkspaceRecoveryScope) (provisioning.WorkspaceRecoveryEvidence, error) {
+			return provisioning.WorkspaceRecoveryEvidence{OperatorID: "repair-operator", EvidenceID: "import-drain"}, nil
+		},
+	})
+	if err != nil || repaired.Status != "confirmed" {
+		t.Fatal("recovery", repaired, err)
+	}
+	if again, err := members.ImportMember(ctx, operatorToken, last); err != nil || again.Status != "confirmed" || again.OperationID != pending.OperationID {
+		t.Fatal("recovered replay", again, err)
+	}
+	can(f.AllowedPermission, false)
 }

@@ -191,7 +191,15 @@ func (o *OperationRecords) Get(ctx context.Context, id string, actor contract.Id
 	return o.read(ctx, o.db, id, hash, false)
 }
 func (o *OperationRecords) FindIntent(ctx context.Context, intent contract.Intent, key string) (*ManagedOperation, error) {
-	digests, err := contract.IntentDigests(intent, key)
+	return o.findIntent(ctx, intent, key, contract.IntentDigests)
+}
+
+func (o *OperationRecords) FindMembershipImport(ctx context.Context, intent contract.Intent, key string) (*ManagedOperation, error) {
+	return o.findIntent(ctx, intent, key, contract.MembershipImportDigests)
+}
+
+func (o *OperationRecords) findIntent(ctx context.Context, intent contract.Intent, key string, digest func(contract.Intent, string) (contract.IntentDigest, error)) (*ManagedOperation, error) {
+	digests, err := digest(intent, key)
 	if err != nil {
 		return nil, err
 	}
@@ -206,12 +214,16 @@ func (o *OperationRecords) FindIntent(ctx context.Context, intent contract.Inten
 	return record, err
 }
 func (o *OperationRecords) Create(ctx context.Context, intentJSON []byte, key string, a OperationAllocation) (*ManagedOperation, error) {
-	return o.begin(ctx, intentJSON, key, a, true, "")
+	return o.begin(ctx, intentJSON, key, a, true, false, "")
 }
 func (o *OperationRecords) BeginMembership(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, expectedRevision string) (*ManagedOperation, error) {
-	return o.begin(ctx, intentJSON, key, a, false, expectedRevision)
+	return o.begin(ctx, intentJSON, key, a, false, false, expectedRevision)
 }
-func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, creating bool, expectedRevision string) (*ManagedOperation, error) {
+
+func (o *OperationRecords) BeginMembershipImport(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, expectedRevision string) (*ManagedOperation, error) {
+	return o.begin(ctx, intentJSON, key, a, false, true, expectedRevision)
+}
+func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, creating, importing bool, expectedRevision string) (*ManagedOperation, error) {
 	if ctx == nil {
 		return nil, contract.ErrInvalidArgument
 	}
@@ -224,7 +236,11 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	if e != nil {
 		return nil, e
 	}
-	d, e := contract.IntentDigests(i, key)
+	digest := contract.IntentDigests
+	if importing {
+		digest = contract.MembershipImportDigests
+	}
+	d, e := digest(i, key)
 	if e != nil {
 		return nil, e
 	}
@@ -236,6 +252,8 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	eventType, action := "heimdall.membership.intent", i.Kind
 	if creating {
 		action = "workspace.create"
+	} else if importing {
+		action = "membership.import"
 	}
 	if i.Kind == "transfer_owner" {
 		eventType = "heimdall.ownership.intent"

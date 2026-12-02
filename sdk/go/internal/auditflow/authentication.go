@@ -44,11 +44,21 @@ func NewAuthentication(config identity.StatusConfig, secret func(context.Context
 }
 func (a *Authentication) Owns(p *identity.Principal) bool { return a.verifier.Owns(p) }
 func (a *Authentication) Verify(ctx context.Context, raw, sessionContext string) (*identity.Principal, error) {
-	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	principal, failure := bounded(operation, func(ctx context.Context) (*identity.Principal, error) {
+	return a.verify(ctx, func(ctx context.Context) (*identity.Principal, error) {
 		return a.verifier.Verify(ctx, raw, sessionContext)
 	})
+}
+
+func (a *Authentication) VerifyMembershipOperator(ctx context.Context, raw string) (*identity.Principal, error) {
+	return a.verify(ctx, func(ctx context.Context) (*identity.Principal, error) {
+		return a.verifier.VerifyMembershipOperator(ctx, raw)
+	})
+}
+
+func (a *Authentication) verify(ctx context.Context, verify func(context.Context) (*identity.Principal, error)) (*identity.Principal, error) {
+	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	principal, failure := bounded(operation, verify)
 	if failure == nil {
 		failure = contract.CheckCancellation(operation)
 	}

@@ -109,7 +109,12 @@ cancellation and uncertainty. Changed payload conflicts. Concurrent duplicate
 losers roll back before reading the winner; different-key losers conflict. No
 retry clears a block, rewrites intent, creates an extra audit event or dispatches a
 remote mutation. Ownership uses heimdall.ownership.intent; other kinds use
-heimdall.membership.intent. The action is the operation kind.
+heimdall.membership.intent. The action is the operation kind for ordinary mutations.
+Operator import reserves an add_member intent using the
+`heimdall.membership-import.idempotency.v1` key domain and `membership.import`
+intent audit action. It shares the same immutable payload, dispatch, and recovery
+format. The runtime separately records the import authorization decision on each
+call, including idempotent replays.
 
 Required audit failure rolls back both the reservation and intent. An uncertain
 COMMIT acknowledgement returns outcome_unknown with the allocated operation ID;

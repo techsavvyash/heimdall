@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type Principal struct {
 	validatedAt, expiresAt       int64
 	owner                        *IdentityVerifier
 	enterprise                   *contract.EnterpriseEvidence
+	kind                         string
 }
 
 // WithEnterpriseEvidence creates a session-local copy without modifying the cached bearer principal.
@@ -58,7 +60,7 @@ func (p *Principal) Identity() Identity { return p.identity }
 func (p *Principal) Scope() (product, environment, policy string) {
 	return p.product, p.environment, p.policy
 }
-func (p *Principal) Kind() string       { return "human" }
+func (p *Principal) Kind() string       { return p.kind }
 func (p *Principal) ValidatedAt() int64 { return p.validatedAt }
 func (p *Principal) ExpiresAt() int64   { return p.expiresAt }
 
@@ -82,6 +84,7 @@ type IdentityVerifier struct {
 }
 
 var configToken = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 var statusContext = regexp.MustCompile(`^[A-Za-z0-9:_-]{1,256}$`)
 
 func NewIdentityVerifier(config StatusConfig, secret func(context.Context) (string, error), gate Gate, now func() time.Time) (*IdentityVerifier, error) {
@@ -221,6 +224,14 @@ func (v *IdentityVerifier) request(ctx context.Context, path, method string, hea
 	return 200, data, nil
 }
 func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (*Principal, error) {
+	return v.verify(ctx, raw, contextKey, false)
+}
+
+func (v *IdentityVerifier) VerifyMembershipOperator(ctx context.Context, raw string) (*Principal, error) {
+	return v.verify(ctx, raw, "operator:membership_import", true)
+}
+
+func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, operator bool) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := contract.CheckCancellation(ctx); err != nil {
@@ -237,7 +248,7 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	encoded, _ := contract.EncodeIdentity(identity.Issuer, identity.Subject)
 	digestBytes := sha256.Sum256([]byte(raw))
 	digest := hex.EncodeToString(digestBytes[:])
-	keyBytes, _ := json.Marshal([]string{v.config.ProductID, v.config.Environment, v.config.PolicyVersion, encoded, digest, contextKey})
+	keyBytes, _ := json.Marshal([]string{v.config.ProductID, v.config.Environment, v.config.PolicyVersion, encoded, digest, contextKey, strconv.FormatBool(operator)})
 	hash := sha256.Sum256(keyBytes)
 	key := hex.EncodeToString(hash[:])
 	denied, err := boundedCall(ctx, func() (bool, error) { return v.gate.Check(ctx, identity) }, false)
@@ -344,10 +355,14 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	if !ok || user["userId"] != identity.Subject {
 		return nil, contract.ErrUnavailable
 	}
-	if human, ok := user["human"].(map[string]any); !ok || human == nil {
-		return deny("token_inactive")
-	}
-	if _, exists := user["machine"]; exists {
+	human, _ := user["human"].(map[string]any)
+	machine, _ := user["machine"].(map[string]any)
+	_, hasHuman := user["human"]
+	_, hasMachine := user["machine"]
+	kind := "human"
+	if operator && machine != nil && !hasHuman {
+		kind = "machine"
+	} else if human == nil || hasMachine {
 		return deny("token_inactive")
 	}
 	if user["state"] == "USER_STATE_DELETED" {
@@ -381,7 +396,7 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	if reason != "" {
 		return deny(reason)
 	}
-	principal := &Principal{identity, v.config.ProductID, v.config.Environment, v.config.PolicyVersion, started, expires, v, nil}
+	principal := &Principal{identity, v.config.ProductID, v.config.Environment, v.config.PolicyVersion, started, expires, v, nil, kind}
 	until := min(started+v.freshness, expires)
 	v.mu.Lock()
 	if observation.reason == "" && v.now().UnixMilli() < until {

@@ -8,7 +8,7 @@ export async function planMembership(
   ownerRole: string,
   intent: Intent,
   signal: AbortSignal,
-  recovering = false,
+  requireDelegation = true,
   expectedDirectRoles?: readonly string[],
 ) {
   const { kind, workspaceId, actor, target } = intent;
@@ -27,7 +27,7 @@ export async function planMembership(
       delegatedRoles.set(role, await model.checkDelegation(admin, workspaceId, role, signal));
     return delegatedRoles.get(role)!;
   }
-  if (!recovering) {
+  if (requireDelegation) {
     let administrator = await model.checkRole(admin, workspaceId, ownerRole, signal);
     for (const role of Object.keys(verified.roles)) {
       if (administrator) break;
@@ -53,13 +53,13 @@ export async function planMembership(
   }
   const isMember = current.has("member");
   if (kind === "assign_roles" && !isMember) throw new HeimdallError("not_found");
-  if (!recovering && kind === "add_member" && isMember) throw new HeimdallError("conflict");
+  if (requireDelegation && kind === "add_member" && isMember) throw new HeimdallError("conflict");
   const next = new Set<string>(kind === "remove_member" ? [] : ["member"]);
   for (const [name, relation] of Object.entries(verified.roles)) {
     const had = current.has(relation.assignment);
     const wants = desired.has(name);
     if (wants) next.add(relation.assignment);
-    if (!recovering && (had !== wants || (kind === "add_member" && wants))) {
+    if (requireDelegation && (had !== wants || (kind === "add_member" && wants))) {
       if (!(await canDelegate(name))) throw new HeimdallError("forbidden");
     }
   }

@@ -191,7 +191,7 @@ async function recoverOperation(
       const apply =
         op.intent.kind === "transfer_owner"
           ? await planOwnershipTransfer(model, manifest.ownerRole, op.intent, signal, true)
-          : await planMembership(model, manifest.ownerRole, op.intent, signal, true);
+          : await planMembership(model, manifest.ownerRole, op.intent, signal, false);
       await apply(operationId, signal);
     }
   } catch (error) {

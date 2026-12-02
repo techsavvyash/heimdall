@@ -80,7 +80,7 @@ export class AuditedAuthentication {
   owns(value: unknown): boolean {
     return this.verifier.owns(value);
   }
-  sessionPrincipal(actor: Principal, evidence: EnterpriseEvidence): Principal {
+  sessionPrincipal<P extends Principal>(actor: P, evidence: EnterpriseEvidence): P {
     const copy = this.verifier.sessionPrincipal(actor);
     this.enterprise.set(copy, evidence);
     return copy;
@@ -164,6 +164,7 @@ export class AuditedAuthentication {
     signal: AbortSignal,
     parentDecisionId?: string,
     resourceTarget?: { type: string; id: string },
+    operatorImport = false,
   ) {
     if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
     const at = this.now();
@@ -206,7 +207,11 @@ export class AuditedAuthentication {
       },
       async (operation, decisionId) => {
         await this.verifier.checkCurrent(principal, operation);
-        if (tenantId !== null && !(await this.permitsTenant(principal, tenantId, operation)))
+        if (
+          !operatorImport &&
+          tenantId !== null &&
+          !(await this.permitsTenant(principal, tenantId, operation))
+        )
           return false;
         return evaluate(operation, decisionId);
       },
@@ -487,12 +492,34 @@ export class AuditedAuthentication {
     );
   }
 
-  async verify(raw: string, context: string, caller?: AbortSignal): Promise<Principal> {
+  verifyMembershipOperator(raw: string, signal: AbortSignal) {
+    return this.verifyIdentity(raw, "operator:membership_import", signal, true);
+  }
+
+  async verify(
+    raw: string,
+    context: string,
+    caller?: AbortSignal,
+  ): Promise<Principal & { kind: "human" }> {
+    const principal = await this.verifyIdentity(raw, context, caller);
+    if (principal.kind !== "human") throw new HeimdallError("unauthenticated");
+    return principal as Principal & { kind: "human" };
+  }
+
+  private async verifyIdentity(
+    raw: string,
+    context: string,
+    caller?: AbortSignal,
+    operator = false,
+  ): Promise<Principal> {
     const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
     let principal: Principal | undefined;
     let failure: HeimdallError | undefined;
     try {
-      principal = await bounded((signal) => this.verifier.verify(raw, context, signal), operation);
+      principal = await bounded(
+        (signal) => this.verifier.verify(raw, context, signal, operator),
+        operation,
+      );
       checkCancellation(operation);
     } catch (error) {
       failure = known(error);
