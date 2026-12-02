@@ -22,6 +22,16 @@ function digest(value: unknown): string {
   );
   return createHash("sha256").update(canonical, "ascii").digest("hex");
 }
+export const ownershipKinds = [
+  "transfer_owner",
+  "grant_owner",
+  "revoke_owner",
+  "remove_owner",
+  "import_owner",
+] as const;
+export const ownerChangeKinds = ownershipKinds.slice(1);
+export type OwnerChangeKind = Exclude<(typeof ownershipKinds)[number], "transfer_owner">;
+
 const intentFields = [
   "schemaVersion",
   "productId",
@@ -53,9 +63,13 @@ function validateIntent(value: unknown): asserts value is Intent {
     !identifier(value.productId, 64) ||
     !identifier(value.environment, 64) ||
     typeof value.kind !== "string" ||
-    !["create_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner"].includes(
-      value.kind,
-    ) ||
+    ![
+      "create_workspace",
+      "add_member",
+      "remove_member",
+      "assign_roles",
+      ...ownershipKinds,
+    ].includes(value.kind) ||
     !identifier(value.workspaceId, 128, true) ||
     typeof value.name !== "string" ||
     Array.from(value.name).length > 256 ||
@@ -93,7 +107,7 @@ function validateIntent(value: unknown): asserts value is Intent {
   } else if (
     !i.workspaceId ||
     i.name !== "" ||
-    (["remove_member", "transfer_owner"].includes(i.kind) && i.roles.length !== 0)
+    (["remove_member", ...ownershipKinds].includes(i.kind) && i.roles.length !== 0)
   ) {
     throw new HeimdallError("invalid_argument");
   }

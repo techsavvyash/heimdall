@@ -21,8 +21,18 @@ export async function checkReadiness(pool: Pool, signal?: AbortSignal): Promise<
 }
 
 export const managedChecksum = "3df4dc62f6271691c56ac605c51012a97301b98c70454af62984cf253c066c55";
-// Both schema families are observed in one statement snapshot, never two pool reads.
-const managedSQL = `SELECT base.ready AND managed.ready AS ready FROM (${sql}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$2")}) managed`;
+const managedOwnershipChecksum = "04e4119ec0cd01b2ffd07bf2d783dfaf3c6a2cd974fda287aa0cce4507ecc8e6";
+const managedOwnershipSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall_managed.schema_metadata)=1
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=2 AND state='ready'
+   AND reader_min=2 AND reader_max=2 AND writer_min=2 AND writer_max=2)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=2
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='${managedOwnershipChecksum}') AS ready`;
+const managedLegacySQL = sql.replaceAll("heimdall.", "heimdall_managed.");
+const managedOnlySQL = `SELECT legacy.ready OR upgraded.ready AS ready FROM (${managedLegacySQL}) legacy CROSS JOIN (${managedOwnershipSQL}) upgraded`;
+const managedSQL = `SELECT base.ready AND managed.ready AS ready FROM (${sql}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$2")}) managed`;
 export async function checkManagedReadiness(pool: Pool, signal?: AbortSignal): Promise<void> {
   const rows = await query<{ ready: boolean }>(
     pool,
@@ -54,7 +64,7 @@ export async function checkAuditReadiness(pool: Pool, signal?: AbortSignal): Pro
   if (rows.length !== 1 || rows[0]?.ready !== true) throw new HeimdallError("unavailable");
 }
 
-const managedAuditSQL = `SELECT base.ready AND managed.ready AS ready FROM (${auditSQL}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$3")}) managed`;
+const managedAuditSQL = `SELECT base.ready AND managed.ready AS ready FROM (${auditSQL}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$3")}) managed`;
 export async function checkManagedAuditReadiness(pool: Pool, signal?: AbortSignal): Promise<void> {
   const rows = await query<{ ready: boolean }>(
     pool,
@@ -104,7 +114,7 @@ export async function checkCapacityReadiness(pool: Pool, signal?: AbortSignal): 
   );
   if (rows.length !== 1 || rows[0]?.ready !== true) throw new HeimdallError("unavailable");
 }
-const managedCapacitySQL = `SELECT base.ready AND managed.ready AS ready FROM (${capacitySQL}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$5")}) managed`;
+const managedCapacitySQL = `SELECT base.ready AND managed.ready AS ready FROM (${capacitySQL}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$5")}) managed`;
 export async function checkManagedCapacityReadiness(
   pool: Pool,
   signal?: AbortSignal,
@@ -170,7 +180,7 @@ export async function checkRetentionReadiness(pool: Pool, signal?: AbortSignal):
   const rows = await query<{ ready: boolean }>(pool, retentionSQL, retentionArgs, false, signal);
   if (rows.length !== 1 || rows[0]?.ready !== true) throw new HeimdallError("unavailable");
 }
-export const managedRetentionSQL = `SELECT base.ready AND managed.ready AS ready FROM (${retentionSQL}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$7")}) managed`;
+export const managedRetentionSQL = `SELECT base.ready AND managed.ready AS ready FROM (${retentionSQL}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$7")}) managed`;
 export async function checkManagedRetentionReadiness(
   pool: Pool,
   signal?: AbortSignal,

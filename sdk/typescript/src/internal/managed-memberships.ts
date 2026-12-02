@@ -6,7 +6,13 @@ import type { PinnedModel } from "./model-binding.js";
 import { HeimdallError, checkCancellation } from "./errors.js";
 import { planOwnershipTransfer } from "./ownership-transfer.js";
 import { planMembership } from "./membership-mutation.js";
-import { intentDigests, type Intent } from "./operations.js";
+import { planOwnerChange } from "./owner-change.js";
+import {
+  intentDigests,
+  ownerChangeKinds,
+  type Intent,
+  type OwnerChangeKind,
+} from "./operations.js";
 import type { ManagedOperation, OperationRecords } from "./postgres/operations.js";
 import type { WorkspaceRecords } from "./postgres/workspaces.js";
 
@@ -45,6 +51,14 @@ export type Memberships = Readonly<{
   importMember(
     operatorBearer: string,
     input: MembershipImportInput,
+    call: Call,
+  ): Promise<MembershipStatus>;
+  grantOwner(actor: Principal, input: MembershipInput, call: Call): Promise<MembershipStatus>;
+  revokeOwner(actor: Principal, input: MembershipInput, call: Call): Promise<MembershipStatus>;
+  removeOwner(actor: Principal, input: MembershipInput, call: Call): Promise<MembershipStatus>;
+  importOwner(
+    operatorBearer: string,
+    input: MembershipInput,
     call: Call,
   ): Promise<MembershipStatus>;
   authorizeInvitation(actor: Principal, input: RolesInput, call: Call): Promise<void>;
@@ -93,9 +107,10 @@ export function managedMemberships(
   model: PinnedModel,
   gate: IdentityGate,
   authorizeImport?: MembershipImportPolicy,
+  ownership?: { authorizeImport: MembershipImportPolicy | undefined },
 ): Memberships {
   async function mutate(
-    kind: "add_member" | "assign_roles" | "remove_member" | "transfer_owner",
+    kind: "add_member" | "assign_roles" | "remove_member" | "transfer_owner" | OwnerChangeKind,
     principal: Awaited<ReturnType<AuditedAuthentication["verifyMembershipOperator"]>>,
     input: MembershipInput | RolesInput,
     call: Call,
@@ -150,6 +165,9 @@ export function managedMemberships(
     let existing: ManagedOperation | null = null;
     let revision = "";
     let apply: Awaited<ReturnType<typeof planMembership>> | undefined;
+    const ownerChange = ownerChangeKinds.some((choice) => choice === kind);
+    const importingOwner = kind === "import_owner";
+    const policy = importingOwner ? ownership?.authorizeImport : authorizeImport;
     const allowed = await auth.checkPermission(
       principal,
       workspaceId,
@@ -161,21 +179,22 @@ export function managedMemberships(
             ? "invitation.accept"
             : kind === "transfer_owner"
               ? "ownership.transfer"
-              : "membership." + kind,
+              : (ownerChange ? "ownership." : "membership.") + kind,
       config.openfga.modelId,
       config.manifestVersion,
       async (operation) => {
+        if (ownerChange && !ownership) return false;
         if (
-          importing &&
-          (!authorizeImport ||
-            (await authorizeImport(
+          (importing || importingOwner) &&
+          (!policy ||
+            (await policy(
               Object.freeze({
                 productId: config.productId,
                 environment: config.environment,
                 workspaceId,
                 actor: Object.freeze({ ...actor }),
                 target: Object.freeze({ ...intent.target }),
-                roles: Object.freeze([...roles].sort()),
+                roles: Object.freeze(importingOwner ? [ownerRole] : [...roles].sort()),
               }),
               operation,
             )) !== true)
@@ -195,20 +214,22 @@ export function managedMemberships(
         apply =
           kind === "transfer_owner"
             ? await planOwnershipTransfer(model, ownerRole, intent, operation)
-            : await planMembership(
-                model,
-                ownerRole,
-                sponsor ? { ...intent, actor: sponsor } : intent,
-                operation,
-                !importing,
-                expected,
-              );
+            : ownerChange
+              ? await planOwnerChange(model, ownerRole, intent, operation)
+              : await planMembership(
+                  model,
+                  ownerRole,
+                  sponsor ? { ...intent, actor: sponsor } : intent,
+                  operation,
+                  !importing,
+                  expected,
+                );
         return true;
       },
       signal,
       undefined,
       undefined,
-      importing,
+      importing || importingOwner,
     );
     if (!allowed) throw new HeimdallError("forbidden");
     if (authorizeOnly) return;
@@ -288,6 +309,21 @@ export function managedMemberships(
       const operator = await auth.verifyMembershipOperator(operatorBearer, signal);
       return execute("add_member", operator, desired, { signal }, undefined, false, true);
     },
+    async importOwner(operatorBearer, input, call) {
+      if (
+        !(call?.signal instanceof AbortSignal) ||
+        !input?.target ||
+        input.expectedDirectRoles !== undefined
+      )
+        throw new HeimdallError("invalid_argument");
+      const signal = AbortSignal.any([call.signal, AbortSignal.timeout(30_000)]);
+      const desired = { target: { ...input.target }, idempotencyKey: input.idempotencyKey };
+      const operator = await auth.verifyMembershipOperator(operatorBearer, signal);
+      return execute("import_owner", operator, desired, { signal });
+    },
+    grantOwner: (actor, input, call) => execute("grant_owner", actor, input, call),
+    revokeOwner: (actor, input, call) => execute("revoke_owner", actor, input, call),
+    removeOwner: (actor, input, call) => execute("remove_owner", actor, input, call),
     async authorizeInvitation(actor, input, call) {
       await mutate("add_member", actor, input, call, undefined, true);
     },

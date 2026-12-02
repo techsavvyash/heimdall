@@ -162,3 +162,14 @@ workspace, operation, candidate, audit event and two outbox rows. Its operation
 payload remains a synthetic physical example, not a validated onboarding command.
 Both native SDK tests exercise rollback, cancellation, immutable event snapshots
 and confirmed commit-response loss. Managed mutation APIs remain pending.
+
+## Multiple-owner upgrade
+
+`managed/0002.sql` extends the journal with explicit owner grant, revoke, removal,
+and operator import kinds. Drain legacy managed writers before running
+`heimdall-migrate --upgrade-managed-ownership --writers-drained --sql <path-to-managed/0002.sql>`.
+The runner validates the checksum and uses the existing exclusive deployment
+lock. The constraint, migration ledger, and managed protocol 2 publish
+atomically. Repeat the same command to verify a deployment after a lost
+commit response. The new SDK accepts managed protocol 1 for existing operations.
+Legacy SDKs refuse protocol 2.

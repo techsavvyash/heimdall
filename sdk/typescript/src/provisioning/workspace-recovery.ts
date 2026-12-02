@@ -1,3 +1,5 @@
+import { ownerChangeKinds } from "../internal/operations.js";
+import { planOwnerChange } from "../internal/owner-change.js";
 import { planOwnershipTransfer } from "../internal/ownership-transfer.js";
 import { PinnedModel } from "../internal/model-binding.js";
 import { planMembership } from "../internal/membership-mutation.js";
@@ -65,6 +67,7 @@ export async function recoverMembership(
     "add_member",
     "assign_roles",
     "remove_member",
+    ...ownerChangeKinds,
   ]);
   return { ...result, status: "confirmed" as const };
 }
@@ -191,7 +194,9 @@ async function recoverOperation(
       const apply =
         op.intent.kind === "transfer_owner"
           ? await planOwnershipTransfer(model, manifest.ownerRole, op.intent, signal, true)
-          : await planMembership(model, manifest.ownerRole, op.intent, signal, false);
+          : ownerChangeKinds.some((kind) => kind === op!.intent.kind)
+            ? await planOwnerChange(model, manifest.ownerRole, op.intent, signal, true)
+            : await planMembership(model, manifest.ownerRole, op.intent, signal, false);
       await apply(operationId, signal);
     }
   } catch (error) {

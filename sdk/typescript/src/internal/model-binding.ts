@@ -211,13 +211,21 @@ export class PinnedModel {
     }
     throw new HeimdallError("unavailable");
   }
-  async readDirectMembers(workspace: string, cursor: string | null, signal: AbortSignal) {
+  readDirectMembers(workspace: string, cursor: string | null, signal: AbortSignal) {
+    return this.readDirectPrincipals(workspace, "member", cursor, signal);
+  }
+  async readDirectPrincipals(
+    workspace: string,
+    relation: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ) {
     const object = "workspace:" + workspace;
     const page = await this.request(
       "/read",
       signal,
       {
-        tuple_key: { object, relation: "member" },
+        tuple_key: { object, relation },
         consistency: "HIGHER_CONSISTENCY",
         page_size: 20,
         ...(cursor ? { continuation_token: cursor } : {}),
@@ -238,7 +246,7 @@ export class PinnedModel {
       const key = row?.key;
       if (
         key?.object !== object ||
-        key.relation !== "member" ||
+        key.relation !== relation ||
         typeof key.user !== "string" ||
         (key.condition !== null && key.condition !== undefined) ||
         users.has(key.user)

@@ -50,11 +50,13 @@ type Memberships struct {
 }
 
 type membershipRuntime struct {
-	ownerRole       string
-	authorizeImport MembershipImportPolicy
-	gate            IdentityGate
-	model           *modelbinding.PinnedModel
-	workspace       func(context.Context, string) (*postgres.ManagedWorkspace, error)
+	ownerRole            string
+	authorizeImport      MembershipImportPolicy
+	authorizeOwnerImport MembershipImportPolicy
+	multipleOwners       bool
+	gate                 IdentityGate
+	model                *modelbinding.PinnedModel
+	workspace            func(context.Context, string) (*postgres.ManagedWorkspace, error)
 }
 
 func (t *Tenant) Memberships() *Memberships {
@@ -80,6 +82,35 @@ func (m *Memberships) ImportMember(ctx context.Context, operatorBearer string, i
 		MembershipInput: MembershipInput{Target: input.Target, IdempotencyKey: input.IdempotencyKey},
 		Roles:           roles,
 	}, nil, false, true)
+}
+
+// ImportOwner grants ownership to a migration target under separate deployment policy.
+func (m *Memberships) ImportOwner(ctx context.Context, operatorBearer string, input MembershipInput) (MembershipStatus, error) {
+	if ctx == nil || m == nil || m.tenant == nil || !tenantID.MatchString(m.tenant.id) || input.ExpectedDirectRoles != nil {
+		return MembershipStatus{}, ErrInvalidArgument
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	operator, err := m.tenant.client.onboarding.auth.VerifyMembershipOperator(ctx, operatorBearer)
+	if err != nil {
+		return MembershipStatus{}, err
+	}
+	return m.mutate(ctx, operator, "import_owner", MembershipRolesInput{MembershipInput: input, Roles: []string{}})
+}
+
+// GrantOwner grants ownership to an existing member.
+func (m *Memberships) GrantOwner(ctx context.Context, actor *Principal, input MembershipInput) (MembershipStatus, error) {
+	return m.mutate(ctx, actor, "grant_owner", MembershipRolesInput{MembershipInput: input, Roles: []string{}})
+}
+
+// RevokeOwner revokes only the owner role.
+func (m *Memberships) RevokeOwner(ctx context.Context, actor *Principal, input MembershipInput) (MembershipStatus, error) {
+	return m.mutate(ctx, actor, "revoke_owner", MembershipRolesInput{MembershipInput: input, Roles: []string{}})
+}
+
+// RemoveOwner revokes the owner's membership and all direct grants.
+func (m *Memberships) RemoveOwner(ctx context.Context, actor *Principal, input MembershipInput) (MembershipStatus, error) {
+	return m.mutate(ctx, actor, "remove_owner", MembershipRolesInput{MembershipInput: input, Roles: []string{}})
 }
 
 func (m *Memberships) Add(ctx context.Context, actor *Principal, input MembershipRolesInput) (MembershipStatus, error) {
@@ -170,6 +201,11 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 	if kind == "transfer_owner" {
 		action = "ownership.transfer"
 	}
+	ownerChange := contract.IsOwnerChange(kind)
+	importingOwner := kind == "import_owner"
+	if ownerChange {
+		action = "ownership." + kind
+	}
 	if authorizeOnly {
 		action = "invitation.issue"
 	}
@@ -177,13 +213,21 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 		action = "invitation.accept"
 	}
 	evaluate := func(operation context.Context) (bool, error) {
-		if importing {
-			if port.authorizeImport == nil {
+		if ownerChange && !port.multipleOwners {
+			return false, nil
+		}
+		if importing || importingOwner {
+			policy := port.authorizeImport
+			roles := slices.Clone(intent.Roles)
+			if importingOwner {
+				policy = port.authorizeOwnerImport
+				roles = []string{port.ownerRole}
+			}
+			if policy == nil {
 				return false, nil
 			}
-			roles := slices.Clone(intent.Roles)
 			slices.Sort(roles)
-			allowed, err := port.authorizeImport(operation, MembershipImportScope{
+			allowed, err := policy(operation, MembershipImportScope{
 				ProductID: intent.ProductID, Environment: intent.Environment, WorkspaceID: workspaceID,
 				Actor: Identity{Issuer: actor.Issuer, Subject: actor.Subject}, Target: input.Target, Roles: roles,
 			})
@@ -216,6 +260,8 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 		revision = workspace.Revision
 		if kind == "transfer_owner" {
 			apply, err = port.model.PlanOwnershipTransfer(operation, port.ownerRole, intent, false)
+		} else if ownerChange {
+			apply, err = port.model.PlanOwnerChange(operation, port.ownerRole, intent, false)
 		} else if importing {
 			apply, err = port.model.PlanMembershipImport(operation, port.ownerRole, intent)
 		} else {
@@ -224,7 +270,9 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 		return err == nil, err
 	}
 	var allowed bool
-	if importing {
+	if importingOwner {
+		allowed, err = w.auth.CheckOwnerImport(ctx, principal, workspaceID, w.cfg.OpenFGA.ModelID, w.cfg.ManifestVersion, evaluate)
+	} else if importing {
 		allowed, err = w.auth.CheckMembershipImport(ctx, principal, workspaceID, w.cfg.OpenFGA.ModelID, w.cfg.ManifestVersion, evaluate)
 	} else {
 		allowed, err = w.auth.CheckPermission(ctx, principal, workspaceID, action, w.cfg.OpenFGA.ModelID, w.cfg.ManifestVersion, evaluate)

@@ -73,6 +73,7 @@ export type RuntimeOptions = {
   resourceAccess?: ResourceAccess;
   authorizeWorkspaceCreation?: WorkspaceCreationPolicy;
   authorizeMembershipImport?: MembershipImportPolicy;
+  authorizeOwnerImport?: MembershipImportPolicy;
   authorizeWorkspaceLifecycle?: WorkspaceLifecyclePolicy;
   authorizeManagedExport?: ManagedExportPolicy;
   identityFreshnessMs?: number;
@@ -277,7 +278,12 @@ export async function createHeimdall(
   const authorize = options.authorizeWorkspaceCreation;
   const authorizeLifecycle = options.authorizeWorkspaceLifecycle;
   const authorizeImport = options.authorizeMembershipImport;
-  if (authorizeImport !== undefined && typeof authorizeImport !== "function")
+  const authorizeOwnerImport = options.authorizeOwnerImport;
+  if (
+    [authorizeImport, authorizeOwnerImport].some(
+      (policy) => policy !== undefined && typeof policy !== "function",
+    )
+  )
     throw new HeimdallError("invalid_argument");
   const operations = storage.managed?.operations?.({
     productId: config.productId,
@@ -509,6 +515,7 @@ export async function createHeimdall(
             model,
             gate,
             authorizeImport,
+            manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
           );
         const setLifecycle = async (
           actor: Principal,

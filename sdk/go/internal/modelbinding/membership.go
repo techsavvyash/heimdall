@@ -102,8 +102,12 @@ func (p *PinnedModel) writeDirectMembership(ctx context.Context, user, workspace
 }
 
 func (p *PinnedModel) ReadDirectMembers(ctx context.Context, workspace, cursor string) ([]string, string, error) {
+	return p.readDirectPrincipals(ctx, workspace, "member", cursor)
+}
+
+func (p *PinnedModel) readDirectPrincipals(ctx context.Context, workspace, relation, cursor string) ([]string, string, error) {
 	object := "workspace:" + workspace
-	body := map[string]any{"tuple_key": map[string]string{"object": object, "relation": "member"},
+	body := map[string]any{"tuple_key": map[string]string{"object": object, "relation": relation},
 		"consistency": "HIGHER_CONSISTENCY", "page_size": 20}
 	if cursor != "" {
 		body["continuation_token"] = cursor
@@ -130,7 +134,7 @@ func (p *PinnedModel) ReadDirectMembers(ctx context.Context, workspace, cursor s
 	seen := make(map[string]bool)
 	for _, row := range *page.Tuples {
 		key := row.Key
-		if key.Object != object || key.Relation != "member" || key.User == "" || key.Condition != nil || seen[key.User] {
+		if key.Object != object || key.Relation != relation || key.User == "" || key.Condition != nil || seen[key.User] {
 			return nil, "", contract.ErrUnavailable
 		}
 		users = append(users, key.User)

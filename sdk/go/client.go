@@ -59,6 +59,7 @@ type Options struct {
 	AuthorizeManagedExport      ManagedExportPolicy
 	AuthorizeWorkspaceCreation  WorkspaceCreationPolicy
 	AuthorizeMembershipImport   MembershipImportPolicy
+	AuthorizeOwnerImport        MembershipImportPolicy
 	AuthorizeWorkspaceLifecycle WorkspaceLifecyclePolicy
 	PolicyVersion               string
 	IdentityFreshnessMs         *int64
@@ -276,6 +277,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		if managed.Workspace != nil {
 			client.membership = &membershipRuntime{
 				ownerRole: deployment.Manifest().OwnerRole, authorizeImport: options.AuthorizeMembershipImport,
+				multipleOwners: deployment.Manifest().MultipleOwners, authorizeOwnerImport: options.AuthorizeOwnerImport,
 				gate: gate, model: model, workspace: managed.Workspace,
 			}
 		}

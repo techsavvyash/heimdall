@@ -205,6 +205,10 @@ try:
     print(json.dumps({"run": name, "directoryDeactivation": ["typescript", "go"], "result": "passed"}), flush=True)
     subprocess.run(["go", "test", "-race", "-count=1", ".", "-run", "TestPublicPostgresRuntime|TestPublicManagedRuntime|TestPublicManagedOnboarding|TestPostgresFactory"], cwd=ROOT / "sdk/go", env=runtime_env, check=True)
     if os.environ.get("HEIMDALL_PROBE_PINNED_ADMIN") == "1":
+        ownership_migration = ["go", "run", "./cmd/heimdall-migrate", "--upgrade-managed-ownership",
+                               "--writers-drained", "--sql", str(ROOT / "contracts/persistence/managed/0002.sql")]
+        for _ in range(2):
+            subprocess.run(ownership_migration, cwd=ROOT / "sdk/go", env=runtime_env, check=True)
         from pinned_openfga import pinned_openfga
         with pinned_openfga(ROOT) as provider:
             pinned_env = dict(runtime_env, **provider)

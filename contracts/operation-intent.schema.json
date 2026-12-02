@@ -24,7 +24,17 @@
       }
     },
     "kind": {
-      "enum": ["create_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner"]
+      "enum": [
+        "create_workspace",
+        "add_member",
+        "remove_member",
+        "assign_roles",
+        "transfer_owner",
+        "grant_owner",
+        "revoke_owner",
+        "remove_owner",
+        "import_owner"
+      ]
     },
     "actor": {
       "type": "object",

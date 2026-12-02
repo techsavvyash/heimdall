@@ -1847,4 +1847,166 @@ func testManagedMembershipImport(t *testing.T, h *runtimeHarness, db, admin *sql
 		t.Fatal("recovered replay", again, err)
 	}
 	can(f.AllowedPermission, false)
+	if _, err := members.GrantOwner(ctx, owner, heimdall.MembershipInput{Target: input.Target, IdempotencyKey: "off"}); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("ownership changes must be opt-in", err)
+	}
+	if os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA") != "" {
+		testMultipleOwners(t, h, db, admin, operatorToken, targetToken, input.Target, recoveryKey)
+	}
+}
+
+func testMultipleOwners(t *testing.T, h *runtimeHarness, db, admin *sql.DB, operatorToken, targetToken string, target heimdall.Identity, recoveryKey string) {
+	t.Helper()
+	ctx := context.Background()
+	var fixture struct{ BaseRole, TestedPermission, GrantFault string }
+	raw, err := os.ReadFile("../../contracts/fixtures/multiple-owners.json")
+	if err != nil || json.Unmarshal(raw, &fixture) != nil {
+		t.Fatal("multiple owners fixture", err)
+	}
+	var manifest map[string]any
+	if err = json.Unmarshal(h.manifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["multipleOwners"] = true
+	rawManifest, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := h.options
+	var allowedWorkspace string
+	options.AuthorizeWorkspaceCreation = func(context.Context, *heimdall.Principal, string) (bool, error) { return true, nil }
+	options.AuthorizeOwnerImport = func(_ context.Context, scope heimdall.MembershipImportScope) (bool, error) {
+		return scope.WorkspaceID == allowedWorkspace && scope.Actor.Subject == h.importFixture.Operator &&
+			slices.Equal(scope.Roles, []string{manifest["ownerRole"].(string)}), nil
+	}
+	runtime, err := heimdall.New(ctx, h.config, rawManifest, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := runtime.Tokens().Verify(ctx, h.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := runtime.Tokens().Verify(ctx, targetToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := runtime.Onboarding().Create(ctx, owner, heimdall.WorkspaceCreateInput{Name: "Multiple owners", IdempotencyKey: "multi-owner"})
+	if err != nil || created.Status != "active" {
+		t.Fatal("workspace", created, err)
+	}
+	tenant := runtime.Tenant(created.WorkspaceID)
+	members := tenant.Memberships()
+	input := func(identity heimdall.Identity, key string) heimdall.MembershipInput {
+		return heimdall.MembershipInput{Target: identity, IdempotencyKey: key}
+	}
+	can := func(actor *heimdall.Principal, want bool) {
+		t.Helper()
+		got, err := tenant.Can(ctx, actor, fixture.TestedPermission)
+		if err != nil || got != want {
+			t.Fatal("owner permission", got, want, err)
+		}
+	}
+	if _, err := members.Add(ctx, owner, heimdall.MembershipRolesInput{MembershipInput: input(target, "admin"), Roles: []string{fixture.BaseRole}}); err != nil {
+		t.Fatal(err)
+	}
+	can(member, false)
+	if _, err := members.GrantOwner(ctx, member, input(target, "self-grant")); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("admin grant", err)
+	}
+	if _, err := members.RevokeOwner(ctx, member, input(owner.Identity(), "demote")); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("admin revoke", err)
+	}
+	if _, err := members.RemoveOwner(ctx, owner, input(owner.Identity(), "last")); !errors.Is(err, heimdall.ErrConflict) {
+		t.Fatal("last owner", err)
+	}
+	grant := input(target, "grant")
+	h.providerFault.Store(fixture.GrantFault)
+	pending, err := members.GrantOwner(ctx, owner, grant)
+	if err != nil || pending.Reason != "recovery_required" {
+		t.Fatal("uncertain grant", pending, err)
+	}
+	if again, err := members.GrantOwner(ctx, owner, grant); err != nil || again != pending {
+		t.Fatal("uncertain replay", again, err)
+	}
+	can(owner, false)
+	h.providerFault.Store("none")
+	var generation int64
+	if err := admin.QueryRow("SELECT generation FROM heimdall_managed.operations WHERE operation_id=$1", pending.OperationID).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	optionsRecovery := provisioning.WorkspaceRecoveryOptions{
+		OperationID: pending.OperationID, ExpectedGeneration: generation, PolicyVersion: "p1",
+		InitiatingIssuer: owner.Identity().Issuer, InitiatingSubject: owner.Identity().Subject,
+		RecoveryToken: recoveryKey, AuditSinks: []string{"siem"},
+		VerifyQuiescence: func(context.Context, provisioning.WorkspaceRecoveryScope) (provisioning.WorkspaceRecoveryEvidence, error) {
+			return provisioning.WorkspaceRecoveryEvidence{}, nil
+		},
+	}
+	if _, err := provisioning.RecoverMembership(ctx, db, h.config, rawManifest, optionsRecovery); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("unproven recovery", err)
+	}
+	optionsRecovery.VerifyQuiescence = func(_ context.Context, scope provisioning.WorkspaceRecoveryScope) (provisioning.WorkspaceRecoveryEvidence, error) {
+		if scope.Kind != "grant_owner" {
+			return provisioning.WorkspaceRecoveryEvidence{}, heimdall.ErrForbidden
+		}
+		return provisioning.WorkspaceRecoveryEvidence{OperatorID: "operator", EvidenceID: "owner-drain"}, nil
+	}
+	recovered, err := provisioning.RecoverMembership(ctx, db, h.config, rawManifest, optionsRecovery)
+	if err != nil || recovered.Status != "confirmed" {
+		t.Fatal("repair", recovered, err)
+	}
+	can(owner, true)
+	can(member, true)
+	if result, err := members.RevokeOwner(ctx, owner, input(target, "revoke")); err != nil || result.Status != "confirmed" {
+		t.Fatal("revoke", result, err)
+	}
+	if again, err := members.GrantOwner(ctx, owner, grant); err != nil || again.OperationID != recovered.OperationID || again.Status != "confirmed" {
+		t.Fatal("historical replay", again, err)
+	}
+	can(member, false)
+	if _, err := members.Remove(ctx, owner, input(target, "clean-backfill-target")); err != nil {
+		t.Fatal("remove previous membership", err)
+	}
+	seed := input(target, "owner-import")
+	if _, err := members.ImportOwner(ctx, operatorToken, seed); !errors.Is(err, heimdall.ErrForbidden) {
+		t.Fatal("owner import without grant", err)
+	}
+	allowedWorkspace = created.WorkspaceID
+	imported, err := members.ImportOwner(ctx, operatorToken, seed)
+	if err != nil || imported.Status != "confirmed" {
+		t.Fatal("owner import", imported, err)
+	}
+	if again, err := members.ImportOwner(ctx, operatorToken, seed); err != nil || again != imported {
+		t.Fatal("owner import replay", again, err)
+	}
+	if transferred, err := members.TransferOwnership(ctx, owner, input(target, "transfer-to-owner")); err != nil || transferred.Status != "confirmed" {
+		t.Fatal("transfer to existing owner", transferred, err)
+	}
+	can(owner, false)
+	can(member, true)
+	if _, err := members.RevokeOwner(ctx, member, input(target, "last-revoke")); !errors.Is(err, heimdall.ErrConflict) {
+		t.Fatal("last revoke", err)
+	}
+	if _, err := members.GrantOwner(ctx, member, input(owner.Identity(), "restore-owner")); err != nil {
+		t.Fatal("grant ownership back", err)
+	}
+	results := make(chan error, 2)
+	go func() {
+		_, err := members.RemoveOwner(ctx, owner, input(owner.Identity(), "owner-leave"))
+		results <- err
+	}()
+	go func() {
+		_, err := members.RemoveOwner(ctx, member, input(target, "member-leave"))
+		results <- err
+	}()
+	first, second := <-results, <-results
+	if (first == nil) == (second == nil) {
+		t.Fatal("expected one departure", first, second)
+	}
+	left, err := tenant.Can(ctx, owner, fixture.TestedPermission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	can(member, !left)
 }

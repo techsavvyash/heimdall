@@ -122,9 +122,14 @@ func ValidateDeploymentShape(value any) error {
 	return nil
 }
 func ValidateManifestShape(value any) error {
-	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources"})
+	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources", "multipleOwners"})
 	if !ok || m["schemaVersion"] != float64(1) || !text(m["productId"], 64, slug) || !version(m["version"]) || !text(m["ownerRole"], 64, role) {
 		return contract.ErrInvalidArgument
+	}
+	if value, present := m["multipleOwners"]; present {
+		if _, valid := value.(bool); !valid {
+			return contract.ErrInvalidArgument
+		}
 	}
 	clients, ok := entries(m["clients"], 1, 32, slug)
 	if !ok {

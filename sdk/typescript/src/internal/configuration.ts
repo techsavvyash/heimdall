@@ -118,9 +118,13 @@ export function validateManifestShape(value: unknown): void {
       "ownerRole",
       "delegation",
     ],
-    ["resources"],
+    ["resources", "multipleOwners"],
   );
-  if (m.schemaVersion !== 1) invalid();
+  if (
+    m.schemaVersion !== 1 ||
+    (Object.hasOwn(m, "multipleOwners") && typeof m.multipleOwners !== "boolean")
+  )
+    invalid();
   string(m.productId, 64, slug);
   version(m.version);
   string(m.ownerRole, 64, role);

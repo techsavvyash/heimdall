@@ -14,6 +14,7 @@ type Manifest = {
   permissions: string[];
   roles: Record<string, string[]>;
   ownerRole: string;
+  multipleOwners?: boolean;
   delegation: Record<string, string[]>;
   resources?: Record<string, ResourceDefinition>;
 };

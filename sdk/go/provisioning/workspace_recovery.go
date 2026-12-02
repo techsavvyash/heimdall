@@ -44,7 +44,7 @@ func RecoverWorkspaceCreation(ctx context.Context, db *sql.DB, configJSON, manif
 
 // RecoverMembership completes an audited add, role replacement or removal under operator quiescence.
 func RecoverMembership(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions) (WorkspaceRecoveryResult, error) {
-	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "add_member", "assign_roles", "remove_member")
+	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "add_member", "assign_roles", "remove_member", "grant_owner", "revoke_owner", "remove_owner", "import_owner")
 }
 
 // RecoverOwnershipTransfer finishes the recorded transfer after verifying writer quiescence.
@@ -146,6 +146,8 @@ func recoverOperation(ctx context.Context, db *sql.DB, configJSON, manifestJSON 
 			var apply func(context.Context, string) error
 			if op.Intent.Kind == "transfer_owner" {
 				apply, err = model.PlanOwnershipTransfer(ctx, manifest.OwnerRole, op.Intent, true)
+			} else if contract.IsOwnerChange(op.Intent.Kind) {
+				apply, err = model.PlanOwnerChange(ctx, manifest.OwnerRole, op.Intent, true)
 			} else {
 				apply, err = model.PlanMembershipRecovery(ctx, manifest.OwnerRole, op.Intent)
 			}

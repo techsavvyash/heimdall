@@ -1627,9 +1627,141 @@ test.skipIf(!process.env.HEIMDALL_TEST_DATABASE_URL || !!process.env.HEIMDALL_TE
       expect(confirmed.status).toBe("confirmed");
       expect(await memberships.importMember(operatorToken, last, call)).toEqual(confirmed);
       await expect(tenant.can(importedPrincipal, f.allowedPermission, call)).resolves.toBe(false);
+      await expect(
+        memberships.grantOwner(owner, { target: importTarget, idempotencyKey: "off" }, call),
+      ).rejects.toThrow("forbidden");
+      if (process.env.HEIMDALL_TEST_PINNED_OPENFGA) {
+        await verifyMultipleOwners(s, pool, admin, operatorToken, targetToken, importTarget, call);
+      }
     } finally {
       await Promise.all([pool.end(), admin.end()]);
     }
   },
-  60000,
+  process.env.HEIMDALL_TEST_PINNED_OPENFGA_URL ? 180_000 : 60_000,
 );
+
+async function verifyMultipleOwners(
+  s: ReturnType<typeof setup>,
+  pool: Pool,
+  admin: Pool,
+  operatorToken: string,
+  targetToken: string,
+  target: { issuer: string; subject: string },
+  call: { signal: AbortSignal },
+) {
+  const fixture = read("multiple-owners.json");
+  const manifest = { ...s.manifest, multipleOwners: true };
+  s.options.authorizeWorkspaceCreation = async () => true;
+  let allowedWorkspace = "";
+  s.options.authorizeOwnerImport = async (scope) =>
+    scope.workspaceId === allowedWorkspace &&
+    scope.actor.subject === membershipImport.operator &&
+    scope.roles[0] === manifest.ownerRole;
+  const runtime = await createHeimdall(
+    JSON.stringify(s.config),
+    JSON.stringify(manifest),
+    s.options,
+    call,
+  );
+  const owner = await runtime.tokens.verify(raw, call);
+  const member = await runtime.tokens.verify(targetToken, call);
+  const ownerIdentity = { issuer: owner.issuer, subject: owner.subject };
+  const created = await runtime.onboarding!.create(
+    owner,
+    { name: "Multiple owners", idempotencyKey: "multi-owner" },
+    call,
+  );
+  const tenant = runtime.tenant(created.workspaceId);
+  const memberships = tenant.memberships!;
+  await memberships.add(
+    owner,
+    { target, roles: [fixture.baseRole], idempotencyKey: "admin" },
+    call,
+  );
+  await expect(tenant.can(member, fixture.testedPermission, call)).resolves.toBe(false);
+  await expect(
+    memberships.grantOwner(member, { target, idempotencyKey: "self-grant" }, call),
+  ).rejects.toThrow("forbidden");
+  await expect(
+    memberships.revokeOwner(member, { target: ownerIdentity, idempotencyKey: "demote" }, call),
+  ).rejects.toThrow("forbidden");
+  await expect(
+    memberships.removeOwner(owner, { target: ownerIdentity, idempotencyKey: "last" }, call),
+  ).rejects.toThrow("conflict");
+  const grant = { target, idempotencyKey: "grant" };
+  s.fga.fault = fixture.grantFault;
+  const uncertain = await memberships.grantOwner(owner, grant, call);
+  expect(uncertain).toMatchObject({ status: "pending", reason: "recovery_required" });
+  expect(await memberships.grantOwner(owner, grant, call)).toEqual(uncertain);
+  expect(await tenant.can(owner, fixture.testedPermission, call)).toBe(false);
+  s.fga.fault = "none";
+  const row = await admin.query(
+    "SELECT generation FROM heimdall_managed.operations WHERE operation_id=$1",
+    [uncertain.operationId],
+  );
+  const recover = (verifyQuiescence: Parameters<typeof recoverMembership>[3]["verifyQuiescence"]) =>
+    recoverMembership(
+      pool,
+      JSON.stringify(s.config),
+      JSON.stringify(manifest),
+      {
+        operationId: uncertain.operationId,
+        expectedGeneration: Number(row.rows[0].generation),
+        policyVersion: "p1",
+        initiatingActor: ownerIdentity,
+        recoveryToken: process.env.HEIMDALL_TEST_PINNED_OPENFGA_KEY!,
+        auditSinks: ["siem"],
+        verifyQuiescence,
+      },
+      call.signal,
+    );
+  await expect(recover(async () => null)).rejects.toThrow("forbidden");
+  const recovered = await recover(async (scope) =>
+    scope.kind === "grant_owner" ? { operatorId: "operator", evidenceId: "owner-drain" } : null,
+  );
+  expect(recovered.status).toBe("confirmed");
+  expect(await tenant.can(owner, fixture.testedPermission, call)).toBe(true);
+  expect(await tenant.can(member, fixture.testedPermission, call)).toBe(true);
+  expect(
+    (await memberships.revokeOwner(owner, { target, idempotencyKey: "revoke" }, call)).status,
+  ).toBe("confirmed");
+  expect(await memberships.grantOwner(owner, grant, call)).toEqual(recovered);
+  expect(await tenant.can(member, fixture.testedPermission, call)).toBe(false);
+  await memberships.remove(owner, { target, idempotencyKey: "clean-backfill-target" }, call);
+  const seed = { target, idempotencyKey: "owner-import" };
+  await expect(memberships.importOwner(operatorToken, seed, call)).rejects.toThrow("forbidden");
+  allowedWorkspace = created.workspaceId;
+  const seeded = await memberships.importOwner(operatorToken, seed, call);
+  expect(seeded.status).toBe("confirmed");
+  expect(await memberships.importOwner(operatorToken, seed, call)).toEqual(seeded);
+  expect(
+    (
+      await memberships.transferOwnership(
+        owner,
+        { target, idempotencyKey: "transfer-to-owner" },
+        call,
+      )
+    ).status,
+  ).toBe("confirmed");
+  expect(await tenant.can(owner, fixture.testedPermission, call)).toBe(false);
+  expect(await tenant.can(member, fixture.testedPermission, call)).toBe(true);
+  await expect(
+    memberships.revokeOwner(member, { target, idempotencyKey: "last-revoke" }, call),
+  ).rejects.toThrow("conflict");
+  await memberships.grantOwner(
+    member,
+    { target: ownerIdentity, idempotencyKey: "restore-owner" },
+    call,
+  );
+  const leaving = await Promise.allSettled([
+    memberships.removeOwner(owner, { target: ownerIdentity, idempotencyKey: "owner-leave" }, call),
+    memberships.removeOwner(member, { target, idempotencyKey: "member-leave" }, call),
+  ]);
+  expect(leaving.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(
+    [
+      await tenant.can(owner, fixture.testedPermission, call),
+      await tenant.can(member, fixture.testedPermission, call),
+    ].sort(),
+  ).toEqual([false, true]);
+}

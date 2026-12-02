@@ -303,6 +303,8 @@ sequenceDiagram
 - Reuse the same key for transport retries. The key is scoped to the import action, product, environment, and verified operator. The fingerprint binds the target, workspace, role set, and manifest version. Each call rechecks policy. An authorized replay returns the recorded operation status without reapplying old grants. Use a new key for a deliberate update. Keep the SDK-generated journal operation ID.
 - For a receipt requiring recovery, use the existing managed membership recovery procedure with verified writer quiescence. The journal uses the existing `add_member` kind and a separate import key namespace. The authorization and intent audit actions are `membership.import`.
 
+See [[managed-ownership-and-retirement]] for the opt-in multiple-owner contract and the workspace retirement design.
+
 ## Tradeoffs and footguns
 
 | Footgun | Required guardrail | Cost or remaining limitation |

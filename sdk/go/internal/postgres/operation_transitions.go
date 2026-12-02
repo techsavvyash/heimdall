@@ -68,7 +68,7 @@ func (o *OperationRecords) Advance(ctx context.Context, id string, actor contrac
 		count++
 	}
 	family, stage, outcome := "membership", "completed", "failed"
-	if before.Intent.Kind == "transfer_owner" {
+	if contract.IsOwnershipOperation(before.Intent.Kind) {
 		family = "ownership"
 	}
 	switch transition {
@@ -130,7 +130,7 @@ func (o *OperationRecords) Advance(ctx context.Context, id string, actor contrac
 		}
 		if transition == "complete" {
 			targetHash, _ := identityBinding(before.Intent.Target.Issuer, before.Intent.Target.Subject)
-			if before.Intent.Kind == "remove_member" {
+			if before.Intent.Kind == "remove_member" || before.Intent.Kind == "remove_owner" {
 				_, err = tx.ExecContext(ctx, "DELETE FROM heimdall_managed.membership_candidates WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND identity_hash=$4", b.ProductID, b.Environment, before.WorkspaceID, targetHash)
 			} else {
 				principal, _ := contract.EncodeIdentity(before.Intent.Target.Issuer, before.Intent.Target.Subject)

@@ -23,6 +23,11 @@ func (a *Authentication) CheckMembershipImport(ctx context.Context, principal *i
 	return a.checkTargetPermission(ctx, principal, tenant, "membership.import", model, version, "", nil, true, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
 }
 
+// CheckOwnerImport uses a separately authorized operator instead of tenant user SSO.
+func (a *Authentication) CheckOwnerImport(ctx context.Context, principal *identity.Principal, tenant, model string, version int, evaluate func(context.Context) (bool, error)) (bool, error) {
+	return a.checkTargetPermission(ctx, principal, tenant, "ownership.import_owner", model, version, "", nil, true, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
+}
+
 func (a *Authentication) CheckResourcePermission(ctx context.Context, principal *identity.Principal, tenant, resourceType, resourceID, permission, model string, version int, parent string, evaluate func(context.Context) (bool, error)) (bool, error) {
 	target := map[string]any{"type": resourceType, "id": resourceID}
 	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, target, false, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
