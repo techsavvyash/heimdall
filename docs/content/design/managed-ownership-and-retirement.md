@@ -92,3 +92,5 @@ go run ./cmd/heimdall-migrate --upgrade-managed-retirement --writers-drained \
 ```
 
 Keep all workspace tuple writers on the managed path. The retirement journal gates cooperating SDK calls. A direct OpenFGA writer or low-level bootstrap tool can write tuples outside that gate. The tombstone still denies managed access, and those and separate resource tuples require their own cleanup. Replaying an earlier create returns its historical receipt and cannot reactivate the retired workspace.
+
+See the [[../evidence/managed-multiple-owners|multiple-owner verification]] and [[../evidence/managed-workspace-retirement|retirement and release verification]].
