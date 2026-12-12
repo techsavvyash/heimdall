@@ -2,7 +2,7 @@
 title: Review gates and delivery phases
 ---
 
-[[review/index|Design review]] · **Current state** Implementation authorized on December 12, 2026. Follow [the issue tracker](https://github.com/techsavvyash/heimdall/issues/70). The [[evidence/v06-setup|validation and engineering setup]] passed. [[evidence/v06-foundation|Phase 1]] validated the Effect migration, shared records and revocation proof. Phase 2 applies those controls to the public identity and lifecycle APIs. These are internal phases for one v0.6.0 release.
+[[review/index|Design review]] · **Current state** Implementation authorized on December 12, 2026. Follow [the issue tracker](https://github.com/techsavvyash/heimdall/issues/70). The [[evidence/v06-setup|validation and engineering setup]] passed. [[evidence/v06-foundation|Phase 1]] validated the Effect migration, shared records and revocation proof. [[evidence/v06-identity|Phase 2]] verified human identity, session policy, directory access and enterprise lifecycle. Phase 3 covers agent credentials, execution and delegation. These are internal phases for one v0.6.0 release.
 
 ## Before implementation
 
