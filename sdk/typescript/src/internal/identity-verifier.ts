@@ -24,6 +24,7 @@ type Gate = {
 type Principal = Readonly<
   Identity & {
     kind: "human" | "machine";
+    clientId?: string;
     productId: string;
     environment: string;
     policyVersion: string;
@@ -171,16 +172,24 @@ export class IdentityVerifier {
     )
       throw new HeimdallError("unavailable");
   }
+  // A bound sign-in always requires live client evidence, even for a previously seen JWT.
+  verifyClient(raw: string, clientId: string, signal?: AbortSignal) {
+    if (!validClientId(clientId)) return Promise.reject(new HeimdallError("invalid_argument"));
+    return this.verify(raw, "bearer", signal, false, clientId);
+  }
   async verify(
     raw: string,
     context = "bearer",
     signal?: AbortSignal,
     operator = false,
+    expectedClient?: string,
   ): Promise<Principal> {
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
     checkCancellation(bounded);
     if (!/^[A-Za-z0-9:_-]{1,256}$/.test(context)) throw new HeimdallError("invalid_argument");
     const token = await this.tokens.verify(raw, bounded);
+    if (expectedClient !== undefined && token.clientId !== expectedClient)
+      throw new HeimdallError("unauthenticated");
     const identity = encodeIdentity(token.issuer, token.subject);
     const digest = createHash("sha256").update(raw, "ascii").digest("hex");
     const key = createHash("sha256")
@@ -198,7 +207,12 @@ export class IdentityVerifier {
       .digest("hex");
     if (await this.localDenied(token, bounded)) throw new HeimdallError("unauthenticated");
     const cached = this.cache.get(key);
-    if (cached && this.now() >= cached.principal.identityValidatedAt && this.now() < cached.until) {
+    if (
+      expectedClient === undefined &&
+      cached &&
+      this.now() >= cached.principal.identityValidatedAt &&
+      this.now() < cached.until
+    ) {
       checkCancellation(bounded);
       return cached.principal;
     }
@@ -262,6 +276,8 @@ export class IdentityVerifier {
         throw new HeimdallError("unavailable");
       if (!introspection.body.active) return deny("token_inactive");
       const body = introspection.body;
+      if (expectedClient !== undefined && body.client_id !== expectedClient)
+        throw new HeimdallError("unauthenticated");
       const audiences = typeof body.aud === "string" ? [body.aud] : body.aud;
       if (
         body.iss !== token.issuer ||
@@ -312,12 +328,13 @@ export class IdentityVerifier {
         productId: this.config.productId,
         environment: this.config.environment,
         policyVersion: this.config.policyVersion,
+        ...(expectedClient ? { clientId: expectedClient } : {}),
         identityValidatedAt: started,
         expiresAt,
       });
       this.principals.add(principal);
       const until = Math.min(started + this.freshness, expiresAt);
-      if (this.now() < until) {
+      if (expectedClient === undefined && this.now() < until) {
         if (this.cache.size >= 1024) this.cache.delete(this.cache.keys().next().value!);
         this.cache.set(key, { principal, identity, digest, until });
       }

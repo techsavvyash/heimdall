@@ -118,7 +118,7 @@ func (b *BrowserOIDC) exchange(ctx context.Context, code string, claim func() (n
 	if !visibleToken(tokens.IDToken, 16384) {
 		return nil, contract.ErrUnavailable
 	}
-	identity, err := b.verifier.verifyIDToken(ctx, tokens.IDToken, b.config.ClientID, nonce, tokens.AccessToken, b.config.ZitadelAPIAudience, federation)
+	identity, err := b.verifier.VerifyIDToken(ctx, tokens.IDToken, b.config.ClientID, nonce, tokens.AccessToken, b.config.ZitadelAPIAudience, federation)
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,13 @@ type Config = {
   jwksUri: string;
   profile: "production" | "loopback";
 };
-type Token = Readonly<{ issuer: string; subject: string; expiresAt: number }>;
+type Token = Readonly<{
+  issuer: string;
+  subject: string;
+  expiresAt: number;
+  clientId?: string;
+  authenticatedAt?: number;
+}>;
 export type FederatedSessionBinding = Readonly<{
   subject: string;
   sessionId: string;
@@ -272,6 +278,15 @@ export class TokenVerifier {
           throw new Error();
       }
       const federation = login?.federation;
+      if (
+        login &&
+        Object.hasOwn(payload, "auth_time") &&
+        (typeof payload.auth_time !== "number" ||
+          !Number.isSafeInteger(payload.auth_time) ||
+          payload.auth_time <= 0 ||
+          payload.auth_time > payload.iat!)
+      )
+        throw new Error();
       const authTime = payload.auth_time;
       if (
         federation &&
@@ -290,6 +305,8 @@ export class TokenVerifier {
         issuer: this.config.issuer,
         subject: payload.sub,
         expiresAt: payload.exp! * 1000,
+        ...(!login && typeof payload.client_id === "string" ? { clientId: payload.client_id } : {}),
+        ...(login && typeof authTime === "number" ? { authenticatedAt: authTime * 1000 } : {}),
       });
       if (!login) this.verified.add(result);
       return result;

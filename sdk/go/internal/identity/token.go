@@ -28,11 +28,15 @@ type VerifiedToken struct {
 	issuer, subject string
 	expiresAt       int64
 	owner           *TokenVerifier
+	clientID        string
+	authenticatedAt int64
 }
 
-func (t *VerifiedToken) Issuer() string   { return t.issuer }
-func (t *VerifiedToken) Subject() string  { return t.subject }
-func (t *VerifiedToken) ExpiresAt() int64 { return t.expiresAt }
+// AuthenticatedAt is the signed ID token auth_time in milliseconds, or zero if absent.
+func (t *VerifiedToken) AuthenticatedAt() int64 { return t.authenticatedAt }
+func (t *VerifiedToken) Issuer() string         { return t.issuer }
+func (t *VerifiedToken) Subject() string        { return t.subject }
+func (t *VerifiedToken) ExpiresAt() int64       { return t.expiresAt }
 
 type TokenVerifier struct {
 	config                 Config
@@ -212,7 +216,8 @@ func (v *TokenVerifier) Verify(ctx context.Context, raw string) (*VerifiedToken,
 	return v.verify(ctx, raw, nil)
 }
 
-func (v *TokenVerifier) verifyIDToken(ctx context.Context, raw, audience, nonce, accessToken, apiAudience string, federation *FederatedSessionBinding) (*VerifiedToken, error) {
+// VerifyIDToken verifies a login response. A login token is never an API bearer.
+func (v *TokenVerifier) VerifyIDToken(ctx context.Context, raw, audience, nonce, accessToken, apiAudience string, federation *FederatedSessionBinding) (*VerifiedToken, error) {
 	return v.verify(ctx, raw, &idTokenBinding{audience, nonce, accessToken, apiAudience, federation})
 }
 
@@ -289,7 +294,17 @@ func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBi
 		return nil, contract.ErrUnauthenticated
 	}
 	owner := v
+	var authTime int64
+	clientID, _ := claims["client_id"].(string)
 	if login != nil {
+		clientID = ""
+		if _, present := claims["auth_time"]; present {
+			value, ok := numeric("auth_time")
+			if !ok || value <= 0 || value > iat {
+				return nil, contract.ErrUnauthenticated
+			}
+			authTime = value * 1000
+		}
 		audiences, err := claims.GetAudience()
 		if err != nil || login.nonce == "" || claims["nonce"] != login.nonce {
 			return nil, contract.ErrUnauthenticated
@@ -319,7 +334,7 @@ func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBi
 		}
 		owner = nil
 	}
-	return &VerifiedToken{v.config.Issuer, sub, exp * 1000, owner}, nil
+	return &VerifiedToken{issuer: v.config.Issuer, subject: sub, expiresAt: exp * 1000, owner: owner, clientID: clientID, authenticatedAt: authTime}, nil
 }
 
 func validKid(kid string) bool {

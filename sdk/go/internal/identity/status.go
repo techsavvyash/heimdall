@@ -40,6 +40,7 @@ type Principal struct {
 	owner                        *IdentityVerifier
 	enterprise                   *contract.EnterpriseEvidence
 	kind                         string
+	clientID                     string
 }
 
 // WithEnterpriseEvidence creates a session-local copy without modifying the cached bearer principal.
@@ -60,6 +61,9 @@ func (p *Principal) Identity() Identity { return p.identity }
 func (p *Principal) Scope() (product, environment, policy string) {
 	return p.product, p.environment, p.policy
 }
+
+// ClientID is set only when the signed and live client evidence agree.
+func (p *Principal) ClientID() string   { return p.clientID }
 func (p *Principal) Kind() string       { return p.kind }
 func (p *Principal) ValidatedAt() int64 { return p.validatedAt }
 func (p *Principal) ExpiresAt() int64   { return p.expiresAt }
@@ -224,14 +228,22 @@ func (v *IdentityVerifier) request(ctx context.Context, path, method string, hea
 	return 200, data, nil
 }
 func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (*Principal, error) {
-	return v.verify(ctx, raw, contextKey, false)
+	return v.verify(ctx, raw, contextKey, false, "")
 }
 
 func (v *IdentityVerifier) VerifyMembershipOperator(ctx context.Context, raw string) (*Principal, error) {
-	return v.verify(ctx, raw, "operator:membership_import", true)
+	return v.verify(ctx, raw, "operator:membership_import", true, "")
 }
 
-func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, operator bool) (*Principal, error) {
+// VerifyClient requires fresh client evidence, including on a previously seen JWT.
+func (v *IdentityVerifier) VerifyClient(ctx context.Context, raw, clientID string) (*Principal, error) {
+	if ctx == nil || !contract.ValidClientID(clientID) {
+		return nil, contract.ErrInvalidArgument
+	}
+	return v.verify(ctx, raw, "bearer", false, clientID)
+}
+
+func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, operator bool, expectedClient string) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := contract.CheckCancellation(ctx); err != nil {
@@ -243,6 +255,9 @@ func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, o
 	token, err := v.tokens.Verify(ctx, raw)
 	if err != nil {
 		return nil, err
+	}
+	if expectedClient != "" && token.clientID != expectedClient {
+		return nil, contract.ErrUnauthenticated
 	}
 	identity := Identity{token.Issuer(), token.Subject()}
 	encoded, _ := contract.EncodeIdentity(identity.Issuer, identity.Subject)
@@ -260,7 +275,7 @@ func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, o
 	}
 	v.mu.Lock()
 	cached, ok := v.cache[key]
-	if ok && v.now().UnixMilli() >= cached.principal.validatedAt && v.now().UnixMilli() < cached.until {
+	if expectedClient == "" && ok && v.now().UnixMilli() >= cached.principal.validatedAt && v.now().UnixMilli() < cached.until {
 		v.mu.Unlock()
 		if e := contract.CheckCancellation(ctx); e != nil {
 			return nil, e
@@ -312,6 +327,9 @@ func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, o
 	}
 	if !active {
 		return deny("token_inactive")
+	}
+	if expectedClient != "" && data["client_id"] != expectedClient {
+		return nil, contract.ErrUnauthenticated
 	}
 	audOK := false
 	switch aud := data["aud"].(type) {
@@ -396,10 +414,10 @@ func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, o
 	if reason != "" {
 		return deny(reason)
 	}
-	principal := &Principal{identity, v.config.ProductID, v.config.Environment, v.config.PolicyVersion, started, expires, v, nil, kind}
+	principal := &Principal{identity: identity, product: v.config.ProductID, environment: v.config.Environment, policy: v.config.PolicyVersion, validatedAt: started, expiresAt: expires, owner: v, kind: kind, clientID: expectedClient}
 	until := min(started+v.freshness, expires)
 	v.mu.Lock()
-	if observation.reason == "" && v.now().UnixMilli() < until {
+	if expectedClient == "" && observation.reason == "" && v.now().UnixMilli() < until {
 		if len(v.cache) >= 1024 {
 			for existing := range v.cache {
 				delete(v.cache, existing)
