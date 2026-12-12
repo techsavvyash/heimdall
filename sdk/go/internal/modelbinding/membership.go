@@ -3,6 +3,7 @@ package modelbinding
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
@@ -105,10 +106,39 @@ func (p *PinnedModel) ReadDirectMembers(ctx context.Context, workspace, cursor s
 	return p.readDirectPrincipals(ctx, workspace, "member", cursor)
 }
 
+// DirectoryCandidates pages one of the two direct membership relations in a workspace.
+func (p *PinnedModel) DirectoryCandidates(ctx context.Context, workspace, ownerRole, phase, cursor string, limit int) ([]string, string, error) {
+	relation := "member"
+	if phase == "owners" {
+		relation = p.compiled.Roles[ownerRole].Assignment
+	}
+	return p.readPrincipals(ctx, workspace, relation, cursor, limit, true)
+}
+
+// DirectoryMembership rechecks membership and returns currently assigned role names.
+func (p *PinnedModel) DirectoryMembership(ctx context.Context, user, workspace, ownerRole string) (member, owner bool, roles []string, err error) {
+	current, err := p.directMembership(ctx, user, workspace)
+	if err != nil {
+		return false, false, nil, err
+	}
+	roles = make([]string, 0)
+	for name, role := range p.compiled.Roles {
+		if current[role.Assignment] {
+			roles = append(roles, name)
+		}
+	}
+	slices.Sort(roles)
+	return current["member"], current[p.compiled.Roles[ownerRole].Assignment], roles, nil
+}
+
 func (p *PinnedModel) readDirectPrincipals(ctx context.Context, workspace, relation, cursor string) ([]string, string, error) {
+	return p.readPrincipals(ctx, workspace, relation, cursor, 20, false)
+}
+
+func (p *PinnedModel) readPrincipals(ctx context.Context, workspace, relation, cursor string, limit int, allowEmpty bool) ([]string, string, error) {
 	object := "workspace:" + workspace
 	body := map[string]any{"tuple_key": map[string]string{"object": object, "relation": relation},
-		"consistency": "HIGHER_CONSISTENCY", "page_size": 20}
+		"consistency": "HIGHER_CONSISTENCY", "page_size": limit}
 	if cursor != "" {
 		body["continuation_token"] = cursor
 	}
@@ -124,10 +154,12 @@ func (p *PinnedModel) readDirectPrincipals(ctx context.Context, workspace, relat
 				Condition any `json:"condition"`
 			}
 		}
-		Continuation string `json:"continuation_token"`
+		Continuation json.RawMessage `json:"continuation_token"`
 	}
-	if json.Unmarshal(raw, &page) != nil || page.Tuples == nil || len(*page.Tuples) > 20 ||
-		len(page.Continuation) > 8192 || (page.Continuation != "" && (page.Continuation == cursor || len(*page.Tuples) == 0)) {
+	var next string
+	if !contract.ValidJSONUnicode(raw) || json.Unmarshal(raw, &page) != nil || page.Tuples == nil || len(*page.Tuples) > limit ||
+		(len(page.Continuation) > 0 && (page.Continuation[0] != '"' || json.Unmarshal(page.Continuation, &next) != nil)) ||
+		len(next) > 8192 || (next != "" && (next == cursor || (!allowEmpty && len(*page.Tuples) == 0))) {
 		return nil, "", contract.ErrUnavailable
 	}
 	users := make([]string, 0, len(*page.Tuples))
@@ -140,5 +172,5 @@ func (p *PinnedModel) readDirectPrincipals(ctx context.Context, workspace, relat
 		users = append(users, key.User)
 		seen[key.User] = true
 	}
-	return users, page.Continuation, nil
+	return users, next, nil
 }

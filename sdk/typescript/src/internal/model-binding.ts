@@ -214,11 +214,35 @@ export class PinnedModel {
   readDirectMembers(workspace: string, cursor: string | null, signal: AbortSignal) {
     return this.readDirectPrincipals(workspace, "member", cursor, signal);
   }
+  directoryCandidates(
+    workspace: string,
+    ownerRole: string,
+    phase: "owners" | "members",
+    cursor: string | null,
+    limit: number,
+    signal: AbortSignal,
+  ) {
+    const relation = phase === "owners" ? this.compiled.roles[ownerRole]!.assignment : "member";
+    return this.readDirectPrincipals(workspace, relation, cursor, signal, limit);
+  }
+  async directoryMembership(
+    user: string,
+    workspace: string,
+    ownerRole: string,
+    signal: AbortSignal,
+  ) {
+    const current = await this.directMembership(user, workspace, signal);
+    const directRoles = Object.keys(this.compiled.roles)
+      .filter((role) => current.has(this.compiled.roles[role]!.assignment))
+      .sort();
+    return { member: current.has("member"), owner: directRoles.includes(ownerRole), directRoles };
+  }
   async readDirectPrincipals(
     workspace: string,
     relation: string,
     cursor: string | null,
     signal: AbortSignal,
+    limit?: number,
   ) {
     const object = "workspace:" + workspace;
     const page = await this.request(
@@ -227,18 +251,19 @@ export class PinnedModel {
       {
         tuple_key: { object, relation },
         consistency: "HIGHER_CONSISTENCY",
-        page_size: 20,
+        page_size: limit ?? 20,
         ...(cursor ? { continuation_token: cursor } : {}),
       },
       1048576,
     );
-    const next = page.continuation_token ?? "";
+    const next = page.continuation_token === undefined ? "" : page.continuation_token;
     if (
       !Array.isArray(page.tuples) ||
-      page.tuples.length > 20 ||
+      page.tuples.length > (limit ?? 20) ||
       typeof next !== "string" ||
-      next.length > 8192 ||
-      (next && (next === cursor || page.tuples.length === 0))
+      !next.isWellFormed() ||
+      Buffer.byteLength(next) > 8192 ||
+      (next && (next === cursor || (limit === undefined && page.tuples.length === 0)))
     )
       throw new HeimdallError("unavailable");
     const users = new Set<string>();
@@ -248,6 +273,7 @@ export class PinnedModel {
         key?.object !== object ||
         key.relation !== relation ||
         typeof key.user !== "string" ||
+        !key.user ||
         (key.condition !== null && key.condition !== undefined) ||
         users.has(key.user)
       )
