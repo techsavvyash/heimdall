@@ -34,6 +34,7 @@ type Step = {
   key?: string;
   actor?: string;
   recipient?: string;
+  initiator?: string;
   subject?: string;
   parentTask?: string;
   reference?: string;
@@ -160,6 +161,7 @@ async function runCase(
             (rule.subject === undefined || rule.subject === check.subject.subject) &&
             (rule.actor === undefined || rule.actor === check.actor.subject) &&
             (rule.recipient === undefined || rule.recipient === check.recipient?.subject) &&
+            (rule.initiator === undefined || rule.initiator === check.initiator?.subject) &&
             (rule.client === undefined || rule.client === check.clientId),
         )?.allowed ?? true
       );

@@ -947,7 +947,7 @@
       ]
     },
     {
-      "name": "live-authority-client-and-generation",
+      "name": "live-authority-client-and-generation-on-resource",
       "limits": {
         "maxDepth": 3,
         "maxLifetimeMs": 9000
@@ -958,7 +958,7 @@
           "id": "grant",
           "actor": "humanA",
           "recipient": "agentA",
-          "targets": ["workspaceRead"],
+          "targets": ["readA"],
           "expiresAt": 7000,
           "redelegate": false
         },
@@ -968,18 +968,18 @@
           "mode": "delegated",
           "actor": "agentA",
           "reference": "grant",
-          "targets": ["workspaceRead"],
+          "targets": ["readA"],
           "expiresAt": 6000
         },
         {
           "op": "check",
           "id": "task",
-          "target": "workspaceRead"
+          "target": "readA"
         },
         {
           "op": "check",
           "id": "task",
-          "target": "readA",
+          "target": "readB",
           "expected": "forbidden"
         },
         {
@@ -992,7 +992,7 @@
         {
           "op": "check",
           "id": "task",
-          "target": "workspaceRead",
+          "target": "readA",
           "expected": "forbidden"
         },
         {
@@ -1013,7 +1013,7 @@
         {
           "op": "check",
           "id": "task",
-          "target": "workspaceRead",
+          "target": "readA",
           "expected": "forbidden"
         },
         {
@@ -1034,7 +1034,7 @@
         {
           "op": "check",
           "id": "task",
-          "target": "workspaceRead",
+          "target": "readA",
           "expected": "forbidden"
         },
         {
@@ -1052,7 +1052,7 @@
         {
           "op": "check",
           "id": "task",
-          "target": "workspaceRead",
+          "target": "readA",
           "expected": "forbidden"
         },
         {
@@ -1063,7 +1063,7 @@
         {
           "op": "check",
           "id": "task",
-          "target": "workspaceRead",
+          "target": "readA",
           "expected": "forbidden"
         }
       ]
@@ -1128,7 +1128,8 @@
           "purpose": "exercise",
           "allowed": true,
           "subject": "agentA",
-          "client": "executor"
+          "client": "executor",
+          "initiator": "humanA"
         },
         {
           "op": "bind",

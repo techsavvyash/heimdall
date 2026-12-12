@@ -64,11 +64,17 @@ const fixture = JSON.parse(
     actor?: string;
     subject?: string;
     audience?: string;
+    initiator?: "human" | "foreign" | "other";
+    workspace?: string;
+    environment?: string;
     target?: string;
     deny?: string;
     disableResource?: boolean;
     constrain?: boolean;
     allowed: boolean;
+    managed?: boolean;
+    managedDeny?: boolean;
+    managedCalls?: number;
     graph: string[];
   }[];
 };
@@ -132,12 +138,21 @@ function setup(generations = [7, 7], deny?: string) {
 
 it.each(fixture.checks)("$name", async (vector) => {
   const { options, graph } = setup([], vector.deny);
+  const initiator: ActorRef | undefined =
+    vector.initiator === undefined
+      ? undefined
+      : {
+          ...human,
+          ...(vector.initiator === "foreign" ? { issuer: "https://foreign.example" } : {}),
+          ...(vector.initiator === "other" ? { subject: "manager" } : {}),
+        };
   const check = {
     purpose: vector.purpose,
     actor: vector.actor === "agent" ? agent : human,
     subject: vector.subject === "agent" ? agent : human,
     authority: vector.subject === "agent" || vector.purpose === "request" ? agent : human,
     ...(["delegate", "request"].includes(vector.purpose) ? { recipient: agent } : {}),
+    ...(initiator === undefined ? {} : { initiator }),
     audience: vector.audience ?? scope.audience,
     clientId: vector.client,
     target: {
@@ -146,15 +161,45 @@ it.each(fixture.checks)("$name", async (vector) => {
         ? {}
         : {
             resourceType: "document",
-            resourceId: vector.target === "inactive" ? "retired" : "record",
+            resourceId:
+              vector.target === "inactive"
+                ? "retired"
+                : vector.target === "incarnation"
+                  ? "incarnation-1"
+                  : "record",
           }),
     },
   };
   if (vector.disableResource) delete options.resourceAccess;
   if (vector.constrain) options.constrain = () => false;
+  const managed: { workspaceId: string; check: AuthorityCheck; signal: AbortSignal }[] = [];
+  let legacyReads = 0;
+  if (vector.managed) {
+    options.resourceAccess = () => {
+      legacyReads++;
+      return true;
+    };
+    options.managedResource = async (workspaceId, check, callSignal) => {
+      managed.push({ workspaceId, check, signal: callSignal });
+      return !vector.managedDeny;
+    };
+  }
+  const selected = {
+    ...workspace,
+    workspaceId: vector.workspace ?? workspace.workspaceId,
+    environment: vector.environment ?? workspace.environment,
+  };
   const authority = createLiveAuthority(options);
-  await expect(authority.check(workspace, check, signal)).resolves.toBe(vector.allowed);
+  await expect(authority.check(selected, check, signal)).resolves.toBe(vector.allowed);
   expect(graph).toEqual(vector.graph);
+  expect(managed).toEqual(
+    Array.from({ length: vector.managedCalls ?? 0 }, () => ({
+      workspaceId: "north",
+      check,
+      signal,
+    })),
+  );
+  expect(legacyReads).toBe(0);
 });
 
 it("binds verified graph membership to the same live primary generation", async () => {

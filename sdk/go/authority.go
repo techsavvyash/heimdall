@@ -134,8 +134,8 @@ func captureAuthority(options Options, manifest contract.Manifest) (*AuthorityOp
 	a.Clients = nil // the registry owns a copy
 	return &a, registry, nil
 }
-func newAuthority(ctx context.Context, c *Client, cfg configuration.Config, opts Options, profile string, registry *execution.Registry, model *modelbinding.PinnedModel, managed *ManagedStorage) (*authorityRuntime, error) {
-	if c.bound == nil || managed == nil || c.membership == nil {
+func newAuthority(ctx context.Context, c *Client, cfg configuration.Config, opts Options, profile string, registry *execution.Registry, model *modelbinding.PinnedModel, managed *ManagedStorage, managedResource ...func(context.Context, string, delegation.AuthorityCheck) (bool, error)) (*authorityRuntime, error) {
+	if c.bound == nil || managed == nil || c.membership == nil || len(managedResource) > 1 {
 		return nil, ErrInvalidArgument
 	}
 	a := *opts.Authority
@@ -164,7 +164,10 @@ func newAuthority(ctx context.Context, c *Client, cfg configuration.Config, opts
 		}
 	}
 	live := liveauthority.Options{Scope: scope, DB: db, Registry: registry, Model: model, Allows: managed.Allows, Constrain: a.Constrain}
-	if access := opts.ResourceAccess; access != nil {
+	if len(managedResource) == 1 {
+		live.ManagedResource = managedResource[0]
+	}
+	if access := opts.ResourceAccess; live.ManagedResource == nil && access != nil {
 		live.ResourceAccess = func(ctx context.Context, workspace, kind, id string) (bool, error) {
 			return access(ctx, ResourceRef{WorkspaceID: workspace, Type: kind, ID: id})
 		}

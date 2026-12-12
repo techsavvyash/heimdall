@@ -54,6 +54,8 @@ export interface AuthorityCheck {
   readonly subject: ActorRef;
   readonly authority: ActorRef;
   readonly recipient?: ActorRef;
+  /** The verified initiator of an instructed exercise. */
+  readonly initiator?: ActorRef;
   readonly clientId: string;
   readonly audience: string;
   readonly target: Target;
