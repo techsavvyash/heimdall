@@ -7,3 +7,5 @@ Each write locks its product, environment and workspace and commits its versione
 Scopes store immutable permission and target pairs. The runtime must supply resource identifiers that preserve the authorized resource incarnation and prove each execution binding before it reaches this store. The store persists proof digests and opaque references.
 
 An agent command must come from a verified execution. An independently bound grant or instruction records the issuing execution, its eligibility generation and its client. Its targets and expiry fit within that execution. A delegated child likewise stores its issuing execution and parent grant. Restriction and revocation require the original issuing execution and verified proof when the grant carries that reference.
+
+The runtime checks each issuing agent's active execution family and current provider key before granting access through its descendants. The check uses the deployment-scoped execution ID, agent subject and registered client. It does not need the issuing agent's authentication handle.

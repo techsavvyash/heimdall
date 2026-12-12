@@ -45,6 +45,7 @@ export interface Limits {
 export interface EngineOptions {
   readonly delegation?: Limits;
   readonly now?: () => number;
+  readonly issuingAgent?: (source: ExecutionEvidence, signal: AbortSignal) => Promise<boolean>;
 }
 
 export interface AuthorityCheck {

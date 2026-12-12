@@ -6,6 +6,7 @@ import { checkCancellation, HeimdallError, redactError } from "../errors.js";
 import { encodeIdentity } from "../identity-encoding.js";
 import { ascii } from "../sign-in/transport.js";
 import { identifier, logicalSubject, readAssertion, sha256 } from "./assertion.js";
+import { confirmIssuingAgent } from "./issuing-agent.js";
 import { AgentStore } from "./postgres.js";
 import type {
   AgentOperation,
@@ -373,6 +374,23 @@ export class AgentRuntime {
     const assignment = await this.#assignment(workloadEvidence, signal);
     if (previous.executionDigest !== assignment.executionDigest) throw refused();
     return this.#verified(previous.handle, assignment, signal);
+  }
+
+  async issuingAgent(
+    subject: string,
+    clientId: string,
+    executionId: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (!logicalSubject(subject) || !validClientId(clientId) || !identifier(executionId))
+      throw invalid();
+    if (!this.#clients.includes(clientId)) return false;
+    return confirmIssuingAgent(
+      this.store,
+      this.provider,
+      { agentSubject: subject, clientId, executionId, audience: this.#audience },
+      signal,
+    );
   }
 
   async isActive(subject: string, signal: AbortSignal): Promise<boolean> {

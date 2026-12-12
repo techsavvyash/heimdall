@@ -108,6 +108,9 @@ func (e *Engine) issuingCaller(ctx context.Context, snapshot Snapshot, scope Sco
 		slices.ContainsFunc(targets, func(target Target) bool { return !slices.Contains(bound.Targets, target) }) {
 		return nil, resolved{}, contract.ErrForbidden
 	}
+	if err := e.requireLiveIssuingAgent(ctx, bound.Evidence); err != nil {
+		return nil, resolved{}, err
+	}
 	return bound, state, nil
 }
 
@@ -195,7 +198,7 @@ func (e *Engine) checkGrantManager(ctx context.Context, snapshot Snapshot, scope
 	if err != nil {
 		return nil, err
 	}
-	if err := requireIssuingExecution(ctx, snapshot, issuerOfGrant(grant)); err != nil {
+	if err := e.requireIssuingExecution(ctx, snapshot, issuerOfGrant(grant)); err != nil {
 		return nil, err
 	}
 	deadline := min(bound.ExpiresAt, state.deadline())

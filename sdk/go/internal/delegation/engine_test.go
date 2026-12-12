@@ -168,11 +168,13 @@ func (f *fixtureLive) Check(_ context.Context, _ Scope, check AuthorityCheck) (b
 
 type fixtureRun struct {
 	*fixtureLive
-	fixture    fixtureData
-	engine     *Engine
-	executions map[string]ExecutionEvidence
-	now        int64
-	workspace  string
+	fixture            fixtureData
+	engine             *Engine
+	executions         map[string]ExecutionEvidence
+	issuingExecutions  map[string]bool
+	verifyIssuingAgent func(context.Context, ExecutionEvidence) (bool, error)
+	now                int64
+	workspace          string
 }
 
 func bindingDigest(id string) string {
@@ -209,6 +211,13 @@ func (f *fixtureRun) dispatch(ctx context.Context, step fixtureStep, index int) 
 		f.generations[step.Actor] = step.Generation
 	case "rule":
 		f.rules = append(f.rules, step)
+	case "issuingAgent":
+		f.issuingExecutions[step.ID] = step.Allowed
+	case "issuingAgentVerifier":
+		f.engine.issuingAgent = nil
+		if step.Available {
+			f.engine.issuingAgent = f.verifyIssuingAgent
+		}
 	case "dependency":
 		f.available = step.Available
 	case "grant":
@@ -279,10 +288,23 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 	t.Helper()
 	run := fixtureRun{
 		fixtureLive: &fixtureLive{available: true, generations: make(map[string]int64), db: db},
-		fixture:     fixture, executions: make(map[string]ExecutionEvidence), now: fixture.Now, workspace: workspace,
+		fixture:     fixture, executions: make(map[string]ExecutionEvidence), issuingExecutions: make(map[string]bool),
+		now: fixture.Now, workspace: workspace,
 	}
 	var err error
-	run.engine, err = NewEngine(store, run.fixtureLive, EngineOptions{Delegation: &testCase.Limits, Now: func() int64 { return run.now }})
+	run.verifyIssuingAgent = func(ctx context.Context, source ExecutionEvidence) (bool, error) {
+		if db != nil {
+			var marker int
+			if err := db.QueryRowContext(ctx, "SELECT 1").Scan(&marker); err != nil {
+				return false, contract.ErrUnavailable
+			}
+		}
+		active, exists := run.issuingExecutions[source.ExecutionID]
+		return !exists || active, nil
+	}
+	run.engine, err = NewEngine(store, run.fixtureLive, EngineOptions{
+		Delegation: &testCase.Limits, Now: func() int64 { return run.now }, IssuingAgent: run.verifyIssuingAgent,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,6 +119,28 @@ BEGIN
         RETURN jsonb_build_object('active', EXISTS (SELECT 1 FROM heimdall_agents.agents a
             WHERE a.scope=ns AND a.subject=subject_ref AND NOT a.disabled));
     END IF;
+    IF op='issuingAgent' THEN
+        -- Execution IDs are unique in the deployment. Resolve the current
+        -- family and registration without returning or accepting its handle.
+        SELECT jsonb_build_object('active', true, 'familyId', f.family_id, 'revision', f.revision,
+            'executionDigest', bound.execution_digest, 'providerSubject', c.provider_subject, 'keyId', s.key_id)
+        INTO proof
+        FROM heimdall_bindings.families f
+        JOIN heimdall_agents.families bound USING (scope, family_id)
+        JOIN heimdall_bindings.slots s ON s.scope=f.scope AND s.slot_id=f.slot_id
+        JOIN heimdall_agents.credentials c ON c.scope=s.scope AND c.credential_id=s.slot_id
+        JOIN heimdall_agents.agents a ON a.scope=c.scope AND a.subject=c.agent_subject
+        WHERE f.scope=ns AND f.execution_id=r->>'executionId' AND f.kind='agent'
+          AND f.principal=subject_ref AND a.subject=subject_ref AND NOT a.disabled
+          AND f.client_id=client_ref AND s.client_id=client_ref
+          AND f.audience=audience_ref AND s.audience=audience_ref
+          AND s.agent_id=subject_ref AND NOT s.retired AND c.cleanup IS NULL
+          AND c.provider_issuer=r->>'issuer' AND c.provider_organization=r->>'providerOrganization'
+          AND f.issued_at<=now_ms AND f.expires_at>now_ms AND f.access_until>now_ms
+          AND f.refresh_attempt IS NULL AND heimdall_bindings.current_binding(
+            ns, f.epoch, f.client_id, f.kind, f.principal, f.family_id, f.slot_id, f.execution_id);
+        RETURN coalesce(proof, '{"active":false}'::jsonb);
+    END IF;
     IF op IN ('manage','replay','status','cleanupTargets','claimCleanup','confirmCleanup') THEN
         SELECT * INTO prior FROM heimdall_agents.receipts p WHERE p.scope=ns AND p.operation_id=request_operation;
         IF op IN ('manage','replay') THEN
