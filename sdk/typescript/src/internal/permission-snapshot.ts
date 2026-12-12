@@ -43,7 +43,7 @@ export function snapshotActions(source: SnapshotSource, requested: readonly stri
   return actions;
 }
 
-function requested(call: Call, permission: string, requestId: string) {
+function requested(call: Call, permission: string, requestId: string, revision?: string) {
   const at = call.now();
   return {
     schemaVersion: 1,
@@ -63,7 +63,7 @@ function requested(call: Call, permission: string, requestId: string) {
     requestId,
     source: "sdk",
     sdkVersion,
-    attributes: {},
+    attributes: revision === undefined ? {} : { workspaceRevision: revision },
     decisionId: randomUUID(),
     parentDecisionId: call.parent,
     modelId: call.source.modelId,
@@ -72,9 +72,13 @@ function requested(call: Call, permission: string, requestId: string) {
   };
 }
 
-async function resolve(call: Call, answers: Map<string, boolean>, signal: AbortSignal) {
+async function resolve(
+  call: Call,
+  answers: Map<string, boolean>,
+  signal: AbortSignal,
+  before: State,
+) {
   const { source, user, actions, task } = call;
-  const before = await bounded(source.state, signal);
   const eligible: string[] = [];
   for (const action of actions) {
     if (before.active && call.allowedByClient(action)) eligible.push(action);
@@ -117,13 +121,14 @@ export async function auditedSnapshot(
   const answers = new Map<string, boolean>();
   let failure: HeimdallError | undefined;
   try {
+    const before = await bounded(call.source.state, signal);
     for (const action of call.actions) {
       checkCancellation(signal);
-      const event = requested(call, action, requestId);
+      const event = requested(call, action, requestId, before.revision);
       await commit(event);
       requests.push(event);
     }
-    await resolve(call, answers, signal);
+    await resolve(call, answers, signal, before);
   } catch (error) {
     failure = known(error);
   }

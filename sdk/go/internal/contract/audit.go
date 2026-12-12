@@ -3,6 +3,7 @@ package contract
 import (
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,12 +39,24 @@ type AuditEvent struct {
 		Assignment                      map[string]any
 		Execution                       map[string]any
 	}
-	TenantID                                                               *string
-	Source, Outcome, Action                                                string
-	Target                                                                 struct{ Type, ID string }
-	Attributes                                                             map[string]any
-	DecisionID, OperationID, RequestID, Permission, ModelID, PolicyVersion string
-	ManifestVersion                                                        int
+	TenantID                                                                                 *string
+	Source, Outcome, Action                                                                  string
+	Target                                                                                   struct{ Type, ID string }
+	Attributes                                                                               map[string]any
+	DecisionID, ParentDecisionID, OperationID, RequestID, Permission, ModelID, PolicyVersion string
+	ManifestVersion                                                                          int
+}
+
+// Only workspace-bound children of a snapshot can report its initial revision on both events.
+func snapshotRevision(e AuditEvent) bool {
+	raw, ok := e.Attributes["workspaceRevision"].(string)
+	if !ok || len(e.Attributes) != 1 || len(raw) > 19 || (e.EventType != "heimdall.authorization.completed" && e.EventType != "heimdall.authorization.requested") || e.Source != "sdk" ||
+		e.ParentDecisionID == "" || e.TenantID == nil || *e.TenantID == "" || e.Target.Type != "workspace" || e.Target.ID != *e.TenantID ||
+		e.Permission == "" || e.Action != e.Permission {
+		return false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == raw
 }
 
 var forbiddenAttributes = map[string]bool{
@@ -141,7 +154,7 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 		return nil
 	}
 	outcomes, ok := AuditTypes[e.EventType]
-	if !ok || e.EventVersion != 1 || e.Source == "product" || len(e.Attributes) != 0 {
+	if !ok || e.EventVersion != 1 || e.Source == "product" || (len(e.Attributes) != 0 && !snapshotRevision(e)) {
 		return ErrInvalidArgument
 	}
 	found := false

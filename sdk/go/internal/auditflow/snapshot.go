@@ -52,12 +52,18 @@ func (a *Authentication) Snapshot(ctx context.Context, p *identity.Principal, te
 		requests := make([]map[string]any, 0, len(actions))
 		var request [16]byte
 		rand.Read(request[:])
-		var failure error
+		before, failure := source.State(op, tenant)
+		if failure != nil {
+			return false, failure
+		}
 		for _, name := range actions {
 			if failure = contract.CheckCancellation(op); failure != nil {
 				break
 			}
 			item := a.permissionRequest(p, tenant, name, source.Model, source.Version, parent, nil)
+			if before.Revision != "" {
+				item["attributes"] = map[string]any{"workspaceRevision": before.Revision}
+			}
 			var id [32]byte
 			rand.Read(id[:])
 			item["requestId"] = hex.EncodeToString(request[:])
@@ -69,7 +75,7 @@ func (a *Authentication) Snapshot(ctx context.Context, p *identity.Principal, te
 			requests = append(requests, item)
 		}
 		if failure == nil {
-			failure = a.snapshotAnswers(op, p, tenant, source, actions, answers)
+			failure = a.snapshotAnswers(op, p, tenant, source, actions, answers, before)
 		}
 		results := make([]PermissionDecision, 0, len(actions))
 		// Bound finalization for the entire batch including work after cancellation.
@@ -115,11 +121,7 @@ func (a *Authentication) Snapshot(ctx context.Context, p *identity.Principal, te
 	return out, nil
 }
 
-func (a *Authentication) snapshotAnswers(ctx context.Context, p *identity.Principal, tenant string, source SnapshotSource, actions []string, answers map[string]bool) error {
-	before, err := source.State(ctx, tenant)
-	if err != nil {
-		return err
-	}
+func (a *Authentication) snapshotAnswers(ctx context.Context, p *identity.Principal, tenant string, source SnapshotSource, actions []string, answers map[string]bool, before SnapshotState) error {
 	user, err := contract.EncodeIdentity(p.Identity().Issuer, p.Identity().Subject)
 	if err != nil {
 		return err

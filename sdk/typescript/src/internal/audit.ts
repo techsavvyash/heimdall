@@ -52,6 +52,7 @@ type AuditEvent = {
   outcome: string;
   attributes: Record<string, unknown>;
   decisionId?: string;
+  parentDecisionId?: string;
   operationId?: string;
   requestId?: string;
   permission?: string;
@@ -122,6 +123,27 @@ function attributesWeight(value: unknown, depth = 0): number {
   return size;
 }
 
+// Only workspace-bound children of a snapshot may carry the
+// initial managed revision. Both event halves must match. Other SDK attributes stay closed.
+function snapshotRevision(event: AuditEvent) {
+  const revision = event.attributes.workspaceRevision;
+  return (
+    (event.eventType === "heimdall.authorization.completed" ||
+      event.eventType === "heimdall.authorization.requested") &&
+    event.source === "sdk" &&
+    !!event.parentDecisionId &&
+    !!event.tenantId &&
+    event.target?.type === "workspace" &&
+    event.target.id === event.tenantId &&
+    !!event.permission &&
+    event.action === event.permission &&
+    Object.keys(event.attributes).length === 1 &&
+    typeof revision === "string" &&
+    /^[1-9][0-9]{0,18}(?![\s\S])/.test(revision) &&
+    BigInt(revision) <= 9223372036854775807n
+  );
+}
+
 // Origin is a trusted internal call path, never a field supplied by a client.
 // This validates event semantics; it does not verify an actor or persist anything.
 export function validateAuditEvent(
@@ -167,7 +189,7 @@ export function validateAuditEvent(
     event.eventVersion !== 1 ||
     !auditTypes[event.eventType]!.includes(event.outcome) ||
     event.source === "product" ||
-    Object.keys(event.attributes).length !== 0
+    (Object.keys(event.attributes).length !== 0 && !snapshotRevision(event))
   )
     invalid();
   if (
