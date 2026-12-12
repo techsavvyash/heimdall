@@ -195,7 +195,7 @@ type Snapshot interface {
 
 type WriteSnapshot interface {
 	Snapshot
-	Put(ctx context.Context, record StateRecord, previousRevision int64) error
+	Put(ctx context.Context, record StateRecord, previousRevision int64, checkDeadline ...func() error) error
 }
 
 type Store interface {

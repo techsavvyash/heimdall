@@ -124,6 +124,9 @@ func (e *Engine) verify(ctx context.Context, scope Scope, evidence ExecutionEvid
 	if err != nil {
 		return ExecutionContext{}, err
 	}
+	if err := e.checkLiveDeadline(result.ExpiresAt); err != nil {
+		return ExecutionContext{}, err
+	}
 	return result, nil
 }
 

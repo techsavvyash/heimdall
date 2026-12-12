@@ -177,7 +177,7 @@ export interface Snapshot {
 }
 
 export interface WriteSnapshot extends Snapshot {
-  put(record: StateRecord, previousRevision: number): Promise<void>;
+  put(record: StateRecord, previousRevision: number, checkDeadline?: () => void): Promise<void>;
 }
 
 export interface Store {

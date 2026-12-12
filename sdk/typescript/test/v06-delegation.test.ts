@@ -131,7 +131,12 @@ const target = (key: string) => fixture.targets[key]!;
 
 const bindingDigest = (id: string) => createHash("sha256").update(id).digest("hex");
 
-async function runCase(testCase: Case, store: Store, workspaceId: string): Promise<number> {
+async function runCase(
+  testCase: Case,
+  store: Store,
+  workspaceId: string,
+  readEligibility?: () => Promise<void>,
+): Promise<number> {
   const rules: Step[] = [];
   const generations = new Map<string, number>();
   const executions = new Map<string, ExecutionEvidence>();
@@ -140,6 +145,7 @@ async function runCase(testCase: Case, store: Store, workspaceId: string): Promi
   const live: LiveAuthority = {
     async eligibility(_scope, ref) {
       if (!available) throw new HeimdallError("unavailable");
+      await readEligibility?.();
       return generations.get(ref.subject) ?? 1;
     },
     async check(_scope, check) {
@@ -338,14 +344,21 @@ it("starts with delegation disabled", async () => {
 });
 
 it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_DB)(
-  "replays the shared lifecycle against PostgreSQL",
+  "replays the lifecycle while eligibility queries the same single-connection pool",
   async () => {
-    const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_DELEGATION_DB });
+    const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_DELEGATION_DB, max: 1 });
     try {
       const counts = [];
       for (const [index, testCase] of fixture.cases.entries())
         counts.push(
-          await runCase(testCase, new PostgresStore(pool), "ts-" + process.pid + "-" + index),
+          await runCase(
+            testCase,
+            new PostgresStore(pool),
+            "ts-" + process.pid + "-" + index,
+            async () => {
+              await pool.query("SELECT 1");
+            },
+          ),
         );
       expect(counts).toEqual(fixture.cases.map(({ steps }) => steps.length));
     } finally {
@@ -372,6 +385,64 @@ it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_PAIR)(
       expect(await runCase({ ...testCase, steps }, new PostgresStore(pool), "sdk-pair")).toBe(
         steps.length,
       );
+    } finally {
+      await pool.end();
+    }
+  },
+);
+
+it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_DB)(
+  "refuses an observed grant revision changed during a read",
+  async () => {
+    const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_DELEGATION_DB, max: 1 });
+    const store = new PostgresStore(pool);
+    const scope = {
+      productId: "phase3",
+      environment: "test",
+      workspaceId: "ts-stale-" + process.pid,
+    };
+    const caller = { actor: actor("humanA"), clientId: "operator", audience: "product" };
+    const engine = new Engine(
+      store,
+      { eligibility: async () => 1, check: async () => true },
+      {
+        delegation: { maxDepth: 1, maxLifetimeMs: 1000 },
+        now: () => fixture.now,
+      },
+    );
+    try {
+      await engine.createGrant(
+        scope,
+        {
+          operationId: "create",
+          grantId: "grant",
+          caller,
+          recipient: actor("agentA"),
+          targets: [target("readA")],
+          expiresAt: fixture.now + 1000,
+          allowRedelegation: false,
+        },
+        signal,
+      );
+      let checks = 0;
+      await expect(
+        store.read(scope, signal, async (snapshot) => {
+          const grant = await snapshot.get("grant", "grant");
+          checks++;
+          await engine.revokeGrant(
+            scope,
+            {
+              operationId: "revoke",
+              grantId: "grant",
+              caller,
+              expectedRevision: 1,
+            },
+            signal,
+          );
+          return grant;
+        }),
+      ).rejects.toMatchObject({ code: "unavailable" });
+      expect(checks).toBe(1);
     } finally {
       await pool.end();
     }
