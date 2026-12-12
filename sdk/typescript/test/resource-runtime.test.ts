@@ -293,9 +293,14 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
         restarted.mutate(f.resource, { ...grant, idempotencyKey: "competing" }, signal),
       ).rejects.toMatchObject({ code: "unavailable" });
       await expect(check(other)).resolves.toBe(true);
-      await expect(restarted.recover(id, f.creator, "proof", signal)).rejects.toMatchObject({
+      await expect(
+        restarted.recover(workspaceId, id, f.creator, "proof", signal),
+      ).rejects.toMatchObject({
         code: "unavailable",
       });
+      await expect(
+        restarted.recover(other.workspaceId, id, f.creator, "proof", signal),
+      ).rejects.toMatchObject({ code: "not_found" });
       const graphEdge = edge(
         scope,
         f.resource,
@@ -305,20 +310,26 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
       );
       await h.graph.write([], [graphEdge], signal);
       h.verifyProof(true);
-      await expect(restarted.recover(id, f.creator, "proof", signal)).rejects.toMatchObject({
+      await expect(
+        restarted.recover(workspaceId, id, f.creator, "proof", signal),
+      ).rejects.toMatchObject({
         code: "unavailable",
       });
       await h.graph.write([graphEdge], [], signal);
       h.failAudit(true);
-      await expect(restarted.recover(id, f.creator, "proof", signal)).rejects.toMatchObject({
+      await expect(
+        restarted.recover(workspaceId, id, f.creator, "proof", signal),
+      ).rejects.toMatchObject({
         code: "audit_unavailable",
       });
       await expect(check(f.resource)).rejects.toMatchObject({ code: "unavailable" });
       h.failAudit(false);
-      await expect(restarted.recover(id, f.creator, "proof", signal)).resolves.toEqual({
-        operationId: id,
-        status: "confirmed",
-      });
+      await expect(restarted.recover(workspaceId, id, f.creator, "proof", signal)).resolves.toEqual(
+        {
+          operationId: id,
+          status: "confirmed",
+        },
+      );
       expect(h.audits.at(-1)).toMatchObject({
         operationId: id,
         stage: "recovery",

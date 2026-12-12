@@ -112,7 +112,7 @@ type Store interface {
 	gate(context.Context, Scope, string) (*gate, error)
 	incarnation(context.Context, Scope, Incarnation) (*incarnationRow, error)
 	assignment(context.Context, Scope, Incarnation, string, string) (*assignmentRow, error)
-	find(context.Context, Scope, string) (*operation, error)
+	find(context.Context, Scope, string, string) (*operation, error)
 	reserve(context.Context, Scope, string, string, string, Command) (bool, *operation, error)
 	confirm(context.Context, Scope, *operation, *string) error
 	complete(context.Context, Scope, *operation) error

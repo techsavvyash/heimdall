@@ -135,13 +135,14 @@ export function createResourceStore(pool: Pool): Store {
         unavailable();
       return { expiresAt };
     },
-    async find(scope, id, signal) {
+    async find(scope, id, signal, workspace) {
       const row = await read<{ receipt: OperationRow | null }>(
         `SELECT heimdall_resources.ready() AS ready,
           CASE WHEN o.operation_id IS NOT NULL THEN to_jsonb(o) || jsonb_build_object('gate_revision',o.gate_revision::text) END AS receipt
           FROM (SELECT 1) AS seed LEFT JOIN heimdall_resources.operations AS o
-          ON (o.product_id,o.environment,o.operation_id)=($1,$2,$3)`,
-        [...scopeKeys(scope), id],
+          ON (o.product_id,o.environment,o.operation_id)=($1,$2,$3)
+           AND ($4::text IS NULL OR o.workspace_id=$4)`,
+        [...scopeKeys(scope), id, workspace ?? null],
         signal,
       );
       return row.receipt === null ? null : operation(row.receipt, scope, id);

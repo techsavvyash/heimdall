@@ -165,13 +165,14 @@ func decodeOperation(raw []byte, scope Scope, id string) (*operation, error) {
 	}
 }
 
-func (s *PostgresStore) find(ctx context.Context, scope Scope, id string) (*operation, error) {
+func (s *PostgresStore) find(ctx context.Context, scope Scope, id, workspace string) (*operation, error) {
 	var raw []byte
 	err := s.read(ctx, `SELECT heimdall_resources.ready(),
         CASE WHEN o.operation_id IS NOT NULL THEN to_jsonb(o) || jsonb_build_object('gate_revision',o.gate_revision::text) END
         FROM (SELECT 1) AS seed LEFT JOIN heimdall_resources.operations AS o
-        ON (o.product_id,o.environment,o.operation_id)=($1,$2,$3)`,
-		append(scopeKeys(scope), id), &raw)
+        ON (o.product_id,o.environment,o.operation_id)=($1,$2,$3)
+           AND ($4::text='' OR o.workspace_id=$4)`,
+		append(scopeKeys(scope), id, workspace), &raw)
 	if err != nil || raw == nil {
 		return nil, err
 	}

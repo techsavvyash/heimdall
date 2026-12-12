@@ -105,7 +105,12 @@ export type Store = {
     subject: string,
     signal: AbortSignal,
   ): Promise<{ expiresAt: number | null } | null>;
-  find(scope: ResourceScope, id: string, signal: AbortSignal): Promise<Operation | null>;
+  find(
+    scope: ResourceScope,
+    id: string,
+    signal: AbortSignal,
+    workspace?: string,
+  ): Promise<Operation | null>;
   reserve(
     scope: ResourceScope,
     revision: string,

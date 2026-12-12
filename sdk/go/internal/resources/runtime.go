@@ -331,7 +331,7 @@ func (r *Runtime) Mutate(ctx context.Context, ref ResourceRef, request Mutation)
 	operationID := operationKey(scope, request)
 	binding := pin(scope, def)
 	fingerprint := requestDigest(operationID, ref, request, binding)
-	prior, err := r.options.Store.find(ctx, scope, operationID)
+	prior, err := r.options.Store.find(ctx, scope, operationID, "")
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -491,16 +491,16 @@ func validProof(value string, max int) bool {
 	return value != "" && len(value) <= max && utf8.ValidString(value)
 }
 
-func (r *Runtime) Recover(ctx context.Context, operationID, operator, proof string) (Receipt, error) {
-	if ctx == nil || !digestPattern.MatchString(operationID) || !canonicalUser(operator) || !validProof(proof, 4096) {
+func (r *Runtime) Recover(ctx context.Context, workspace, operationID, operator, proof string) (Receipt, error) {
+	if ctx == nil || !token(workspace, 128) || !digestPattern.MatchString(operationID) || !canonicalUser(operator) || !validProof(proof, 4096) {
 		return Receipt{}, contract.ErrInvalidArgument
 	}
 	scope := r.options.Scope
-	op, err := r.options.Store.find(ctx, scope, operationID)
+	op, err := r.options.Store.find(ctx, scope, operationID, workspace)
 	if err != nil {
 		return Receipt{}, err
 	}
-	if op == nil {
+	if op == nil || op.command.Resource.WorkspaceID != workspace {
 		return Receipt{}, contract.ErrNotFound
 	}
 	command := op.command

@@ -279,19 +279,22 @@ func TestPostgresRecoveryAndRetirement(t *testing.T) {
 	if ok, err := check(south); !ok || err != nil {
 		t.Fatalf("unrelated workspace decision = %v, %v", ok, err)
 	}
-	if _, err := runtime.Recover(ctx, id, f.Creator, "proof"); !errors.Is(err, contract.ErrUnavailable) {
+	if _, err := runtime.Recover(ctx, ref.WorkspaceID, id, f.Creator, "proof"); !errors.Is(err, contract.ErrUnavailable) {
 		t.Fatalf("matching graph reopened without proof: %v", err)
+	}
+	if _, err := runtime.Recover(ctx, south.WorkspaceID, id, f.Creator, "proof"); !errors.Is(err, contract.ErrNotFound) {
+		t.Fatalf("operation was visible in an unrelated workspace: %v", err)
 	}
 	proven = true
 	auditAvailable = false
-	if _, err := runtime.Recover(ctx, id, f.Creator, "proof"); !errors.Is(err, contract.ErrAuditUnavailable) {
+	if _, err := runtime.Recover(ctx, ref.WorkspaceID, id, f.Creator, "proof"); !errors.Is(err, contract.ErrAuditUnavailable) {
 		t.Fatalf("recovery ignored unavailable audit: %v", err)
 	}
 	if ok, err := check(ref); ok || !errors.Is(err, contract.ErrUnavailable) {
 		t.Fatalf("workspace reopened without audit: %v, %v", ok, err)
 	}
 	auditAvailable = true
-	recovered, err := runtime.Recover(ctx, id, f.Creator, "proof")
+	recovered, err := runtime.Recover(ctx, ref.WorkspaceID, id, f.Creator, "proof")
 	if err != nil || recovered.OperationID != id || recovered.Status != "confirmed" || !auditedRecovery {
 		t.Fatalf("recovery result = %+v err = %v, audited = %v", recovered, err, auditedRecovery)
 	}
