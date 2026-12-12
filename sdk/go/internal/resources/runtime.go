@@ -33,7 +33,7 @@ func (r *Runtime) Ready(ctx context.Context) error {
 
 func (r *Runtime) configured(resourceType string) (Definition, error) {
 	value, ok := r.options.Definition(resourceType)
-	if !ok || !validDefinition(value, resourceType) {
+	if !ok || !ValidDefinition(value, resourceType) {
 		return Definition{}, contract.ErrInvalidArgument
 	}
 	return value, nil
@@ -257,6 +257,31 @@ func (r *Runtime) Evaluate(ctx context.Context, ref ResourceRef, evaluatePolicy 
 		return false, contract.ErrUnavailable
 	}
 	return allowed, nil
+}
+
+// Resolve proves that an immutable task target still identifies an accessible resource incarnation.
+func (r *Runtime) Resolve(ctx context.Context, workspace, kind, incarnation string) (*ResourceRef, error) {
+	if ctx == nil || !validRef(ResourceRef{WorkspaceID: workspace, Type: kind, ID: incarnation}) {
+		return nil, contract.ErrInvalidArgument
+	}
+	if _, err := r.configured(kind); err != nil {
+		return nil, err
+	}
+	if active, err := r.gate(ctx, workspace); err != nil || active == nil {
+		return nil, err
+	}
+	id, err := r.options.Store.businessID(ctx, r.options.Scope, workspace, kind, incarnation)
+	if err != nil || id == "" {
+		return nil, err
+	}
+	ref := ResourceRef{WorkspaceID: workspace, Type: kind, ID: id}
+	matches, err := r.Evaluate(ctx, ref, func(consult Consult) (bool, error) {
+		return consult.Resource.Incarnation == incarnation, nil
+	})
+	if err != nil || !matches {
+		return nil, err
+	}
+	return &ref, nil
 }
 
 func (r *Runtime) relation(

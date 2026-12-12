@@ -102,6 +102,22 @@ func (s *PostgresStore) incarnation(ctx context.Context, scope Scope, ref Incarn
 	return &incarnationRow{pin: pin.String, creator: creator.String, retired: retired.Bool}, nil
 }
 
+func (s *PostgresStore) businessID(ctx context.Context, scope Scope, workspace, kind, incarnation string) (string, error) {
+	var id sql.NullString
+	err := s.read(ctx, `SELECT heimdall_resources.ready(),r.resource_id
+        FROM (SELECT 1) AS seed LEFT JOIN heimdall_resources.incarnations AS r
+        ON (r.product_id,r.environment,r.workspace_id,r.resource_type,r.incarnation)=($1,$2,$3,$4,$5)
+           AND NOT r.retired`,
+		append(scopeKeys(scope), workspace, kind, incarnation), &id)
+	if err != nil || !id.Valid {
+		return "", err
+	}
+	if !token(id.String, 128) {
+		return "", contract.ErrUnavailable
+	}
+	return id.String, nil
+}
+
 func (s *PostgresStore) assignment(ctx context.Context, scope Scope, ref Incarnation, relation, subject string) (*assignmentRow, error) {
 	var edgeSubject, expiresAt sql.NullString
 	err := s.read(ctx, `SELECT heimdall_resources.ready(),a.edge_subject,a.expires_at::text

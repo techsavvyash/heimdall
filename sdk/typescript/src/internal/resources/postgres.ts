@@ -114,6 +114,18 @@ export function createResourceStore(pool: Pool): Store {
         unavailable();
       return { pin: row.pin, retired: row.retired, creator: row.creator };
     },
+    async businessId(scope, workspace, type, incarnation, signal) {
+      const row = await read<{ resource_id: string | null }>(
+        `SELECT heimdall_resources.ready() AS ready,r.resource_id
+          FROM (SELECT 1) AS seed LEFT JOIN heimdall_resources.incarnations AS r
+          ON (r.product_id,r.environment,r.workspace_id,r.resource_type,r.incarnation)=($1,$2,$3,$4,$5)
+             AND NOT r.retired`,
+        [...scopeKeys(scope), workspace, type, incarnation],
+        signal,
+      );
+      if (row.resource_id !== null && !token(row.resource_id)) unavailable();
+      return row.resource_id;
+    },
     async assignment(scope, resource, relation, subject, signal) {
       const row = await read<{
         edge_subject: string | null;

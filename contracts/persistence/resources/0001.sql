@@ -22,6 +22,7 @@ CREATE TABLE heimdall_resources.incarnations (
     creator text CHECK (creator ~ '^user:[A-Za-z0-9_-]+$' AND octet_length(creator) <= 32768),
     retired boolean NOT NULL DEFAULT false,
     PRIMARY KEY (product_id, environment, workspace_id, resource_type, resource_id, incarnation),
+    UNIQUE (product_id, environment, workspace_id, resource_type, incarnation),
     FOREIGN KEY (product_id, environment, workspace_id)
         REFERENCES heimdall_managed.workspaces (product_id, environment, workspace_id) ON DELETE RESTRICT
 );
@@ -110,6 +111,13 @@ BEGIN
     END IF;
     IF current_revision <> revision THEN
         RAISE EXCEPTION 'workspace revision changed' USING ERRCODE = '23505';
+    END IF;
+    IF payload->>'kind' = 'initialize' AND EXISTS (
+        SELECT 1 FROM heimdall_resources.incarnations i
+        WHERE (i.product_id,i.environment,i.workspace_id,i.resource_type,i.incarnation)
+            = (product,env,workspace,payload->'resource'->>'type',payload->'resource'->>'incarnation')
+    ) THEN
+        RAISE EXCEPTION 'resource incarnation already recorded' USING ERRCODE = '23505';
     END IF;
 
     -- Membership and directory admission share this identity lock. Activity can

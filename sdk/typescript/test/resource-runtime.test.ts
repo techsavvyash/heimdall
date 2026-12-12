@@ -178,6 +178,7 @@ async function seeded() {
     ready: async () => {},
     gate: async () => ({ lifecycle: "active", blocked: false, revision: "1" }),
     incarnation: async () => ({ pin: pin(scope, definition), retired: false, creator }),
+    businessId: async () => f.resource.id,
     async assignment(_scope, _ref, relation, subject) {
       return assignments.some((assignment) => {
         const tuple = edge(scope, resource, definition, relation, subject);
@@ -265,6 +266,26 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
       await runtime.mutate(other, { ...create, idempotencyKey: "create-south" }, signal);
       const check = (resource: Incarnation) =>
         runtime.evaluate(resource, (consult) => consult.relation("creator", f.creator, 1), signal);
+      await expect(check(f.resource)).resolves.toBe(true);
+      await expect(
+        runtime.resolve(workspaceId, f.resource.type, incarnation, signal),
+      ).resolves.toEqual({
+        workspaceId,
+        type: f.resource.type,
+        id: f.resource.id,
+      });
+      h.setIncarnation("external-reuse");
+      await expect(
+        runtime.resolve(workspaceId, f.resource.type, incarnation, signal),
+      ).resolves.toBeNull();
+      h.setIncarnation(incarnation);
+      await expect(
+        runtime.mutate(
+          { ...f.resource, id: "duplicate" },
+          { ...create, idempotencyKey: "duplicate" },
+          signal,
+        ),
+      ).rejects.toMatchObject({ code: "conflict" });
       await expect(check(f.resource)).resolves.toBe(true);
 
       h.failRead(true);
@@ -368,6 +389,9 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
         signal,
       );
       await expect(check(f.resource)).resolves.toBe(false);
+      await expect(
+        runtime.resolve(workspaceId, f.resource.type, incarnation, signal),
+      ).resolves.toBeNull();
       h.setIncarnation("created-2");
       await expect(check(f.resource)).resolves.toBe(false);
       await runtime.mutate(

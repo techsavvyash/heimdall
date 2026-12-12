@@ -260,6 +260,27 @@ export function createResourceRuntime(options: Options) {
     return allowed;
   }
 
+  async function resolve(
+    workspaceId: string,
+    type: string,
+    incarnation: string,
+    signal: AbortSignal,
+  ): Promise<ResourceRef | null> {
+    if (!validRef({ workspaceId, type, id: incarnation }))
+      throw new HeimdallError("invalid_argument");
+    configured(type);
+    if (!(await gate(workspaceId, signal))) return null;
+    const id = await store.businessId(scope, workspaceId, type, incarnation, signal);
+    if (id === null) return null;
+    const ref = Object.freeze({ workspaceId, type, id });
+    const matches = await evaluate(
+      ref,
+      async (consult) => consult.resource.incarnation === incarnation,
+      signal,
+    );
+    return matches ? ref : null;
+  }
+
   async function mutate(
     input: ResourceRef,
     inputRequest: Mutation,
@@ -441,6 +462,7 @@ export function createResourceRuntime(options: Options) {
   return Object.freeze({
     ready: (signal: AbortSignal) => store.ready(signal),
     evaluate,
+    resolve,
     mutate,
     recover,
   });

@@ -251,6 +251,21 @@ func TestPostgresRecoveryAndRetirement(t *testing.T) {
 	if _, err := runtime.Mutate(ctx, ref, create); err != nil {
 		t.Fatal(err)
 	}
+	resolved, err := runtime.Resolve(ctx, ref.WorkspaceID, ref.Type, current)
+	if err != nil || resolved == nil || *resolved != ref {
+		t.Fatalf("resource resolution = %+v, %v", resolved, err)
+	}
+	current = "external-reuse"
+	resolved, err = runtime.Resolve(ctx, ref.WorkspaceID, ref.Type, create.Incarnation)
+	if err != nil || resolved != nil {
+		t.Fatalf("business lookup changed without SDK retirement: resolved = %+v, %v", resolved, err)
+	}
+	current = create.Incarnation
+	duplicate := ResourceRef{WorkspaceID: ref.WorkspaceID, Type: ref.Type, ID: "duplicate"}
+	create.IdempotencyKey = "duplicate"
+	if _, err := runtime.Mutate(ctx, duplicate, create); !errors.Is(err, contract.ErrConflict) {
+		t.Fatalf("duplicate immutable incarnation = %v", err)
+	}
 	south := ResourceRef{WorkspaceID: "south", Type: ref.Type, ID: ref.ID}
 	create.IdempotencyKey = "create-south"
 	if _, err := runtime.Mutate(ctx, south, create); err != nil {
@@ -307,6 +322,10 @@ func TestPostgresRecoveryAndRetirement(t *testing.T) {
 	}
 	if ok, err := check(ref); ok || err != nil {
 		t.Fatalf("retired resource decision = %v,%v", ok, err)
+	}
+	resolved, err = runtime.Resolve(ctx, ref.WorkspaceID, ref.Type, current)
+	if err != nil || resolved != nil {
+		t.Fatalf("retired incarnation resolved = %+v, %v", resolved, err)
 	}
 	current = "created-2"
 	create.IdempotencyKey, create.Incarnation = "create-again", current

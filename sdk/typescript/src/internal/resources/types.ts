@@ -98,6 +98,13 @@ export type Store = {
     ref: Incarnation,
     signal: AbortSignal,
   ): Promise<ResourceRecord | null>;
+  businessId(
+    scope: ResourceScope,
+    workspace: string,
+    type: string,
+    incarnation: string,
+    signal: AbortSignal,
+  ): Promise<string | null>;
   assignment(
     scope: ResourceScope,
     ref: Incarnation,
