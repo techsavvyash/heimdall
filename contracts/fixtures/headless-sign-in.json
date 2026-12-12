@@ -51,5 +51,25 @@
     { "name": "scim-other-organization", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
     { "name": "scim-inactive", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
     { "name": "scim-unmapped", "mode": "scim-only", "outcome": "forbidden", "roles": [] }
+  ],
+  "passwordEmail": [
+    {
+      "name": "unverified public account cannot obtain code",
+      "registration": true,
+      "verified": false,
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "verified public account can obtain code",
+      "registration": true,
+      "verified": true,
+      "outcome": "redirect"
+    },
+    {
+      "name": "preexisting password-only directory keeps its own rules",
+      "registration": false,
+      "verified": false,
+      "outcome": "redirect"
+    }
   ]
 }

@@ -357,6 +357,12 @@ func (p *ZitadelProvider) Password(ctx context.Context, input PasswordInput) (Pr
 		person.Human == nil || person.Human.PasswordChangeRequired || person.Details.ResourceOwner != organization {
 		return ProviderRedirect{}, contract.ErrUnauthenticated
 	}
+	// Newly registered humans are active at the issuer before verification.
+	// They cannot bypass email verification through the ordinary password flow.
+	if p.config.Registration != nil && p.config.Registration.OrganizationID == organization &&
+		(!person.Human.Email.IsVerified || emailDomain(person.Human.Email.Email) == "") {
+		return ProviderRedirect{}, contract.ErrUnauthenticated
+	}
 	var authMethods struct{ AuthMethodTypes []string }
 	if err := p.api(ctx, "/v2/users/"+subject+"/authentication_methods", "", nil, &authMethods); err != nil {
 		return ProviderRedirect{}, err

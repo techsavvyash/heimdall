@@ -38,6 +38,24 @@ type User = {
   human?: { email?: { email?: string; isVerified?: boolean }; passwordChangeRequired?: boolean };
   machine?: unknown;
 };
+type ActiveHuman = User & { details: { resourceOwner: string }; human: NonNullable<User["human"]> };
+
+function activeHuman(user: User | undefined, subject: string): user is ActiveHuman {
+  return (
+    user?.userId === subject &&
+    user.state === "USER_STATE_ACTIVE" &&
+    user.machine === undefined &&
+    user.human !== null &&
+    typeof user.human === "object" &&
+    !Array.isArray(user.human) &&
+    id(user.details?.resourceOwner)
+  );
+}
+
+function verifiedEmail(user: ActiveHuman) {
+  const email = user.human.email;
+  return email?.isVerified === true && emailDomain(email.email) ? email.email : undefined;
+}
 type Session = {
   id?: string;
   factors?: {
@@ -96,9 +114,9 @@ export async function createZitadelSignInProvider(
     loginCredential,
     zitadelAPIAudience,
     federationCallbackUri,
-    registration,
-    recovery,
   } = config;
+  const registration = config.registration && { ...config.registration };
+  const recovery = config.recovery && { ...config.recovery };
   validateEndpoint(issuer, transportProfile);
   if (
     new URL(issuer).origin !== issuer ||
@@ -216,7 +234,22 @@ export async function createZitadelSignInProvider(
         hidePasswordReset?: boolean;
       };
     }>(`/v2/settings/login?ctx.orgId=${organizationId}`, signal);
-    if (!settings || typeof settings !== "object" || settings.forceMfa === true) throw refused();
+    if (
+      !settings ||
+      typeof settings !== "object" ||
+      Array.isArray(settings) ||
+      [
+        settings.forceMfa,
+        settings.forceMfaLocalOnly,
+        settings.allowUsernamePassword,
+        settings.allowLocalAuthentication,
+        settings.allowRegister,
+        settings.allowExternalIdp,
+        settings.hidePasswordReset,
+      ].some((flag) => flag !== undefined && typeof flag !== "boolean")
+    )
+      throw unavailable();
+    if (settings.forceMfa === true) throw refused();
     return settings;
   }
 
@@ -266,7 +299,12 @@ export async function createZitadelSignInProvider(
       ? {
           orQuery: {
             queries: [
-              { emailQuery: { email: identifier, method: "TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE" } },
+              {
+                emailQuery: {
+                  emailAddress: identifier,
+                  method: "TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE",
+                },
+              },
               {
                 loginNameQuery: {
                   loginName: identifier,
@@ -286,20 +324,14 @@ export async function createZitadelSignInProvider(
     if (!Array.isArray(found.result) || found.result.length !== 1) return;
     const user = found.result[0];
     if (
-      !user ||
-      !id(user.userId) ||
-      user.state !== "USER_STATE_ACTIVE" ||
-      user.machine !== undefined ||
-      user.details?.resourceOwner !== organizationId ||
-      user.human?.email?.isVerified !== true ||
-      !emailDomain(user.human.email.email)
+      !id(user?.userId) ||
+      !activeHuman(user, user.userId) ||
+      user.details.resourceOwner !== organizationId
     )
       return;
-    const candidates = [
-      user.human.email.email,
-      user.preferredLoginName,
-      ...(user.loginNames ?? []),
-    ];
+    const email = verifiedEmail(user);
+    if (!email) return;
+    const candidates = [email, user.preferredLoginName, ...(user.loginNames ?? [])];
     if (
       candidates.some(
         (value) => typeof value === "string" && value.toLowerCase() === identifier.toLowerCase(),
@@ -369,12 +401,11 @@ export async function createZitadelSignInProvider(
       await allowPassword(organization, signal);
       const { user } = await json<{ user?: User }>(`/v2/users/${identity}`, signal);
       if (
-        user?.userId !== identity ||
-        user.state !== "USER_STATE_ACTIVE" ||
-        user.machine !== undefined ||
-        !user.human ||
-        user.human.passwordChangeRequired === true ||
-        user.details?.resourceOwner !== organization
+        !activeHuman(user, identity) ||
+        user.details.resourceOwner !== organization ||
+        (user.human.passwordChangeRequired !== undefined &&
+          user.human.passwordChangeRequired !== false) ||
+        (organization === registration?.organizationId && !verifiedEmail(user))
       )
         throw refused();
       const { authMethodTypes } = await json<{ authMethodTypes?: string[] }>(
@@ -504,16 +535,9 @@ export async function createZitadelSignInProvider(
         undefined,
         accessToken,
       );
-      const organizationId = user?.details?.resourceOwner;
-      if (
-        user?.userId !== signed.subject ||
-        user.state !== "USER_STATE_ACTIVE" ||
-        !user.human ||
-        user.machine !== undefined ||
-        !id(organizationId)
-      )
-        throw refused();
-      const email = user.human.email;
+      if (!activeHuman(user, signed.subject)) throw refused();
+      const organizationId = user.details.resourceOwner;
+      const email = verifiedEmail(user);
       return {
         kind: "human",
         active: true,
@@ -523,9 +547,7 @@ export async function createZitadelSignInProvider(
         audience: observedAudience,
         expiresAt: signed.expiresAt,
         organizationId,
-        ...(email?.isVerified === true && emailDomain(email.email)
-          ? { verifiedEmail: email.email! }
-          : {}),
+        ...(email === undefined ? {} : { verifiedEmail: email }),
       };
     },
 
@@ -588,11 +610,9 @@ export async function createZitadelSignInProvider(
         throw refused();
       const { user } = await json<{ user?: User }>(`/v2/users/${subject}`, signal);
       if (
-        user?.userId !== subject ||
-        user.details?.resourceOwner !== recovery.organizationId ||
-        user.state !== "USER_STATE_ACTIVE" ||
-        user.machine !== undefined ||
-        user.human?.email?.isVerified !== true
+        !activeHuman(user, subject) ||
+        user.details.resourceOwner !== recovery.organizationId ||
+        !verifiedEmail(user)
       )
         throw refused();
       await json(`/v2/users/${subject}/password`, signal, {
