@@ -43,7 +43,7 @@ func validSessionHandle(raw string) bool {
 	return err == nil && len(value) == 32
 }
 
-func (b *boundIdentity) configureSessions(metadata identity.OIDCMetadata, clients []signin.ClientRegistration, provider *signin.ZitadelProvider) error {
+func (b *boundIdentity) configureSessions(ctx context.Context, metadata identity.OIDCMetadata, clients []signin.ClientRegistration, provider *signin.ZitadelProvider) error {
 	cfg := b.cfg
 	deployed := SessionDeployment{ProductID: cfg.ProductID, Environment: cfg.Environment, Issuer: cfg.Issuer, Audience: cfg.Audience}
 	endpoints := make(map[string]*identity.TokenEndpoint, len(clients))
@@ -78,13 +78,17 @@ func (b *boundIdentity) configureSessions(metadata identity.OIDCMetadata, client
 		id := principal.Identity()
 		return sessionsv06.LiveAccess{Issuer: id.Issuer, Subject: id.Subject, ClientID: scope.ClientID, Audience: []string{scope.Audience}, Active: true, ExpiresAt: principal.ExpiresAt(), Principal: principal}, nil
 	}
-	opts.ExchangeRefresh = func(ctx context.Context, scope binding.Scope, refresh string) (sessionsv06.RefreshedTokens, error) {
+	opts.ExchangeRefresh = func(ctx context.Context, scope binding.Scope, refresh string, capture sessionsv06.CaptureRefresh) (sessionsv06.RefreshedTokens, error) {
 		endpoint := endpoints[scope.ClientID]
 		if endpoint == nil {
 			return sessionsv06.RefreshedTokens{}, ErrUnauthenticated
 		}
 		access, replacement, err := endpoint.Refresh(ctx, refresh)
 		if err != nil {
+			return sessionsv06.RefreshedTokens{}, err
+		}
+		tokens := sessionsv06.ProviderTokens{AccessToken: access, RefreshToken: replacement}
+		if err := capture(ctx, tokens); err != nil {
 			return sessionsv06.RefreshedTokens{}, err
 		}
 		live, err := opts.VerifyAccess(ctx, scope, access)
@@ -94,10 +98,20 @@ func (b *boundIdentity) configureSessions(metadata identity.OIDCMetadata, client
 		digest := sha256.Sum256([]byte(refresh))
 		return sessionsv06.RefreshedTokens{Evidence: binding.Evidence{
 			Kind: binding.HumanEvidence, Source: binding.RefreshExchange, Issuer: live.Issuer, Subject: live.Subject, ClientID: live.ClientID, Audience: live.Audience, Active: true, ExpiresAt: live.ExpiresAt, ProofID: hex.EncodeToString(digest[:]),
-		}, Tokens: sessionsv06.ProviderTokens{AccessToken: access, RefreshToken: replacement}}, nil
+		}, Tokens: tokens}, nil
+	}
+	opts.RevokeRefresh = func(ctx context.Context, scope binding.Scope, refresh string) error {
+		endpoint := endpoints[scope.ClientID]
+		if endpoint == nil {
+			return ErrUnauthenticated
+		}
+		return endpoint.RevokeRefresh(ctx, refresh)
 	}
 	runtime, err := sessionsv06.New(b.storage.DB, deployed, opts)
 	if err != nil {
+		return err
+	}
+	if err := runtime.CheckRefreshCleanup(ctx); err != nil {
 		return err
 	}
 	b.sessions = runtime

@@ -35,7 +35,7 @@ func (r *Runtime) selector(request ManagementRequest) (string, string, error) {
 		if familyIDPattern.MatchString(target) {
 			return "family", target, nil
 		}
-	case "revokeByClient":
+	case "revokeByClient", "retryProviderCleanup":
 		if _, ok := r.clients[target]; ok {
 			return "client", target, nil
 		}

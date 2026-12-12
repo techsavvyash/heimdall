@@ -176,6 +176,8 @@ function identityGrants(writer) {
       heimdall_bindings.session_workspace_activity, heimdall_bindings.session_workspace_rules
       TO ${writer};
     GRANT UPDATE ON heimdall_bindings.barriers TO ${writer};
+    GRANT INSERT, UPDATE ON heimdall_bindings.refresh_cleanup TO ${writer};
+    GRANT INSERT, DELETE ON heimdall_bindings.refresh_successors TO ${writer};
     GRANT DELETE ON heimdall_bindings.flows, heimdall_bindings.session_records TO ${writer};
     GRANT EXECUTE ON FUNCTION heimdall_sign_in.apply(jsonb) TO ${writer};
   `;
@@ -258,8 +260,8 @@ export async function prepareDatabase(databaseURL, scope) {
     async activate() {
       assert(createdDatabase && !activated, "Identity lab activation requires a staged database");
       const artifacts = await Promise.all(
-        ["bindings/0001.sql", "bindings/0002.sql", "sign-in/0001.sql"].map((artifact) =>
-          readFile(join(persistence, artifact), "utf8"),
+        ["bindings/0001.sql", "bindings/0002.sql", "bindings/0003.sql", "sign-in/0001.sql"].map(
+          (artifact) => readFile(join(persistence, artifact), "utf8"),
         ),
       );
       // Disposable cutover markers. Production deployment must independently

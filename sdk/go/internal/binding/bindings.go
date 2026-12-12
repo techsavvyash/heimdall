@@ -73,7 +73,7 @@ func (s *Store) IssueMachine(ctx context.Context, scope Scope, input MachineIssu
 }
 
 func issueProjection(scope Scope, flow string, evidence Evidence, expiresAt int64) (projection, error) {
-	flowHash, err := secretDigest(flow)
+	flowHash, err := SecretDigest(flow)
 	if err != nil {
 		return projection{}, err
 	}
@@ -104,7 +104,7 @@ func (s *Store) Verify(ctx context.Context, scope Scope, handle string, executio
 	if err := validScope(ctx, scope); err != nil {
 		return Family{}, err
 	}
-	hash, err := secretDigest(handle)
+	hash, err := SecretDigest(handle)
 	if err != nil {
 		return Family{}, err
 	}
@@ -123,7 +123,7 @@ func (s *Store) Reserve(ctx context.Context, scope Scope, handle string) (Reserv
 	if err := validScope(ctx, scope); err != nil {
 		return ReservedRefresh{}, err
 	}
-	handleHash, err := secretDigest(handle)
+	handleHash, err := SecretDigest(handle)
 	if err != nil {
 		return ReservedRefresh{}, err
 	}
@@ -141,11 +141,11 @@ func (s *Store) Finish(ctx context.Context, scope Scope, input FinishRefresh) (F
 	if err := validScope(ctx, scope); err != nil {
 		return Family{}, err
 	}
-	handle, err := secretDigest(input.Handle)
+	handle, err := SecretDigest(input.Handle)
 	if err != nil {
 		return Family{}, err
 	}
-	attempt, err := secretDigest(input.Attempt)
+	attempt, err := SecretDigest(input.Attempt)
 	if err != nil {
 		return Family{}, err
 	}

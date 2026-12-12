@@ -21,6 +21,50 @@ const visible = (value: unknown, max: number): value is string =>
   !/[^\x21-\x7e]/.test(value);
 const formEncode = (value: string) => new URLSearchParams([["v", value]]).toString().slice(2);
 
+function clientAuthorization(clientId: string, clientSecret?: string) {
+  if (!visible(clientId, 128) || (clientSecret !== undefined && !visible(clientSecret, 4096)))
+    throw new HeimdallError("invalid_argument");
+  return clientSecret === undefined
+    ? undefined
+    : "Basic " +
+        Buffer.from(formEncode(clientId) + ":" + formEncode(clientSecret)).toString("base64");
+}
+
+export function createRefreshRevocationEndpoint(
+  endpoint: string,
+  clientId: string,
+  clientSecret?: string,
+) {
+  validateEndpoint(endpoint, "loopback");
+  const authorization = clientAuthorization(clientId, clientSecret);
+  return async (refreshToken: string, caller: AbortSignal) => {
+    checkCancellation(caller);
+    if (!visible(refreshToken, 16384)) throw new HeimdallError("unavailable");
+    const body = new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token" });
+    if (authorization === undefined) body.set("client_id", clientId);
+    const signal = AbortSignal.any([caller, AbortSignal.timeout(5000)]);
+    try {
+      const response = await boundedResponse(
+        (signal) =>
+          fetch(endpoint, {
+            method: "POST",
+            headers: authorization ? { authorization } : {},
+            redirect: "error",
+            body,
+            signal,
+          }),
+        signal,
+      );
+      await response.body?.cancel();
+      checkCancellation(signal);
+      if (response.status !== 200) throw new Error();
+    } catch {
+      checkCancellation(signal);
+      throw new HeimdallError("unavailable");
+    }
+  };
+}
+
 export async function createBrowserOIDC(
   config: Config,
   signal?: AbortSignal,
@@ -100,13 +144,7 @@ export function createTokenEndpoint(
   clientSecret?: string,
 ) {
   validateEndpoint(tokenEndpoint, "loopback");
-  if (!visible(clientId, 128) || (clientSecret !== undefined && !visible(clientSecret, 4096)))
-    throw new HeimdallError("invalid_argument");
-  const authorization =
-    clientSecret === undefined
-      ? undefined
-      : "Basic " +
-        Buffer.from(formEncode(clientId) + ":" + formEncode(clientSecret)).toString("base64");
+  const authorization = clientAuthorization(clientId, clientSecret);
   async function requestTokens(body: URLSearchParams, caller?: AbortSignal) {
     if (caller) checkCancellation(caller);
     if (authorization === undefined) body.set("client_id", clientId);

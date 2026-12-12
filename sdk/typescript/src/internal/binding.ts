@@ -85,7 +85,7 @@ const subject = (v: unknown): v is string =>
   v.isWellFormed() &&
   !v.includes("\0") &&
   Buffer.byteLength(v) <= 1024;
-function hashSecret(value: string) {
+export function hashSecret(value: string) {
   if (!identifier(value, 43) || value.length !== 43) return refuse();
   const bytes = Buffer.from(value, "base64url");
   if (bytes.length !== 32 || bytes.toString("base64url") !== value) return refuse();

@@ -21,6 +21,10 @@ export async function withIssuerPort(run) {
   const refresh = new Map();
   const holds = new Map();
   const accessHolds = new Map();
+  const revokeHolds = new Map();
+  const rotations = new Map();
+  const lostRefresh = new Set();
+  let revocationAvailable = true;
   const rules = new Map();
   const directory = new Map();
 
@@ -36,7 +40,8 @@ export async function withIssuerPort(run) {
       expiresAt: Date.now() + 300000,
     };
     access.set(accessToken, { key: scopeKey(scope), live });
-    if (refreshToken) refresh.set(refreshToken, { key: scopeKey(scope), subject, used: false });
+    if (refreshToken)
+      refresh.set(refreshToken, { key: scopeKey(scope), subject, accessToken, used: false });
     return { live, tokens: { accessToken, refreshToken } };
   }
 
@@ -71,8 +76,10 @@ export async function withIssuerPort(run) {
       const stored = refresh.get(input.token);
       if (stored?.key !== key || stored.used) return [401, null];
       stored.used = true;
-      await waitForHeld(holds, input.token);
       const next = issue(input.scope, stored.subject);
+      rotations.set(input.token, next.tokens);
+      await waitForHeld(holds, input.token);
+      if (lostRefresh.delete(input.token)) return [503, null];
       return [
         200,
         {
@@ -85,6 +92,17 @@ export async function withIssuerPort(run) {
           tokens: next.tokens,
         },
       ];
+    }
+    if (path === "/revoke") {
+      await waitForHeld(revokeHolds, input.token);
+      if (!revocationAvailable) return [503, null];
+      const stored = refresh.get(input.token);
+      if (stored?.key !== key) return [401, null];
+      if (!stored.used) {
+        stored.used = true;
+        access.get(stored.accessToken).live.active = false;
+      }
+      return [200, null];
     }
     return [404, null];
   }
@@ -124,6 +142,13 @@ export async function withIssuerPort(run) {
       issue,
       holdRefresh: (token) => hold(holds, token),
       holdAccess: (token) => hold(accessHolds, token),
+      holdRevoke: (token) => hold(revokeHolds, token),
+      successor: (token) => rotations.get(token),
+      loseRotation: (token) => lostRefresh.add(token),
+      refreshable: (token) => refresh.get(token)?.used === false,
+      setRevocationAvailable: (available) => {
+        revocationAvailable = available;
+      },
       setRule: (scope, workspace, rule) => rules.set(policyKey(scope, workspace), rule),
       setDirectoryState: (subject, state) => directory.set(subject, "USER_STATE_" + state),
       inactivate: (token) => {
@@ -131,7 +156,8 @@ export async function withIssuerPort(run) {
       },
     });
   } finally {
-    for (const { finish } of [...holds.values(), ...accessHolds.values()]) finish.resolve();
+    for (const { finish } of [...holds.values(), ...accessHolds.values(), ...revokeHolds.values()])
+      finish.resolve();
     await new Promise((resolve) => server.close(resolve));
   }
 }

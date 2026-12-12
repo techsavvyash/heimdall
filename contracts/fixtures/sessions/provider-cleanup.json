@@ -1,0 +1,25 @@
+{
+  "localDenial": "unauthenticated",
+  "maintenanceDenied": "forbidden",
+  "single": {
+    "outage": "pending",
+    "retry": "confirmed",
+    "replay": "confirmed"
+  },
+  "capturedRotation": {
+    "result": "confirmed"
+  },
+  "lostRotation": {
+    "beforeDeadline": "pending",
+    "result": "unknown",
+    "replay": "unknown"
+  },
+  "lateRotation": {
+    "beforeCapture": "unknown",
+    "afterCapture": "confirmed"
+  },
+  "client": {
+    "firstBatch": "pending",
+    "laterBatch": "confirmed"
+  }
+}

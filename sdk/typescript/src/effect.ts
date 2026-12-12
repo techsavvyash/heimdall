@@ -125,6 +125,10 @@ export interface EffectSessionControls {
   revoke: RevokeSession;
   revokeAll: RevokeSession;
   revokeByClient: RevokeSession;
+  retryProviderCleanup(
+    actor: Principal,
+    clientId: string,
+  ): Effect.Effect<Awaited<ReturnType<SessionControls["retryProviderCleanup"]>>, HeimdallError>;
   refresh: ScopedCall<SessionControls["refresh"]>;
 }
 export interface EffectHeimdall {
@@ -250,6 +254,10 @@ export function makeHeimdall(
         revoke: revoke("revoke"),
         revokeAll: revoke("revokeAll"),
         revokeByClient: revoke("revokeByClient"),
+        retryProviderCleanup: (actor, clientId) =>
+          run((signal) =>
+            domainPromise(() => bound.sessions.retryProviderCleanup(actor, clientId, { signal })),
+          ),
         refresh: lift(bound.sessions.refresh),
       });
     return Object.freeze({

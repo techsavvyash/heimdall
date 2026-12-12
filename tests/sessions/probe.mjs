@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { digest, withIssuerPort } from "./issuer.mjs";
 import { withLab, worker } from "./lab.mjs";
+import { verifyProviderCleanup } from "./cleanup.mjs";
 
 const { deployment: fixture, clients } = JSON.parse(
   await readFile(
@@ -437,6 +438,19 @@ async function pair(lab, issuer, writer, reader) {
       await refuse(second, "use", using(employeeWeb), "unauthenticated");
       await refuse(second, "refresh", using(employeeWeb), "unauthenticated");
       await refuse(second, "issue", heldLogin, "unauthenticated");
+      for (const clientId of ["web", "mobile"]) {
+        assert.equal(
+          await value(first, "retryProviderCleanup", {
+            deployment: directoryDeployment,
+            actor: operator,
+            clientId,
+          }),
+          "confirmed",
+        );
+      }
+      assert.equal(issuer.refreshable(employeeWeb.request.issue.tokens.refreshToken), false);
+      const directorySuccessor = issuer.successor(employeeMobile.request.issue.tokens.refreshToken);
+      assert.equal(issuer.refreshable(directorySuccessor.refreshToken), false);
       for (const unaffected of [otherIdentity, otherDeployment, otherDirectoryProduct])
         await value(second, "use", using(unaffected));
       const reactivated = await issue(second, "web", employee, { deployment: directoryDeployment });
@@ -529,6 +543,20 @@ async function pair(lab, issuer, writer, reader) {
     );
     const records = await clocks(enterprise);
     assert.equal(records.envelope.includes(evidence.providerSessionId), false);
+    await verifyProviderCleanup({
+      lab,
+      issuer,
+      first,
+      second,
+      deployment,
+      send,
+      value,
+      refuse,
+      issue,
+      using,
+      actor,
+      operator,
+    });
   } finally {
     await Promise.allSettled([first.stop(), second.stop()]).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;

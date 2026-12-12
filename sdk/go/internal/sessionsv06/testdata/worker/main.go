@@ -103,10 +103,17 @@ func dispatch(ctx context.Context, db *sql.DB, provider issuer, f fixtureFile, c
 			err := provider.fetch(ctx, "/verify", map[string]any{"scope": scope, "token": token}, &result)
 			return result, err
 		},
-		ExchangeRefresh: func(ctx context.Context, scope binding.Scope, token string) (sessionsv06.RefreshedTokens, error) {
+		ExchangeRefresh: func(ctx context.Context, scope binding.Scope, token string, capture sessionsv06.CaptureRefresh) (sessionsv06.RefreshedTokens, error) {
 			var result sessionsv06.RefreshedTokens
 			err := provider.fetch(ctx, "/refresh", map[string]any{"scope": scope, "token": token}, &result)
+			if err == nil {
+				err = capture(ctx, result.Tokens)
+			}
 			return result, err
+		},
+		RevokeRefresh: func(ctx context.Context, scope binding.Scope, token string) error {
+			var result any
+			return provider.fetch(ctx, "/revoke", map[string]any{"scope": scope, "token": token}, &result)
 		},
 		AuthorizeManagement: func(_ context.Context, _ sessionsv06.Deployment, actor sessionsv06.Actor, _ sessionsv06.ManagementRequest) (bool, error) {
 			return actor.Principal == "operator", nil
@@ -138,6 +145,10 @@ func dispatch(ctx context.Context, db *sql.DB, provider issuer, f fixtureFile, c
 		return runtime.RevokeAll(ctx, c.Actor, c.Target, c.OperationID)
 	case "revokeByClient":
 		return runtime.RevokeByClient(ctx, c.Actor, c.Target, c.OperationID)
+	case "cleanupOperation":
+		return runtime.CleanupOperation(ctx, c.OperationID), nil
+	case "retryProviderCleanup":
+		return runtime.RetryProviderCleanup(ctx, c.Actor, c.ClientID)
 	case "observeIdentityInactive", "readIdentityDenial":
 		records, err := internalpostgres.NewBoundIdentityRecords(db, scope.ProductID, scope.Environment)
 		if err != nil {

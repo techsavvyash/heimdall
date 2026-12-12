@@ -27,6 +27,7 @@ import {
   resolveWorkspace,
 } from "./policy.js";
 import { applySession } from "./postgres.js";
+import { captureSuccessor, runRefreshCleanup } from "./cleanup.js";
 import type {
   Actor,
   ClientLimits,
@@ -41,6 +42,7 @@ import type {
   Page,
   PageQuery,
   ProviderEvidence,
+  ProviderCleanupStatus,
   Receipt,
   SessionInfo,
   Use,
@@ -83,6 +85,7 @@ export class SessionRuntime {
       verifyAccess: options.verifyAccess.bind(options),
       ...(options.checkSession ? { checkSession: options.checkSession.bind(options) } : {}),
       exchangeRefresh: options.exchangeRefresh.bind(options),
+      ...(options.revokeRefresh ? { revokeRefresh: options.revokeRefresh.bind(options) } : {}),
       ...(options.authorizeManagement
         ? { authorizeManagement: options.authorizeManagement.bind(options) }
         : {}),
@@ -341,20 +344,42 @@ export class SessionRuntime {
       throw unavailable();
     await this.#checkOrigin(previous, signal, reserved.value);
     const predecessor = previous.refreshToken;
+    const predecessorDigest = sha256(predecessor);
+    let captured: string | undefined;
     // Any possible exchange consumes the attempt. A failed/lost response
     // keeps this family closed, since reusing the predecessor may be unsafe.
     const exchanged = await dependency(signal, (inner) =>
-      this.#options.exchangeRefresh(scope, predecessor, inner),
+      this.#options.exchangeRefresh(scope, predecessor, inner, async (replacement) => {
+        if (!this.#options.revokeRefresh) return;
+        const returned = tokens(replacement);
+        if (!returned.refreshToken || returned.refreshToken === predecessor) throw denied();
+        const digest = sha256(returned.refreshToken);
+        const envelope = sealTokens(this.#options.cipher, scope, id, revision + 1, {
+          ...previous,
+          ...returned,
+        });
+        await captureSuccessor(
+          this.pool,
+          scope,
+          { familyId: id, revision, attempt, predecessor: predecessorDigest },
+          digest,
+          envelope,
+          inner,
+        );
+        captured = digest;
+      }),
     );
     if (
       !exchanged?.evidence ||
       exchanged.evidence.kind !== "human" ||
       exchanged.evidence.subject !== previous.providerSubject ||
-      exchanged.evidence.proofId !== sha256(predecessor)
+      exchanged.evidence.proofId !== predecessorDigest
     )
       throw denied();
     const supplied = tokens(exchanged.tokens);
     if (!supplied.refreshToken || supplied.refreshToken === predecessor) throw denied();
+    if (this.#options.revokeRefresh && captured !== sha256(supplied.refreshToken))
+      throw unavailable();
     const live = await this.#live(
       scope,
       supplied.accessToken,
@@ -445,6 +470,7 @@ export class SessionRuntime {
         if (!familyId(target)) throw invalid();
         return { selector: "family", target };
       case "revokeByClient":
+      case "retryProviderCleanup":
         if (!validClientId(target) || !this.#clients.has(target)) throw invalid();
         return { selector: "client", target };
       default:
@@ -521,6 +547,39 @@ export class SessionRuntime {
 
   async revokeByClient(actor: Actor, target: string, operationId: string, signal: AbortSignal) {
     return this.#revoke(actor, { action: "revokeByClient", target }, operationId, signal);
+  }
+
+  async cleanupOperation(operationId: string, signal: AbortSignal): Promise<ProviderCleanupStatus> {
+    try {
+      return await this.#cleanup([...this.#clients.keys()], operationId, signal);
+    } catch {
+      // The local receipt already committed. The same request or a separately
+      // authorized worker can retry this exact immutable cohort.
+      return "pending";
+    }
+  }
+
+  async retryProviderCleanup(actor: Actor, clientId: string, signal: AbortSignal) {
+    checkCancellation(signal);
+    const who = this.#actor(actor);
+    this.#scope(clientId);
+    if (!(await this.#admin(who, { action: "retryProviderCleanup", target: clientId }, signal)))
+      throw forbidden();
+    return this.#cleanup([clientId], undefined, signal);
+  }
+
+  #cleanup(clientIds: readonly string[], operationId: string | undefined, signal: AbortSignal) {
+    const revoke = this.#options.revokeRefresh;
+    if (!revoke) throw unavailable();
+    return runRefreshCleanup(
+      this.pool,
+      this.#deployment,
+      this.#options.cipher,
+      revoke,
+      clientIds,
+      operationId,
+      signal,
+    );
   }
 
   async #revoke(

@@ -115,6 +115,10 @@ Pass a fresh principal to session management. Self-service requires verified own
 
 **Combined removal** If explicitly requested and separately authorized, journal both steps. Block target workspace access first, apply the product revocation barrier, reconcile the graph mutation and report each outcome. Never report atomic cross-system success or undo a revocation during recovery.
 
+The session status confirms the local cutoff and reports `providerCleanup` separately. `confirmed` covers known refresh grants in the cutoff's cohort. `pending` means the same operation or a maintenance call can continue cleanup. `unknown` means a provider response to a refresh rotation was lost, so revoking the predecessor cannot establish the fate of the successor. Every status keeps the local cutoff in force. Fresh sign-ins and unaffected families remain independent.
+
+`sessions.retryProviderCleanup(actor, clientId, { signal })` and `Sessions().RetryProviderCleanup(ctx, actor, clientID)` process one bounded batch for a registered client. The caller needs separate product authorization for that client. Providers receive the exact sealed refresh credential through the issuing client's OAuth revocation endpoint. Deploy `contracts/persistence/bindings/0003.sql` with the matching database grants before enabling this runtime.
+
 ## Member directory
 
 The candidate exposes authorized workspace membership pages and optional display-name enrichment. Configure the human-only profile for the current bound identity deployment. Mixed human and agent directories require trusted agent bindings in the later agent phase. Products choose how to search, filter, sort and present directory data.

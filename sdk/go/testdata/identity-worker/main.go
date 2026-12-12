@@ -215,6 +215,9 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 		return w.app.Sessions().RevokeAll(ctx, actor, q.Target, q.Key)
 	case "revokeByClient":
 		return w.app.Sessions().RevokeByClient(ctx, actor, q.Target, q.Key)
+	case "retryProviderCleanup":
+		status, err := w.app.Sessions().RetryProviderCleanup(ctx, actor, q.Target)
+		return record{"providerCleanup": status}, err
 	case "create":
 		return w.app.Onboarding().Create(ctx, actor, h.WorkspaceCreateInput{Name: q.Name, IdempotencyKey: q.Key})
 	}
