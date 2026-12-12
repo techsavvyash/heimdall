@@ -1,3 +1,5 @@
+import type { GuardedOperation, GuardRequest, Operation } from "./guard.js";
+import type { ResourceConditions } from "./internal/managed-resource-access.js";
 import type { PermissionDecision } from "./internal/permission-snapshot.js";
 import type { Agents } from "./internal/execution/administration.js";
 import type { Handoffs } from "./internal/execution/handoff.js";
@@ -32,6 +34,7 @@ import {
   type Heimdall as PromiseHeimdall,
   type Principal,
   type DecisionActor,
+  type Resource,
   type ResourceDiscovery,
   type ResourceDiscoveryOptions,
   type RuntimeOptions,
@@ -46,6 +49,9 @@ export type {
   MembershipDirectoryOptions,
   Principal,
   DecisionActor,
+  GuardRequest,
+  Operation,
+  ResourceConditions,
   RuntimeOptions,
   SessionOptions,
 };
@@ -87,12 +93,37 @@ export interface EffectWorkspaceOnboarding {
   ): Effect.Effect<ReconcileResult, HeimdallError>;
 }
 
-export interface EffectResource {
+interface EffectWorkspaceChecks {
   can(actor: DecisionActor, permission: string): Effect.Effect<boolean, HeimdallError>;
   require(actor: DecisionActor, permission: string): Effect.Effect<void, HeimdallError>;
 }
 
-export interface EffectTenant extends EffectResource {
+export interface EffectResource extends ScopedMethods<
+  Pick<Resource, "initialize" | "grant" | "revoke" | "retire">
+> {
+  can(
+    actor: DecisionActor,
+    permission: string,
+    conditions?: ResourceConditions,
+  ): Effect.Effect<boolean, HeimdallError>;
+  require(
+    actor: DecisionActor,
+    permission: string,
+    conditions?: ResourceConditions,
+  ): Effect.Effect<void, HeimdallError>;
+}
+
+export type EffectGuardedOperation<Input, Result> = (
+  actor: DecisionActor,
+  input: Input,
+  request?: GuardRequest,
+) => Effect.Effect<Result, HeimdallError>;
+
+export interface EffectTenant extends EffectWorkspaceChecks {
+  guard<Input, Delivery, Result>(
+    operation: Operation<Input, Delivery, Result>,
+  ): EffectGuardedOperation<Input, Result>;
+  recoverResource?: ScopedCall<NonNullable<Tenant["recoverResource"]>>;
   permissions(actor: DecisionActor): Effect.Effect<string[], HeimdallError>;
   checkPermissions(
     actor: DecisionActor,
@@ -169,6 +200,11 @@ export interface EffectHeimdall {
   exportManagedInventory?: ScopedCall<NonNullable<PromiseHeimdall["exportManagedInventory"]>>;
 }
 
+// Product connector failures pass through the Promise guard without translation.
+function guardFailure(error: unknown): Effect.Effect<never, HeimdallError> {
+  return error instanceof HeimdallError ? Effect.fail(error) : Effect.die(error);
+}
+
 export class Heimdall extends Context.Service<Heimdall, EffectHeimdall>()(
   "@techsavvyash/heimdall-sdk/effect/Heimdall",
 ) {
@@ -228,15 +264,58 @@ export function makeHeimdall(
         Effect.suspend(() =>
           run((signal) => domainPromise(() => perform(request, ...args, signal)), request.signal),
         );
-    const access = (
-      resource: ReturnType<ReturnType<typeof runtime.tenant>["resource"]>,
-    ): EffectResource =>
+    type RuntimeTenant = ReturnType<typeof runtime.tenant>;
+    const workspaceAccess = (tenant: RuntimeTenant): EffectWorkspaceChecks =>
       Object.freeze({
         can: (actor: DecisionActor, permission: string) =>
-          run((signal) => resource.can(actor, permission, signal)),
+          run((signal) => tenant.can(actor, permission, signal)),
         require: (actor: DecisionActor, permission: string) =>
-          run((signal) => resource.require(actor, permission, signal)),
+          run((signal) => tenant.require(actor, permission, signal)),
       });
+    const resourceAccess = (tenant: RuntimeTenant, type: string, id: string): EffectResource => {
+      const resource = tenant.resource(type, id);
+      const { initialize, grant, revoke, retire } = tenant.promise.resource(type, id);
+      return Object.freeze({
+        can: (actor: DecisionActor, permission: string, conditions?: ResourceConditions) =>
+          run((signal) => resource.can(actor, permission, signal, conditions)),
+        require: (actor: DecisionActor, permission: string, conditions?: ResourceConditions) =>
+          run((signal) => resource.require(actor, permission, signal, conditions)),
+        ...(initialize ? { initialize: lift(initialize) } : {}),
+        ...(grant ? { grant: lift(grant) } : {}),
+        ...(revoke ? { revoke: lift(revoke) } : {}),
+        ...(retire ? { retire: lift(retire) } : {}),
+      });
+    };
+    const guard =
+      (register: Tenant["guard"]) =>
+      <Input, Delivery, Result>(
+        definition: Operation<Input, Delivery, Result>,
+      ): EffectGuardedOperation<Input, Result> => {
+        let invoke: GuardedOperation<Input, Result>;
+        try {
+          invoke = register(definition);
+        } catch (error) {
+          return () => guardFailure(error);
+        }
+        return (actor, input, request) =>
+          Effect.suspend(() => {
+            if (
+              request !== undefined &&
+              (!request ||
+                typeof request !== "object" ||
+                (request.signal !== undefined && !(request.signal instanceof AbortSignal)))
+            )
+              return Effect.fail(new HeimdallError("invalid_argument"));
+            return run(
+              (signal) =>
+                Effect.tryPromise({
+                  try: () => invoke(actor, input, { ...request, signal }),
+                  catch: (error) => error,
+                }).pipe(Effect.catch(guardFailure)),
+              request?.signal,
+            );
+          });
+      };
     const {
       onboarding: managedOnboarding,
       exportManagedPage,
@@ -339,8 +418,16 @@ export function makeHeimdall(
         domainSync(() => {
           checkCancellation(lifetime);
           const tenant = runtime.tenant(id);
-          const { memberships, retire, suspend, resume, delegations, instructions, rolePolicy } =
-            tenant.promise;
+          const {
+            memberships,
+            retire,
+            suspend,
+            resume,
+            delegations,
+            instructions,
+            rolePolicy,
+            recoverResource,
+          } = tenant.promise;
           return Object.freeze({
             ...(delegations
               ? {
@@ -401,14 +488,16 @@ export function makeHeimdall(
                   }),
                 }
               : {}),
-            ...access(tenant),
+            ...workspaceAccess(tenant),
+            guard: guard(tenant.promise.guard),
+            ...(recoverResource ? { recoverResource: lift(recoverResource) } : {}),
             permissions: (actor: DecisionActor) =>
               run((signal) => tenant.permissions(actor, signal)),
             checkPermissions: (actor: DecisionActor, actions: readonly string[]) =>
               run((signal) => tenant.checkPermissions(actor, actions, signal)),
             roles: (actor: Principal) => run((signal) => tenant.roles(actor, signal)),
             resource: (type: string, resourceId: string) =>
-              access(tenant.resource(type, resourceId)),
+              resourceAccess(tenant, type, resourceId),
             createResourceDiscovery: (
               type: string,
               permission: string,
