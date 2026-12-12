@@ -66,7 +66,10 @@ type Command struct {
 	CreatorRelation  *string     `json:"creatorRelation"`
 	ExpiresAt        *int64      `json:"expiresAt"`
 	EdgeSubject      *string     `json:"edgeSubject"`
-	Pin              string      `json:"pin"`
+	// Pin is the durable graph layout used by the incarnation record.
+	Pin string `json:"pin"`
+	// OperationPin binds replay and recovery to the exact model and policy.
+	OperationPin string `json:"operationPin"`
 }
 
 type Receipt struct{ OperationID, Status string }

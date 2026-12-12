@@ -160,10 +160,11 @@
   "encodings": {
     "operationKey": "grant 🐄 & < >",
     "operationId": "5b449d3202f5b5ea364df8815d83a2b6a3904d4d10ad4db592e864eedf476ff7",
-    "requestDigest": "1607c8e4327cf6228263686d2b381b44f43c5d219f82655d0eccaa7dc63d9346",
-    "pin": "8fd37d0c434a682863c74eff2749c79d61a90186b0fcff6359734abea3e5dc26",
+    "requestDigest": "5f12568fdad962721a9308f95b7df27b6eee3aabd2e0725b7f2a92659a7fd622",
     "object": "resource_expense:79708ed4c14e83e65b2968adc4a27206fbd6fb1be8818ca2670ca7fd9784837e",
     "historyObject": "resource_expense:49af5775efccba054ea7bdb8db00727f95ac05b7b009881d97800611501afea9",
-    "assigneeGeneration": "user:heimdall_generation_v1_c05e136e43db18c92f770643aedbfb09a9e5048b070f4684302b1d6789d4ff1a"
+    "assigneeGeneration": "user:heimdall_generation_v1_c05e136e43db18c92f770643aedbfb09a9e5048b070f4684302b1d6789d4ff1a",
+    "layoutPin": "edee615afe448ff31aeef19b913ac563d60a2d377a3d3350baa0f53d395bf0ae",
+    "operationPin": "6fb5bddc030e62c57e08e281386c062963efeb6ba4ef30dd9fd331ca1d12845a"
   }
 }
