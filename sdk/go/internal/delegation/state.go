@@ -27,7 +27,7 @@ func decodeState(body []byte, kind, id string, record StateRecord) error {
 	switch record := record.(type) {
 	case *GrantRecord:
 		if !validClient(record.ClientID, record.Audience) || !validParticipant(record.Grantor) ||
-			!validParticipant(record.Recipient) || !validReference(record.Parent) {
+			!validParticipant(record.Recipient) || !validReference(record.Parent) || !validReference(record.IssuerExecution) {
 			return contract.ErrUnavailable
 		}
 		if _, err := targetRefs(record.Targets); err != nil {
@@ -35,7 +35,7 @@ func decodeState(body []byte, kind, id string, record StateRecord) error {
 		}
 	case *InstructionRecord:
 		if h.Revision != 1 || !validClient(record.ClientID, record.Audience) || !validParticipant(record.Initiator) ||
-			!validParticipant(record.Executor) || !validTarget(record.Target) {
+			!validParticipant(record.Executor) || !validTarget(record.Target) || !validReference(record.IssuerExecution) {
 			return contract.ErrUnavailable
 		}
 	case *ExecutionRecord:

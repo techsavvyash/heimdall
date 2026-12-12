@@ -99,6 +99,9 @@ func validateCaller(caller Caller) error {
 	if !validActor(caller.Actor) || !validClient(caller.ClientID, caller.Audience) {
 		return contract.ErrInvalidArgument
 	}
+	if caller.Execution == nil && caller.Actor.Kind == "agent" {
+		return contract.ErrForbidden
+	}
 	if execution := caller.Execution; execution != nil {
 		if !validEvidence(*execution) {
 			return contract.ErrInvalidArgument

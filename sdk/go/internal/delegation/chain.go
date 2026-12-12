@@ -90,6 +90,9 @@ func (e *Engine) activeChain(ctx context.Context, snapshot Snapshot, scope Scope
 		if err := e.recheckParticipant(ctx, scope, grant.Grantor); err != nil {
 			return nil, err
 		}
+		if err := requireIssuingExecution(ctx, snapshot, issuerOfGrant(grant)); err != nil {
+			return nil, err
+		}
 		chain = append(chain, grant)
 		if grant.Parent == nil {
 			break
@@ -125,10 +128,70 @@ func (e *Engine) requireDelegatedTarget(ctx context.Context, scope Scope, chain 
 		Purpose: "exercise", Actor: root.Grantor.Actor, Subject: root.Grantor.Actor,
 		Authority: root.Grantor.Actor, ClientID: root.ClientID, Audience: root.Audience, Target: target,
 	}
+	if root.IssuerExecution != nil {
+		independent := exercise
+		independent.Purpose = "independent"
+		if err := e.requireAuthority(ctx, scope, independent); err != nil {
+			return err
+		}
+	}
 	if err := e.requireAuthority(ctx, scope, exercise); err != nil || execution == nil {
 		return err
 	}
 	exercise.Actor = execution.Executor
 	exercise.ClientID = execution.ClientID
 	return e.requireAuthority(ctx, scope, exercise)
+}
+
+type issuedAuthority struct {
+	issuer              Participant
+	issuerExecution     *RecordReference
+	parent              *RecordReference
+	clientID, audience  string
+	issuedAt, expiresAt int64
+	targets             []Target
+}
+
+func issuerOfGrant(grant *GrantRecord) issuedAuthority {
+	return issuedAuthority{
+		issuer: grant.Grantor, issuerExecution: grant.IssuerExecution, parent: grant.Parent,
+		clientID: grant.ClientID, audience: grant.Audience, issuedAt: grant.IssuedAt,
+		expiresAt: grant.ExpiresAt, targets: grant.Targets,
+	}
+}
+
+func issuerOfInstruction(instruction *InstructionRecord) issuedAuthority {
+	return issuedAuthority{
+		issuer: instruction.Initiator, issuerExecution: instruction.IssuerExecution,
+		clientID: instruction.ClientID, audience: instruction.Audience, issuedAt: instruction.IssuedAt,
+		expiresAt: instruction.ExpiresAt, targets: []Target{instruction.Target},
+	}
+}
+
+func requireIssuingExecution(ctx context.Context, snapshot Snapshot, grant issuedAuthority) error {
+	if grant.issuerExecution == nil {
+		if grant.issuer.Actor.Kind == "agent" || grant.parent != nil {
+			return contract.ErrForbidden
+		}
+		return nil
+	}
+	source, err := snapshot.Execution(ctx, grant.issuerExecution.ID)
+	if err != nil {
+		return err
+	}
+	if source == nil || source.Revision != grant.issuerExecution.Revision || source.Executor != grant.issuer ||
+		source.Evidence.ClientID != grant.clientID || source.Evidence.Audience != grant.audience ||
+		source.IssuedAt > grant.issuedAt || source.ExpiresAt < grant.expiresAt ||
+		slices.ContainsFunc(grant.targets, func(target Target) bool { return !slices.Contains(source.Targets, target) }) {
+		return contract.ErrForbidden
+	}
+	if grant.parent == nil {
+		if source.Evidence.Mode != Independent || source.Authority != grant.issuer.Actor {
+			return contract.ErrForbidden
+		}
+	} else if source.Evidence.Mode != Delegated || source.Evidence.AuthorityID != grant.parent.ID ||
+		source.Reference == nil || source.Reference.ID != grant.parent.ID || source.Reference.Revision > grant.parent.Revision {
+		return contract.ErrForbidden
+	}
+	return nil
 }

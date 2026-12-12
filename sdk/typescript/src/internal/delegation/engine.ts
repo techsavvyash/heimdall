@@ -6,11 +6,13 @@ import {
   recheckParticipant,
   requireAuthority,
   requireDelegatedTarget,
+  requireIssuingExecution,
 } from "./chain.js";
 import type {
   ActorRef,
   AuthorizeInstruction,
   BindExecution,
+  Caller,
   CreateGrant,
   EngineOptions,
   ExecutionContext,
@@ -60,6 +62,8 @@ type Resolved = {
   readonly instruction?: InstructionRecord;
 };
 
+type Bound = { readonly record: ExecutionRecord; readonly resolved: Resolved };
+
 function receipt(record: StateRecord): OperationReceipt {
   return { kind: record.kind, id: record.id, revision: record.revision };
 }
@@ -99,7 +103,7 @@ export class Engine {
     const targets = targetRefs(command.targets);
     if (!identifier(grantId) || !positive(expiresAt) || typeof allowRedelegation !== "boolean")
       invalid();
-    if (sameActor(caller.actor, recipient)) forbidden();
+    if (sameActor(caller.actor, recipient) || caller.execution?.mode === "instructed") forbidden();
     const digest = operationDigest(
       "create",
       grantId,
@@ -112,24 +116,26 @@ export class Engine {
     return this.#write(scope, operationId, digest, signal, async (snapshot) => {
       const issuedAt = this.#now();
       this.#deadline(issuedAt, expiresAt, limits.maxLifetimeMs);
-      let parent: GrantRecord | undefined;
-      let ancestors: readonly GrantRecord[] = [];
-      if (caller.execution !== undefined) {
-        if (caller.execution.mode !== "delegated") forbidden();
-        const bound = await this.#bound(snapshot, scope, caller.execution, issuedAt, signal);
-        ancestors = bound.resolved.chain;
-        parent = ancestors[0]!;
-        if (
-          ancestors.length >= limits.maxDepth ||
+      const bound = await this.#issuingCaller(
+        snapshot,
+        scope,
+        caller,
+        issuedAt,
+        expiresAt,
+        targets,
+        signal,
+      );
+      const ancestors = bound?.resolved.chain ?? [];
+      const parent = ancestors[0];
+      if (
+        parent !== undefined &&
+        (ancestors.length >= limits.maxDepth ||
           !parent.allowRedelegation ||
-          expiresAt > Math.min(bound.record.expiresAt, lineageDeadline(ancestors)) ||
-          ancestors.some((grant) => sameActor(grant.grantor.actor, recipient)) ||
-          targets.some((target) => !includesTarget(bound.record.targets, target))
-        )
-          forbidden();
-      }
+          ancestors.some((grant) => sameActor(grant.grantor.actor, recipient)))
+      )
+        forbidden();
       const grantor =
-        parent?.recipient ?? (await participant(scope, this.live, caller.actor, signal));
+        bound?.record.executor ?? (await participant(scope, this.live, caller.actor, signal));
       const grant: GrantRecord = {
         formatVersion: 1,
         kind: "grant",
@@ -144,11 +150,21 @@ export class Engine {
         targets,
         allowRedelegation,
         ...(parent === undefined ? {} : { parent: { id: parent.id, revision: parent.revision } }),
+        ...(bound === undefined
+          ? {}
+          : { issuerExecution: { id: bound.record.id, revision: bound.record.revision } }),
         revoked: false,
       };
       const lineage = [grant, ...ancestors];
       for (const target of targets)
-        await requireDelegatedTarget(this.live, scope, lineage, caller.execution, target, signal);
+        await requireDelegatedTarget(
+          this.live,
+          scope,
+          lineage,
+          parent === undefined ? undefined : caller.execution,
+          target,
+          signal,
+        );
       this.#checkLiveDeadline(expiresAt);
       await snapshot.put(grant, 0, () => this.#checkLiveDeadline(expiresAt));
       return receipt(grant);
@@ -204,7 +220,7 @@ export class Engine {
     const executor = actorRef(command.executor);
     const target = targetRef(command.target);
     if (!identifier(instructionId) || !positive(expiresAt)) invalid();
-    if (caller.execution !== undefined) forbidden();
+    if (caller.execution !== undefined && caller.execution.mode !== "independent") forbidden();
     const digest = operationDigest(
       "authorize",
       instructionId,
@@ -216,6 +232,15 @@ export class Engine {
     return this.#write(scope, operationId, digest, signal, async (snapshot) => {
       const issuedAt = this.#now();
       this.#deadline(issuedAt, expiresAt, this.#limits?.maxLifetimeMs);
+      const bound = await this.#issuingCaller(
+        snapshot,
+        scope,
+        caller,
+        issuedAt,
+        expiresAt,
+        [target],
+        signal,
+      );
       const instruction: InstructionRecord = {
         formatVersion: 1,
         kind: "instruction",
@@ -223,11 +248,15 @@ export class Engine {
         revision: 1,
         issuedAt,
         expiresAt,
-        initiator: await participant(scope, this.live, caller.actor, signal),
+        initiator:
+          bound?.record.executor ?? (await participant(scope, this.live, caller.actor, signal)),
         executor: await participant(scope, this.live, executor, signal),
         clientId: caller.clientId,
         audience: caller.audience,
         target,
+        ...(bound === undefined
+          ? {}
+          : { issuerExecution: { id: bound.record.id, revision: bound.record.revision } }),
       };
       await this.#request(scope, instruction, signal);
       this.#checkLiveDeadline(expiresAt);
@@ -359,7 +388,7 @@ export class Engine {
     evidence: ExecutionEvidence,
     now: number,
     signal: AbortSignal,
-  ): Promise<{ record: ExecutionRecord; resolved: Resolved }> {
+  ): Promise<Bound> {
     checkCancellation(signal);
     const record = await snapshot.get("execution", evidence.executionId);
     if (
@@ -420,6 +449,11 @@ export class Engine {
         forbidden();
       await recheckParticipant(scope, this.live, instruction.initiator, signal);
       await recheckParticipant(scope, this.live, instruction.executor, signal);
+      await requireIssuingExecution(snapshot, {
+        ...instruction,
+        issuer: instruction.initiator,
+        targets: [instruction.target],
+      });
       return {
         executor: instruction.executor,
         authority: evidence.executor,
@@ -460,23 +494,68 @@ export class Engine {
     await requireAuthority(this.live, scope, { ...check, purpose: "exercise" }, signal);
   }
 
-  #request(scope: Scope, instruction: InstructionRecord, signal: AbortSignal): Promise<void> {
+  async #request(scope: Scope, instruction: InstructionRecord, signal: AbortSignal): Promise<void> {
     const { initiator, executor, clientId, audience, target } = instruction;
-    return requireAuthority(
+    const check = { actor: initiator.actor, subject: initiator.actor, clientId, audience, target };
+    if (instruction.issuerExecution !== undefined)
+      await requireAuthority(
+        this.live,
+        scope,
+        { ...check, purpose: "independent", authority: initiator.actor },
+        signal,
+      );
+    await requireAuthority(
       this.live,
       scope,
-      {
-        purpose: "request",
-        actor: initiator.actor,
-        subject: initiator.actor,
-        authority: executor.actor,
-        recipient: executor.actor,
-        clientId,
-        audience,
-        target,
-      },
+      { ...check, purpose: "request", authority: executor.actor, recipient: executor.actor },
       signal,
     );
+  }
+
+  async #issuingCaller(
+    snapshot: Snapshot,
+    scope: Scope,
+    caller: Caller,
+    issuedAt: number,
+    expiresAt: number,
+    targets: readonly Target[],
+    signal: AbortSignal,
+  ): Promise<Bound | undefined> {
+    if (caller.execution === undefined) return undefined;
+    const bound = await this.#bound(snapshot, scope, caller.execution, issuedAt, signal);
+    if (
+      expiresAt > Math.min(bound.record.expiresAt, lineageDeadline(bound.resolved.chain)) ||
+      targets.some((target) => !includesTarget(bound.record.targets, target))
+    )
+      forbidden();
+    return bound;
+  }
+
+  async #checkGrantManager(
+    snapshot: Snapshot,
+    scope: Scope,
+    caller: Caller,
+    grant: GrantRecord,
+    signal: AbortSignal,
+  ): Promise<(() => void) | undefined> {
+    if (grant.issuerExecution === undefined) {
+      if (
+        caller.execution !== undefined ||
+        caller.actor.kind === "agent" ||
+        grant.parent !== undefined
+      )
+        forbidden();
+      await recheckParticipant(scope, this.live, grant.grantor, signal);
+      return undefined;
+    }
+    const evidence = caller.execution;
+    if (evidence?.executionId !== grant.issuerExecution.id) forbidden();
+    const now = this.#now();
+    const bound = await this.#bound(snapshot, scope, evidence, now, signal);
+    await requireIssuingExecution(snapshot, { ...grant, issuer: grant.grantor });
+    const deadline = Math.min(bound.record.expiresAt, lineageDeadline(bound.resolved.chain));
+    this.#deadline(now, deadline);
+    return () => this.#checkLiveDeadline(deadline);
   }
 
   #changeGrant(
@@ -506,20 +585,11 @@ export class Engine {
         !sameActor(caller.actor, grant.grantor.actor)
       )
         forbidden();
-      if (caller.execution !== undefined) {
-        if (
-          caller.execution.mode !== "delegated" ||
-          caller.execution.authorityId !== grant.parent?.id
-        )
-          forbidden();
-        await this.#bound(snapshot, scope, caller.execution, this.#now(), signal);
-      } else {
-        await recheckParticipant(scope, this.live, grant.grantor, signal);
-      }
+      const checkDeadline = await this.#checkGrantManager(snapshot, scope, caller, grant, signal);
       if (grant.revision !== expectedRevision || grant.revoked) throw new HeimdallError("conflict");
       if (!positive(grant.revision + 1)) unavailable();
       const revised = change(grant);
-      await snapshot.put(revised, expectedRevision);
+      await snapshot.put(revised, expectedRevision, checkDeadline);
       return receipt(revised);
     });
   }

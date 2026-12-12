@@ -32,7 +32,7 @@ func (e *Engine) CreateGrant(ctx context.Context, scope Scope, command CreateGra
 		return OperationReceipt{}, contract.ErrInvalidArgument
 	}
 	caller := command.Caller
-	if caller.Actor == command.Recipient {
+	if caller.Actor == command.Recipient || (caller.Execution != nil && caller.Execution.Mode == Instructed) {
 		return OperationReceipt{}, contract.ErrForbidden
 	}
 	fields := append([]string{command.GrantID}, callerFields(caller)...)
@@ -47,9 +47,23 @@ func (e *Engine) CreateGrant(ctx context.Context, scope Scope, command CreateGra
 		if command.ExpiresAt <= issuedAt || command.ExpiresAt-issuedAt > e.maxLifetime() {
 			return OperationReceipt{}, contract.ErrForbidden
 		}
-		grantor, ancestors, err := e.grantor(ctx, snapshot, scope, command, targets, issuedAt)
+		bound, state, err := e.issuingCaller(ctx, snapshot, scope, caller, targets, issuedAt, command.ExpiresAt)
 		if err != nil {
 			return OperationReceipt{}, err
+		}
+		ancestors := state.chain
+		if len(ancestors) > 0 && (len(ancestors) >= e.limits.MaxDepth || !ancestors[0].AllowRedelegation ||
+			slices.ContainsFunc(ancestors, func(grant *GrantRecord) bool { return grant.Grantor.Actor == command.Recipient })) {
+			return OperationReceipt{}, contract.ErrForbidden
+		}
+		var grantor Participant
+		if bound == nil {
+			grantor, err = e.participant(ctx, scope, caller.Actor)
+			if err != nil {
+				return OperationReceipt{}, err
+			}
+		} else {
+			grantor = bound.Executor
 		}
 		recipient, err := e.participant(ctx, scope, command.Recipient)
 		if err != nil {
@@ -60,12 +74,17 @@ func (e *Engine) CreateGrant(ctx context.Context, scope Scope, command CreateGra
 			Grantor:     grantor, Recipient: recipient, ClientID: caller.ClientID, Audience: caller.Audience,
 			Targets: targets, AllowRedelegation: command.AllowRedelegation,
 		}
+		var executor *ExecutionEvidence
 		if len(ancestors) > 0 {
 			grant.Parent = &ancestors[0].RecordReference
+			executor = caller.Execution
+		}
+		if bound != nil {
+			grant.IssuerExecution = &bound.RecordReference
 		}
 		lineage := append([]*GrantRecord{grant}, ancestors...)
 		for _, target := range targets {
-			if err := e.requireDelegatedTarget(ctx, scope, lineage, caller.Execution, target); err != nil {
+			if err := e.requireDelegatedTarget(ctx, scope, lineage, executor, target); err != nil {
 				return OperationReceipt{}, err
 			}
 		}
@@ -76,28 +95,20 @@ func (e *Engine) CreateGrant(ctx context.Context, scope Scope, command CreateGra
 	})
 }
 
-func (e *Engine) grantor(ctx context.Context, snapshot Snapshot, scope Scope, command CreateGrant, targets []Target,
-	now int64) (Participant, []*GrantRecord, error) {
-	execution := command.Caller.Execution
-	if execution == nil {
-		grantor, err := e.participant(ctx, scope, command.Caller.Actor)
-		return grantor, nil, err
+func (e *Engine) issuingCaller(ctx context.Context, snapshot Snapshot, scope Scope, caller Caller, targets []Target,
+	now, expiresAt int64) (*ExecutionRecord, resolved, error) {
+	if caller.Execution == nil {
+		return nil, resolved{}, nil
 	}
-	if execution.Mode != Delegated {
-		return Participant{}, nil, contract.ErrForbidden
-	}
-	bound, state, err := e.bound(ctx, snapshot, scope, *execution, now)
+	bound, state, err := e.bound(ctx, snapshot, scope, *caller.Execution, now)
 	if err != nil {
-		return Participant{}, nil, err
+		return nil, resolved{}, err
 	}
-	parent := state.chain[0]
-	if len(state.chain) >= e.limits.MaxDepth || !parent.AllowRedelegation ||
-		command.ExpiresAt > min(bound.ExpiresAt, state.deadline()) ||
-		slices.ContainsFunc(state.chain, func(grant *GrantRecord) bool { return grant.Grantor.Actor == command.Recipient }) ||
+	if expiresAt > min(bound.ExpiresAt, state.deadline()) ||
 		slices.ContainsFunc(targets, func(target Target) bool { return !slices.Contains(bound.Targets, target) }) {
-		return Participant{}, nil, contract.ErrForbidden
+		return nil, resolved{}, contract.ErrForbidden
 	}
-	return parent.Recipient, state.chain, nil
+	return bound, state, nil
 }
 
 func (e *Engine) RestrictGrant(ctx context.Context, scope Scope, command RestrictGrant) (OperationReceipt, error) {
@@ -147,18 +158,8 @@ func (e *Engine) changeGrant(ctx context.Context, scope Scope, command RevokeGra
 		if grant == nil || grant.Audience != caller.Audience || grant.Grantor.Actor != caller.Actor {
 			return OperationReceipt{}, contract.ErrForbidden
 		}
-		if execution := caller.Execution; execution != nil {
-			if execution.Mode != Delegated || grant.Parent == nil || execution.AuthorityID != grant.Parent.ID {
-				return OperationReceipt{}, contract.ErrForbidden
-			}
-			now, err := e.now()
-			if err != nil {
-				return OperationReceipt{}, err
-			}
-			if _, _, err := e.bound(ctx, snapshot, scope, *execution, now); err != nil {
-				return OperationReceipt{}, err
-			}
-		} else if err := e.recheckParticipant(ctx, scope, grant.Grantor); err != nil {
+		checkDeadline, err := e.checkGrantManager(ctx, snapshot, scope, caller, grant)
+		if err != nil {
 			return OperationReceipt{}, err
 		}
 		if grant.Revision != command.ExpectedRevision || grant.Revoked {
@@ -172,8 +173,36 @@ func (e *Engine) changeGrant(ctx context.Context, scope Scope, command RevokeGra
 			return OperationReceipt{}, err
 		}
 		revised.Revision++
-		return receipt(&revised), snapshot.Put(ctx, &revised, command.ExpectedRevision)
+		return receipt(&revised), snapshot.Put(ctx, &revised, command.ExpectedRevision, checkDeadline)
 	})
+}
+
+func (e *Engine) checkGrantManager(ctx context.Context, snapshot Snapshot, scope Scope, caller Caller, grant *GrantRecord) (func() error, error) {
+	if grant.IssuerExecution == nil {
+		if caller.Execution != nil || caller.Actor.Kind == "agent" || grant.Parent != nil {
+			return nil, contract.ErrForbidden
+		}
+		return nil, e.recheckParticipant(ctx, scope, grant.Grantor)
+	}
+	if caller.Execution == nil || caller.Execution.ExecutionID != grant.IssuerExecution.ID {
+		return nil, contract.ErrForbidden
+	}
+	now, err := e.now()
+	if err != nil {
+		return nil, err
+	}
+	bound, state, err := e.bound(ctx, snapshot, scope, *caller.Execution, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireIssuingExecution(ctx, snapshot, issuerOfGrant(grant)); err != nil {
+		return nil, err
+	}
+	deadline := min(bound.ExpiresAt, state.deadline())
+	if now >= deadline {
+		return nil, contract.ErrForbidden
+	}
+	return func() error { return e.checkLiveDeadline(deadline) }, nil
 }
 
 func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command AuthorizeInstruction) (OperationReceipt, error) {
@@ -185,7 +214,7 @@ func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command 
 		return OperationReceipt{}, contract.ErrInvalidArgument
 	}
 	caller := command.Caller
-	if caller.Execution != nil {
+	if caller.Execution != nil && caller.Execution.Mode != Independent {
 		return OperationReceipt{}, contract.ErrForbidden
 	}
 	fields := append([]string{command.InstructionID}, callerFields(caller)...)
@@ -200,9 +229,18 @@ func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command 
 		if command.ExpiresAt <= issuedAt || command.ExpiresAt-issuedAt > e.maxLifetime() {
 			return OperationReceipt{}, contract.ErrForbidden
 		}
-		initiator, err := e.participant(ctx, scope, caller.Actor)
+		bound, _, err := e.issuingCaller(ctx, snapshot, scope, caller, []Target{command.Target}, issuedAt, command.ExpiresAt)
 		if err != nil {
 			return OperationReceipt{}, err
+		}
+		var initiator Participant
+		if bound == nil {
+			initiator, err = e.participant(ctx, scope, caller.Actor)
+			if err != nil {
+				return OperationReceipt{}, err
+			}
+		} else {
+			initiator = bound.Executor
 		}
 		executor, err := e.participant(ctx, scope, command.Executor)
 		if err != nil {
@@ -211,6 +249,9 @@ func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command 
 		instruction := &InstructionRecord{
 			stateHeader: header("instruction", command.InstructionID, issuedAt, command.ExpiresAt),
 			Initiator:   initiator, Executor: executor, ClientID: caller.ClientID, Audience: caller.Audience, Target: command.Target,
+		}
+		if bound != nil {
+			instruction.IssuerExecution = &bound.RecordReference
 		}
 		if err := e.request(ctx, scope, instruction); err != nil {
 			return OperationReceipt{}, err

@@ -98,7 +98,7 @@ export function decodeState(body: unknown, kind: StateRecord["kind"], id: string
             "recipient",
             "targets",
           ],
-          ["parent"],
+          ["parent", "issuerExecution"],
         ) ||
         typeof record.revoked !== "boolean" ||
         typeof record.allowRedelegation !== "boolean" ||
@@ -106,7 +106,8 @@ export function decodeState(body: unknown, kind: StateRecord["kind"], id: string
         !validParticipant(record.grantor) ||
         !validParticipant(record.recipient) ||
         !validTargets(record.targets) ||
-        (record.parent !== undefined && !validReference(record.parent))
+        (record.parent !== undefined && !validReference(record.parent)) ||
+        (record.issuerExecution !== undefined && !validReference(record.issuerExecution))
       )
         unavailable();
       return record;
@@ -114,11 +115,16 @@ export function decodeState(body: unknown, kind: StateRecord["kind"], id: string
     if (record.revision !== 1) unavailable();
     if (record.kind === "instruction") {
       if (
-        !exact(record, [...header, "clientId", "audience", "initiator", "executor", "target"]) ||
+        !exact(
+          record,
+          [...header, "clientId", "audience", "initiator", "executor", "target"],
+          ["issuerExecution"],
+        ) ||
         !validClient(record.clientId, record.audience) ||
         !validParticipant(record.initiator) ||
         !validParticipant(record.executor) ||
-        !validTarget(record.target)
+        !validTarget(record.target) ||
+        (record.issuerExecution !== undefined && !validReference(record.issuerExecution))
       )
         unavailable();
       return record;

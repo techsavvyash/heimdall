@@ -141,7 +141,10 @@ export function callerRef(caller: Caller): Caller {
     clientId: caller.clientId,
     audience: caller.audience,
   };
-  if (caller.execution === undefined) return result;
+  if (caller.execution === undefined) {
+    if (result.actor.kind === "agent") forbidden();
+    return result;
+  }
   const execution = executionEvidence(caller.execution);
   if (
     !sameActor(result.actor, execution.executor) ||
