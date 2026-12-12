@@ -24,7 +24,6 @@ import type {
   SessionStatus,
   SignIn,
 } from "./internal/identity-runtime/types.js";
-import type { Memberships } from "./internal/managed-memberships.js";
 import type { WorkspaceOnboarding } from "./internal/managed-onboarding.js";
 import type { ReconcileOptions, ReconcileResult } from "./internal/reconcile-operations.js";
 import type { DiscoveryOptions, WorkspaceDiscovery } from "./internal/workspace-discovery.js";
@@ -62,9 +61,8 @@ type DiscoveryList<Discovery extends ResourceDiscovery | WorkspaceDiscovery> = (
   options?: Omit<Parameters<Discovery["list"]>[1], "signal">,
 ) => Effect.Effect<Awaited<ReturnType<Discovery["list"]>>, HeimdallError>;
 
-export type EffectMemberships = {
-  [Key in Exclude<keyof Memberships, "list">]: ScopedCall<Memberships[Key]>;
-} & {
+export type EffectRolePolicy = ScopedMethods<NonNullable<Tenant["rolePolicy"]>>;
+export type EffectMemberships = ScopedMethods<Omit<NonNullable<Tenant["memberships"]>, "list">> & {
   list(
     actor: Principal,
     query?: Omit<MemberQuery, "signal">,
@@ -110,6 +108,7 @@ export interface EffectTenant extends EffectResource {
   delegations?: ScopedMethods<Handoffs["delegations"]>;
   instructions?: ScopedMethods<Handoffs["instructions"]>;
   memberships?: EffectMemberships;
+  rolePolicy?: EffectRolePolicy;
   retire?: ScopedCall<NonNullable<Tenant["retire"]>>;
   suspend?: ScopedCall<NonNullable<Tenant["suspend"]>>;
   resume?: ScopedCall<NonNullable<Tenant["resume"]>>;
@@ -340,7 +339,7 @@ export function makeHeimdall(
         domainSync(() => {
           checkCancellation(lifetime);
           const tenant = runtime.tenant(id);
-          const { memberships, retire, suspend, resume, delegations, instructions } =
+          const { memberships, retire, suspend, resume, delegations, instructions, rolePolicy } =
             tenant.promise;
           return Object.freeze({
             ...(delegations
@@ -355,6 +354,23 @@ export function makeHeimdall(
             ...(instructions
               ? { instructions: Object.freeze({ authorize: lift(instructions.authorize) }) }
               : {}),
+            ...(rolePolicy
+              ? {
+                  rolePolicy: Object.freeze({
+                    read: lift(rolePolicy.read),
+                    set: lift(rolePolicy.set),
+                    create: lift(rolePolicy.create),
+                    update: lift(rolePolicy.update),
+                    retire: lift(rolePolicy.retire),
+                    assign: lift(rolePolicy.assign),
+                    unassign: lift(rolePolicy.unassign),
+                    initialize: lift(rolePolicy.initialize),
+                    preview: lift(rolePolicy.preview),
+                    migrate: lift(rolePolicy.migrate),
+                    recover: lift(rolePolicy.recover),
+                  }),
+                }
+              : {}),
             ...(memberships && retire && suspend && resume
               ? {
                   retire: lift(retire, recoveryId),
@@ -367,6 +383,12 @@ export function makeHeimdall(
                       ),
                     add: lift(memberships.add, recoveryId),
                     assignRoles: lift(memberships.assignRoles, recoveryId),
+                    ...(memberships.assignWorkspaceRole
+                      ? { assignWorkspaceRole: lift(memberships.assignWorkspaceRole) }
+                      : {}),
+                    ...(memberships.unassignWorkspaceRole
+                      ? { unassignWorkspaceRole: lift(memberships.unassignWorkspaceRole) }
+                      : {}),
                     remove: lift(memberships.remove, recoveryId),
                     transferOwnership: lift(memberships.transferOwnership, recoveryId),
                     grantOwner: lift(memberships.grantOwner, recoveryId),
