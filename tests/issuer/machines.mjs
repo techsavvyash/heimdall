@@ -26,7 +26,10 @@ export function machineCredentials({ api, grant, organizationId, project }, issu
     return { subject, keyId, privateKey };
   }
 
-  function signedAssertion(key, { subject = key.subject, kid = key.keyId } = {}) {
+  function signedAssertion(
+    key,
+    { subject = key.subject, kid = key.keyId, jti = randomUUID() } = {},
+  ) {
     const now = Math.floor(Date.now() / 1000);
     const header = b64json({ alg: "RS256", typ: "JWT", kid });
     const payload = b64json({
@@ -35,7 +38,7 @@ export function machineCredentials({ api, grant, organizationId, project }, issu
       aud: [issuer],
       iat: now,
       exp: now + 60,
-      jti: randomUUID(),
+      jti,
     });
     const input = `${header}.${payload}`;
     return `${input}.${sign("RSA-SHA256", Buffer.from(input), key.privateKey).toString("base64url")}`;

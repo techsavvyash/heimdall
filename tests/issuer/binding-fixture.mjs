@@ -34,7 +34,16 @@ export async function createBindingFixture(stack) {
   const logins = new WeakMap();
   const keys = new WeakMap();
 
-  async function verifyAccess({ kind, clientId, subject, source, proof, accessToken }) {
+  async function verifyAccess({
+    kind,
+    clientId,
+    subject,
+    source,
+    proof,
+    accessToken,
+    flowDigest,
+    keyId,
+  }) {
     const { payload } = fixture.verifiedJWT(accessToken, subject, audience);
     const status = await fixture.introspect(accessToken);
     const tokenAudience = [payload.aud].flat();
@@ -69,6 +78,8 @@ export async function createBindingFixture(stack) {
       active: true,
       expiresAt,
       source,
+      ...(flowDigest ? { flowDigest } : {}),
+      ...(keyId ? { keyId } : {}),
       proofId: createHash("sha256").update(proof).digest("hex"),
     });
   }
@@ -91,6 +102,7 @@ export async function createBindingFixture(stack) {
     const accessToken = body.access_token;
     const evidence = await verifyAccess({
       kind: "human",
+      ...(source === "authorization_code" ? { flowDigest: state.nonce } : {}),
       clientId: client.clientId,
       subject: user.id,
       source,
@@ -107,12 +119,12 @@ export async function createBindingFixture(stack) {
     return result;
   }
 
-  async function login(handle, clientId) {
+  async function login(handle, clientId, flowDigest) {
     const user = readHandle(humans, handle, "human");
     const client = clients.get(clientId);
     assert(client, "Unknown issuer fixture client");
     const session = await fixture.createSession(user);
-    const attempt = await fixture.authorize(client, session);
+    const attempt = await fixture.authorize(client, session, flowDigest);
     const { status, body } = await fixture.exchange(attempt, client);
     assert.equal(status, 200, "Issuer fixture code exchange failed");
     const { payload } = fixture.verifiedJWT(body.id_token, user.id, client.clientId);
@@ -120,7 +132,12 @@ export async function createBindingFixture(stack) {
       payload.nonce === attempt.nonce && payload.sid === session.sessionId,
       "Issuer fixture ID token did not match the login session",
     );
-    return humanLogin(body, { user, session, client }, "authorization_code", attempt.code);
+    return humanLogin(
+      body,
+      { user, session, client, nonce: payload.nonce },
+      "authorization_code",
+      attempt.code,
+    );
   }
 
   async function refresh(previous) {
@@ -144,15 +161,24 @@ export async function createBindingFixture(stack) {
     return handle;
   }
 
-  async function mint(handle) {
+  async function extraKey(handle) {
+    const previous = readHandle(keys, handle, "machine");
+    const key = await machines.addKey(previous.subject);
+    const second = Object.freeze({ subject: key.subject, keyId: key.keyId });
+    keys.set(second, key);
+    return second;
+  }
+  async function mint(handle, flowDigest) {
     const key = readHandle(keys, handle, "machine");
-    const assertion = machines.signedAssertion(key);
+    const assertion = machines.signedAssertion(key, { jti: flowDigest });
     const { status, body } = await machines.mint(assertion);
     assert.equal(status, 200, "Issuer fixture machine grant failed");
     assert(!body.refresh_token, "Issuer fixture machine grant returned a refresh token");
     const accessToken = body.access_token;
     const evidence = await verifyAccess({
       kind: "machine",
+      flowDigest,
+      keyId: key.keyId,
       // The machine subject identifies the credential issuer, independent of the application.
       clientId: key.subject,
       subject: key.subject,
@@ -177,6 +203,7 @@ export async function createBindingFixture(stack) {
     refresh,
     retireSession,
     machine,
+    extraKey,
     mint,
     deleteKey,
     introspect: (accessToken) => fixture.introspect(accessToken),
