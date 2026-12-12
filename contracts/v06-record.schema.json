@@ -1,0 +1,714 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://heimdall.dev/contracts/v0.6/record.schema.json",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/client"
+    },
+    {
+      "$ref": "#/$defs/sessionFamily"
+    },
+    {
+      "$ref": "#/$defs/credential"
+    },
+    {
+      "$ref": "#/$defs/independentExecution"
+    },
+    {
+      "$ref": "#/$defs/delegatedExecution"
+    },
+    {
+      "$ref": "#/$defs/instructedExecution"
+    },
+    {
+      "$ref": "#/$defs/membershipGeneration"
+    },
+    {
+      "$ref": "#/$defs/defaultPolicy"
+    },
+    {
+      "$ref": "#/$defs/workspacePolicy"
+    }
+  ],
+  "$defs": {
+    "token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "not": {
+        "pattern": "[^A-Za-z0-9_-]"
+      }
+    },
+    "issuer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "not": {
+        "pattern": "\u0000"
+      }
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "not": {
+        "pattern": "\u0000"
+      }
+    },
+    "digest": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "not": {
+        "pattern": "[^a-f0-9]"
+      }
+    },
+    "unsigned": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "positive": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "deploymentScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "[^A-Za-z0-9_-]"
+          }
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "[^A-Za-z0-9_-]"
+          }
+        }
+      },
+      "required": ["productId", "environment"]
+    },
+    "workspaceScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "[^A-Za-z0-9_-]"
+          }
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "[^A-Za-z0-9_-]"
+          }
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/token"
+        }
+      },
+      "required": ["productId", "environment", "workspaceId"]
+    },
+    "principalRef": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/humanRef"
+        },
+        {
+          "$ref": "#/$defs/agentRef"
+        }
+      ]
+    },
+    "clientRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "client"
+        },
+        "scope": {
+          "$ref": "#/$defs/deploymentScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        }
+      },
+      "required": ["formatVersion", "kind", "scope", "id"]
+    },
+    "agentRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "agent"
+        },
+        "scope": {
+          "$ref": "#/$defs/deploymentScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        }
+      },
+      "required": ["formatVersion", "kind", "scope", "id"]
+    },
+    "grantRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "grant"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        }
+      },
+      "required": ["formatVersion", "kind", "scope", "id"]
+    },
+    "instructionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "instruction"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        }
+      },
+      "required": ["formatVersion", "kind", "scope", "id"]
+    },
+    "familyGenerations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "$ref": "#/$defs/unsigned"
+        },
+        "client": {
+          "$ref": "#/$defs/unsigned"
+        },
+        "principal": {
+          "$ref": "#/$defs/unsigned"
+        },
+        "sessionFamily": {
+          "$ref": "#/$defs/unsigned"
+        }
+      },
+      "required": ["product", "client", "principal", "sessionFamily"]
+    },
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "client"
+        },
+        "scope": {
+          "$ref": "#/$defs/deploymentScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
+        },
+        "providerClientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$",
+          "not": {
+            "pattern": "[^A-Za-z0-9_@-]"
+          }
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "not": {
+            "pattern": "\u0000"
+          }
+        },
+        "state": {
+          "enum": ["active", "disabled"]
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "issuer",
+        "providerClientId",
+        "audience",
+        "state"
+      ]
+    },
+    "sessionFamily": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "session_family"
+        },
+        "scope": {
+          "$ref": "#/$defs/deploymentScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
+        },
+        "principal": {
+          "$ref": "#/$defs/humanRef"
+        },
+        "client": {
+          "$ref": "#/$defs/clientRef"
+        },
+        "authenticatedAt": {
+          "$ref": "#/$defs/unsigned"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/unsigned"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/unsigned"
+        },
+        "generations": {
+          "$ref": "#/$defs/familyGenerations"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "issuer",
+        "principal",
+        "client",
+        "authenticatedAt",
+        "startedAt",
+        "expiresAt",
+        "generations"
+      ]
+    },
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "credential"
+        },
+        "scope": {
+          "$ref": "#/$defs/deploymentScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "agent": {
+          "$ref": "#/$defs/agentRef"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
+        },
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "state": {
+          "enum": ["active", "revoked"]
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "agent",
+        "issuer",
+        "subject",
+        "state"
+      ]
+    },
+    "independentExecution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "execution"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "client": {
+          "$ref": "#/$defs/clientRef"
+        },
+        "executor": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "authority": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "bindingDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/positive"
+        },
+        "mode": {
+          "const": "independent"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "client",
+        "executor",
+        "authority",
+        "bindingDigest",
+        "expiresAt",
+        "mode"
+      ]
+    },
+    "delegatedExecution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "execution"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "client": {
+          "$ref": "#/$defs/clientRef"
+        },
+        "executor": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "authority": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "bindingDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/positive"
+        },
+        "mode": {
+          "const": "delegated"
+        },
+        "grant": {
+          "$ref": "#/$defs/grantRef"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "client",
+        "executor",
+        "authority",
+        "bindingDigest",
+        "expiresAt",
+        "mode",
+        "grant"
+      ]
+    },
+    "instructedExecution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "execution"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "client": {
+          "$ref": "#/$defs/clientRef"
+        },
+        "executor": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "authority": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "bindingDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/positive"
+        },
+        "mode": {
+          "const": "instructed"
+        },
+        "initiator": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "instruction": {
+          "$ref": "#/$defs/instructionRef"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "client",
+        "executor",
+        "authority",
+        "bindingDigest",
+        "expiresAt",
+        "mode",
+        "initiator",
+        "instruction"
+      ]
+    },
+    "membershipGeneration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "membership_generation"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "principal": {
+          "$ref": "#/$defs/principalRef"
+        },
+        "generation": {
+          "$ref": "#/$defs/positive"
+        },
+        "state": {
+          "enum": ["active", "removed"]
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "principal",
+        "generation",
+        "state"
+      ]
+    },
+    "defaultPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "policy"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/deploymentScope"
+            },
+            {
+              "$ref": "#/$defs/workspaceScope"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "modelId": {
+          "$ref": "#/$defs/token"
+        },
+        "manifestDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "modelDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "provenance": {
+          "const": "product_default"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "modelId",
+        "manifestDigest",
+        "modelDigest",
+        "provenance"
+      ]
+    },
+    "workspacePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "policy"
+        },
+        "scope": {
+          "$ref": "#/$defs/workspaceScope"
+        },
+        "id": {
+          "$ref": "#/$defs/token"
+        },
+        "revision": {
+          "$ref": "#/$defs/positive"
+        },
+        "modelId": {
+          "$ref": "#/$defs/token"
+        },
+        "manifestDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "modelDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "provenance": {
+          "const": "workspace_override"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "kind",
+        "scope",
+        "id",
+        "revision",
+        "modelId",
+        "manifestDigest",
+        "modelDigest",
+        "provenance"
+      ]
+    },
+    "humanRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "human"
+        },
+        "scope": {
+          "$ref": "#/$defs/deploymentScope"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32768,
+          "pattern": "^user:[A-Za-z0-9_-]+$",
+          "not": {
+            "pattern": "[^A-Za-z0-9_:-]"
+          }
+        }
+      },
+      "required": ["formatVersion", "kind", "scope", "id"]
+    }
+  }
+}

@@ -1,0 +1,1147 @@
+[
+  {
+    "name": "registered client",
+    "value": {
+      "formatVersion": 1,
+      "kind": "client",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "browser",
+      "revision": 2,
+      "issuer": "https://identity.example.test/Issuer",
+      "providerClientId": "123@project",
+      "audience": "app",
+      "state": "active"
+    },
+    "valid": true
+  },
+  {
+    "name": "disabled client",
+    "value": {
+      "formatVersion": 1,
+      "kind": "client",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "browser",
+      "revision": 2,
+      "issuer": "https://identity.example.test/Issuer",
+      "providerClientId": "123@project",
+      "audience": "app",
+      "state": "disabled"
+    },
+    "valid": true
+  },
+  {
+    "name": "human session family with safe integer endpoints",
+    "value": {
+      "formatVersion": 1,
+      "kind": "session_family",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "family_a",
+      "revision": 5,
+      "issuer": "https://identity.example.test/Issuer",
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "authenticatedAt": 0,
+      "startedAt": 1,
+      "expiresAt": 9007199254740991,
+      "generations": {
+        "product": 0,
+        "client": 1,
+        "principal": 2,
+        "sessionFamily": 9007199254740991
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "active agent credential",
+    "value": {
+      "formatVersion": 1,
+      "kind": "credential",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "credential_a",
+      "revision": 3,
+      "agent": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "issuer": "https://identity.example.test/Issuer",
+      "subject": "worker-credential-A",
+      "state": "active"
+    },
+    "valid": true
+  },
+  {
+    "name": "revoked agent credential",
+    "value": {
+      "formatVersion": 1,
+      "kind": "credential",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "credential_a",
+      "revision": 3,
+      "agent": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "issuer": "https://identity.example.test/Issuer",
+      "subject": "worker-credential-A",
+      "state": "revoked"
+    },
+    "valid": true
+  },
+  {
+    "name": "independent execution",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "independent"
+    },
+    "valid": true
+  },
+  {
+    "name": "delegated execution",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "delegated",
+      "grant": {
+        "formatVersion": 1,
+        "kind": "grant",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test",
+          "workspaceId": "north"
+        },
+        "id": "grant_a"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "instructed execution",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "instructed",
+      "initiator": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "instruction": {
+        "formatVersion": 1,
+        "kind": "instruction",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test",
+          "workspaceId": "north"
+        },
+        "id": "instruction_a"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "removed human membership generation",
+    "value": {
+      "formatVersion": 1,
+      "kind": "membership_generation",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "member_a",
+      "revision": 1,
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "generation": 9,
+      "state": "removed"
+    },
+    "valid": true
+  },
+  {
+    "name": "active agent membership generation",
+    "value": {
+      "formatVersion": 1,
+      "kind": "membership_generation",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "member_a",
+      "revision": 1,
+      "principal": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "generation": 9,
+      "state": "active"
+    },
+    "valid": true
+  },
+  {
+    "name": "workspace policy revision",
+    "value": {
+      "formatVersion": 1,
+      "kind": "policy",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "policy_a",
+      "revision": 9007199254740991,
+      "modelId": "model_a",
+      "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "provenance": "workspace_override"
+    },
+    "valid": true
+  },
+  {
+    "name": "product default policy revision",
+    "value": {
+      "formatVersion": 1,
+      "kind": "policy",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "policy_a",
+      "revision": 9007199254740991,
+      "modelId": "model_a",
+      "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "provenance": "product_default"
+    },
+    "valid": true
+  },
+  {
+    "name": "unknown record kind",
+    "value": {
+      "formatVersion": 1,
+      "kind": "unknown",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "browser",
+      "revision": 2,
+      "issuer": "https://identity.example.test/Issuer",
+      "providerClientId": "123@project",
+      "audience": "app",
+      "state": "active"
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown format version",
+    "value": {
+      "formatVersion": 2,
+      "kind": "client",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "browser",
+      "revision": 2,
+      "issuer": "https://identity.example.test/Issuer",
+      "providerClientId": "123@project",
+      "audience": "app",
+      "state": "active"
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown credential lifecycle",
+    "value": {
+      "formatVersion": 1,
+      "kind": "credential",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "credential_a",
+      "revision": 3,
+      "agent": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "issuer": "https://identity.example.test/Issuer",
+      "subject": "worker-credential-A",
+      "state": "deleted"
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown execution mode",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "operator"
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown nested format version",
+    "value": {
+      "formatVersion": 1,
+      "kind": "session_family",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "family_a",
+      "revision": 5,
+      "issuer": "https://identity.example.test/Issuer",
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "client": {
+        "formatVersion": 2,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "authenticatedAt": 0,
+      "startedAt": 1,
+      "expiresAt": 9007199254740991,
+      "generations": {
+        "product": 0,
+        "client": 1,
+        "principal": 2,
+        "sessionFamily": 9007199254740991
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unsupported reference kind",
+    "value": {
+      "formatVersion": 1,
+      "kind": "session_family",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "family_a",
+      "revision": 5,
+      "issuer": "https://identity.example.test/Issuer",
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "client": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "authenticatedAt": 0,
+      "startedAt": 1,
+      "expiresAt": 9007199254740991,
+      "generations": {
+        "product": 0,
+        "client": 1,
+        "principal": 2,
+        "sessionFamily": 9007199254740991
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "credential rejects raw private material",
+    "value": {
+      "formatVersion": 1,
+      "kind": "credential",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "credential_a",
+      "revision": 3,
+      "agent": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "issuer": "https://identity.example.test/Issuer",
+      "subject": "worker-credential-A",
+      "state": "active",
+      "privateKey": "synthetic"
+    },
+    "valid": false
+  },
+  {
+    "name": "unsafe policy revision",
+    "value": {
+      "formatVersion": 1,
+      "kind": "policy",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "policy_a",
+      "revision": 9007199254740992,
+      "modelId": "model_a",
+      "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "provenance": "workspace_override"
+    },
+    "valid": false
+  },
+  {
+    "name": "negative family barrier generation",
+    "value": {
+      "formatVersion": 1,
+      "kind": "session_family",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "family_a",
+      "revision": 5,
+      "issuer": "https://identity.example.test/Issuer",
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "authenticatedAt": 0,
+      "startedAt": 1,
+      "expiresAt": 9007199254740991,
+      "generations": {
+        "product": -1,
+        "client": 1,
+        "principal": 2,
+        "sessionFamily": 9007199254740991
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unsafe family barrier generation",
+    "value": {
+      "formatVersion": 1,
+      "kind": "session_family",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "family_a",
+      "revision": 5,
+      "issuer": "https://identity.example.test/Issuer",
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "authenticatedAt": 0,
+      "startedAt": 1,
+      "expiresAt": 9007199254740991,
+      "generations": {
+        "product": 9007199254740992,
+        "client": 1,
+        "principal": 2,
+        "sessionFamily": 9007199254740991
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "membership generation must be positive",
+    "value": {
+      "formatVersion": 1,
+      "kind": "membership_generation",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "member_a",
+      "revision": 1,
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "generation": 0,
+      "state": "removed"
+    },
+    "valid": false
+  },
+  {
+    "name": "non-integer execution deadline",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 0.5,
+      "mode": "independent"
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown policy source",
+    "value": {
+      "formatVersion": 1,
+      "kind": "policy",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "policy_a",
+      "revision": 9007199254740991,
+      "modelId": "model_a",
+      "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "provenance": "tenant_code"
+    },
+    "valid": false
+  },
+  {
+    "name": "workspace override requires its workspace",
+    "value": {
+      "formatVersion": 1,
+      "kind": "policy",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "policy_a",
+      "revision": 9007199254740991,
+      "modelId": "model_a",
+      "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "provenance": "workspace_override"
+    },
+    "valid": false
+  },
+  {
+    "name": "delegated execution requires a grant",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "delegated"
+    },
+    "valid": false
+  },
+  {
+    "name": "independent execution prohibits grant fallback",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "independent",
+      "grant": {
+        "formatVersion": 1,
+        "kind": "grant",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test",
+          "workspaceId": "north"
+        },
+        "id": "grant_a"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "instructed execution requires initiator",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "instructed",
+      "instruction": {
+        "formatVersion": 1,
+        "kind": "instruction",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test",
+          "workspaceId": "north"
+        },
+        "id": "instruction_a"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "client has no workspace",
+    "value": {
+      "formatVersion": 1,
+      "kind": "client",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "browser",
+      "revision": 2,
+      "issuer": "https://identity.example.test/Issuer",
+      "providerClientId": "123@project",
+      "audience": "app",
+      "state": "active"
+    },
+    "valid": false
+  },
+  {
+    "name": "grant requires workspace scope",
+    "value": {
+      "formatVersion": 1,
+      "kind": "execution",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "run_a",
+      "revision": 1,
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "executor": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "authority": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      },
+      "bindingDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expiresAt": 5678,
+      "mode": "delegated",
+      "grant": {
+        "formatVersion": 1,
+        "kind": "grant",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "grant_a"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "human family cannot use agent principal",
+    "value": {
+      "formatVersion": 1,
+      "kind": "session_family",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "family_a",
+      "revision": 5,
+      "issuer": "https://identity.example.test/Issuer",
+      "principal": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "browser"
+      },
+      "authenticatedAt": 0,
+      "startedAt": 1,
+      "expiresAt": 9007199254740991,
+      "generations": {
+        "product": 0,
+        "client": 1,
+        "principal": 2,
+        "sessionFamily": 9007199254740991
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "uppercase digest is noncanonical",
+    "value": {
+      "formatVersion": 1,
+      "kind": "policy",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "north"
+      },
+      "id": "policy_a",
+      "revision": 9007199254740991,
+      "modelId": "model_a",
+      "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelDigest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "provenance": "workspace_override"
+    },
+    "valid": false
+  },
+  {
+    "name": "colon in a local identifier is invalid",
+    "value": {
+      "formatVersion": 1,
+      "kind": "client",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "browser:prod",
+      "revision": 2,
+      "issuer": "https://identity.example.test/Issuer",
+      "providerClientId": "123@project",
+      "audience": "app",
+      "state": "active"
+    },
+    "valid": false
+  },
+  {
+    "name": "nul in credential subject is invalid",
+    "value": {
+      "formatVersion": 1,
+      "kind": "credential",
+      "scope": {
+        "productId": "ledger",
+        "environment": "test"
+      },
+      "id": "credential_a",
+      "revision": 3,
+      "agent": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      },
+      "issuer": "https://identity.example.test/Issuer",
+      "subject": "worker\u0000A",
+      "state": "active"
+    },
+    "valid": false
+  }
+]

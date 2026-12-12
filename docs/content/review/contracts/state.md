@@ -48,6 +48,23 @@ Each key below includes product and environment. Tenant-owned rows also include 
 
 Product data, invitation state, usage counters and integration credentials remain outside these records. Runtime session settings can come from a trusted product resolver. No second table of user profiles is required.
 
+## Portable record format
+
+[The v0.6 record schema](https://github.com/techsavvyash/heimdall/blob/codex/heimdall-v06/contracts/v06-record.schema.json) defines six record kinds. Each record has `formatVersion: 1`, a `kind`, a scope, an opaque ASCII ID and a positive revision. The format version belongs to this record family. PostgreSQL reader and writer protocol versions are separate.
+
+| Kind | Scope | Bound values |
+| --- | --- | --- |
+| `client` | Product and environment | Verified issuer, provider client ID, audience and lifecycle |
+| `session_family` | Product and environment | Exact issuer, human principal, registered client, authentication time, original start and absolute deadline. The snapshot carries product, client, principal and family barrier generations |
+| `credential` | Product and environment | Verified issuer and subject pair, logical agent and credential lifecycle. A deployment must bind a provider pair to at most one credential |
+| `execution` | Workspace | Client, executor, authority, binding digest and deadline. Delegated execution carries a grant. Instructed execution carries an initiator and instruction |
+| `membership_generation` | Workspace | Principal, positive generation and membership lifecycle |
+| `policy` | Product and environment, optionally a workspace | Pinned model ID, manifest and model SHA-256 digests, and product-default or workspace-override provenance |
+
+A reference has its own `formatVersion: 1`, kind, scope and ID. Client and principal references use the deployment scope. Grant and instruction references carry the execution's exact workspace. Human IDs reuse the canonical `user:` encoding byte for byte. An agent ID is an opaque local ID scoped to the deployment. Shape and identity encoding prove neither issuer trust nor current authority.
+
+Both SDKs decode bounded UTF-8 JSON with exact, case-sensitive field names and reject duplicate fields, unknown values and ill-formed Unicode. Whole numbers use canonical base-10 notation within the safe integer range. Revisions and membership generations start at one. Barrier generations start at zero. Timestamps here are Unix milliseconds. The family deadline must follow its original start. Refresh must preserve both. In independent and instructed mode, the executor supplies the authority. A delegated execution keeps the root grantor distinct from the executor. The record validator compares kind, scope, ID and revision against trusted operation context. A stale revision is `conflict`. Invalid payload or selection is `invalid_argument`. Unreadable authoritative storage is `unavailable`.
+
 ## Write and recovery sequence
 
 ```mermaid
