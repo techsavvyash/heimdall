@@ -13,9 +13,10 @@ import {
   createManagedPolicyEvaluator,
 } from "./managed-policy.js";
 import { captureResourceManagement, createManagedResources } from "./resource-runtime.js";
-import { HeimdallError } from "./errors.js";
+import { bounded } from "./cancellation.js";
+import { checkCancellation, HeimdallError } from "./errors.js";
 import type { Person } from "./execution/proof.js";
-import type { ResourceScope } from "./resources/types.js";
+import type { Incarnation, ResourceScope } from "./resources/types.js";
 
 export type ResourceConditions = Readonly<{
   /** Authoritative product facts. Never forward request bodies here. */
@@ -23,6 +24,36 @@ export type ResourceConditions = Readonly<{
   /** If supplied, the product lookup must still point to this exact incarnation. */
   incarnation?: string;
 }>;
+export type ResourceConditionsSource = (
+  record: Incarnation,
+  signal: AbortSignal,
+) => Promise<ResourceConditions>;
+
+const incarnationPattern = /^[A-Za-z0-9_-]{1,128}(?![\s\S])/;
+
+async function sourceConditions(
+  load: ResourceConditionsSource,
+  record: Incarnation,
+  signal: AbortSignal,
+) {
+  try {
+    const conditions = await bounded((s) => load(Object.freeze(record), s), signal);
+    checkCancellation(signal);
+    if (!conditions || typeof conditions !== "object" || Array.isArray(conditions))
+      throw new HeimdallError("unavailable");
+    const { incarnation, attributes } = conditions;
+    if (
+      incarnation !== undefined &&
+      (typeof incarnation !== "string" || !incarnationPattern.test(incarnation))
+    )
+      throw new HeimdallError("unavailable");
+    return { incarnation, attributes: captureAttributes(attributes) };
+  } catch {
+    checkCancellation(signal);
+    throw new HeimdallError("unavailable");
+  }
+}
+
 type Manifest = Parameters<typeof captureResourceManagement>[1];
 type Artifact = Parameters<typeof captureResourceManagement>[2];
 
@@ -137,15 +168,15 @@ export async function createResourceAccess(
     signal: AbortSignal,
     parent?: string,
     guardPrerequisite = false,
+    loadConditions?: ResourceConditionsSource,
   ) {
     const { workspaceId, type, id } = ref;
     const digest = evaluator.digest(type, permission);
-    if (!digest || !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(id))
-      throw new HeimdallError("invalid_argument");
+    if (!digest || !incarnationPattern.test(id)) throw new HeimdallError("invalid_argument");
     const { incarnation: expected } = conditions;
     if (
       expected !== undefined &&
-      (typeof expected !== "string" || !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(expected))
+      (typeof expected !== "string" || !incarnationPattern.test(expected))
     )
       throw new HeimdallError("invalid_argument");
     const attributes = captureAttributes(conditions.attributes);
@@ -159,13 +190,14 @@ export async function createResourceAccess(
       async (operation) => {
         if (!(await allows(workspaceId, operation))) return false;
         const { identity } = auth.verifiedActors(actor);
+        if (!auth.allowsTarget(actor, { permission, resourceType: type })) return false;
         const incarnation = await management.lookup(
           Object.freeze({ workspaceId, type, id }),
           operation,
         );
         if (incarnation === null || (expected !== undefined && expected !== incarnation))
           return false;
-        if (typeof incarnation !== "string" || !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(incarnation))
+        if (typeof incarnation !== "string" || !incarnationPattern.test(incarnation))
           throw new HeimdallError("unavailable");
         if (
           !(await auth.admitTarget(
@@ -176,13 +208,22 @@ export async function createResourceAccess(
           ))
         )
           return false;
+        const supplied = loadConditions
+          ? await sourceConditions(
+              loadConditions,
+              { workspaceId, type, id, incarnation },
+              operation,
+            )
+          : undefined;
+        if (supplied?.incarnation !== undefined && supplied.incarnation !== incarnation)
+          return false;
         const decision = await evaluator.evaluate(
           workspaceId,
           type,
           { id, incarnation },
           permission,
           subjects(identity),
-          attributes,
+          supplied?.attributes ?? attributes,
           operation,
         );
         if (!decision.allowed || decision.incarnation !== incarnation) return false;
