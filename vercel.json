@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "installCommand": "corepack pnpm install --frozen-lockfile",
-  "buildCommand": "corepack pnpm run docs:build",
+  "buildCommand": "corepack enable --install-directory node_modules/.bin pnpm && corepack pnpm run docs:build",
   "outputDirectory": "docs/public",
   "cleanUrls": true
 }
