@@ -107,6 +107,19 @@ func TestMembershipGenerationUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec("UPDATE heimdall_v06.schema_metadata SET state='staged' WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpgradeManagedMembershipGenerations(ctx, db, source); !errors.Is(err, contract.ErrUnavailable) {
+		t.Fatalf("staged foundation was accepted: %v", err)
+	}
+	var installed bool
+	if err := db.QueryRow("SELECT to_regclass('heimdall_managed.membership_generations') IS NOT NULL").Scan(&installed); err != nil || installed {
+		t.Fatalf("failed precondition changed the database: installed=%t, %v", installed, err)
+	}
+	if _, err := db.Exec("UPDATE heimdall_v06.schema_metadata SET state='ready' WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := UpgradeManagedMembershipGenerations(ctx, db, source); err != nil {
 			t.Fatal(err)
@@ -141,6 +154,9 @@ func TestMembershipGenerationUpgrade(t *testing.T) {
 	})
 	if got, err := ReadMembershipGeneration(ctx, db, pendingScope, ownerPrincipal); got != 0 || !errors.Is(err, contract.ErrUnavailable) {
 		t.Fatalf("incomplete installation was admitted: %d, %v", got, err)
+	}
+	if err := UpgradeManagedMembershipGenerations(ctx, db, source); !errors.Is(err, contract.ErrUnavailable) {
+		t.Fatalf("retry accepted an incomplete installation: %v", err)
 	}
 	if _, err := w.Get(ctx, pendingScope.WorkspaceID); !errors.Is(err, contract.ErrUnavailable) {
 		t.Fatalf("legacy managed reads skipped the protocol 6 gate: %v", err)

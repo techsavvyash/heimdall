@@ -188,14 +188,31 @@ tables. It does not delete application data or run migrations from the SDK.
 
 Managed migration `0004.sql` opts an activated v0.6 application database into
 managed database version 4, reader protocol 6 and writer protocol 6. The earlier
-managed migration bytes and the identity-only v0.6 profile remain available.
-Drain incompatible managed processes and external graph writers, review any
-unfinished operations against the existing quiescence rules, and verify the
-v0.6 and managed v3 ledgers before applying the upgrade. The internal Go
-`UpgradeManagedMembershipGenerations` helper validates the checksum and both
-source protocols, acquires the exclusive deployment lock, and installs the SQL,
-ledger row and managed protocol markers in one transaction. This migration has
-no general-purpose CLI mode or automatic SDK initialization.
+managed migration bytes and the identity-only v0.6 profile remain available. The
+same offline deployment command prepares PostgreSQL for TypeScript and Go.
+
+1. Verify the backup, the active v0.6 foundation and bound runtime readiness, the
+   managed version 3 ledger, and the pinned OpenFGA model. A staged foundation
+   cannot run this upgrade.
+2. Drain incompatible managed readers and writers, directory workers and external
+   graph writers. Review unfinished operations and preserve each existing gate
+   until its normal recovery criteria are met.
+3. Set `HEIMDALL_MIGRATION_DATABASE_URL` to the application database using a
+   deployment role with the schema and table privileges to install the migration.
+   From `sdk/go` run the following command.
+
+```sh
+go run ./cmd/heimdall-migrate --upgrade-managed-generations --writers-drained \
+  --sql ../../contracts/persistence/managed/0004.sql
+```
+
+The runner verifies the pinned checksum, acquires the exclusive deployment lock,
+and checks both source protocols. It applies the backfill, triggers, ledger row
+and managed protocol markers in one primary transaction. It verifies target
+readiness before commit. After a lost commit response, rerun the exact command
+with the same SQL and database while writers are still drained. The rerun verifies
+the installed schema and foundation before reporting success. An incomplete or
+incompatible target remains unavailable. SDK constructors never migrate storage.
 
 Backfill starts at generation one only where completed journal history and a
 corresponding candidate support membership. Candidate-only identities, ambiguous
@@ -211,12 +228,22 @@ directory denial can activate a new lifetime only in a workspace with a confirme
 operation linked to that approved reactivation revision. Workspace retirement
 revokes every lifetime in that workspace.
 
-The generation reader needs the existing managed and bound runtime readiness
-grants, plus SELECT on `heimdall_managed.membership_generations` and
-`heimdall.identity_denials`. The runtime role needs no direct mutation access to
-generation rows. The migration-owned triggers use narrowly scoped, schema-qualified
-queries. Preserve their ownership and default trigger execution mode. Verify both
-SDKs using the intended runtime roles before enabling generation-dependent access.
+Before starting protocol 6 runtimes, grant the dedicated runtime role SELECT on
+the generation table. Retain its existing managed and bound runtime grants,
+including SELECT on `heimdall.identity_denials` and EXECUTE on the v0.6 readiness
+functions. For a runtime role named `heimdall_runtime`, the additional grant is
+
+```sql
+GRANT SELECT ON heimdall_managed.membership_generations TO heimdall_runtime;
+```
+
+Generation writes run through migration-owned triggers on the scoped managed
+journal and identity-denial tables. The runtime role needs no direct generation
+mutation privileges or access to execute those trigger functions. Preserve the
+trigger owner’s table privileges, including access to the directory enrollment
+and deactivation tables where SCIM is enabled. Preserve default trigger execution
+mode. Verify both SDKs using the intended runtime roles before restoring traffic.
+Only protocol 6 managed readers and writers can serve this database after activation.
 The read port supplies current primary membership state for authorization, which
 also requires the pinned OpenFGA check and durable decision audit.
 
