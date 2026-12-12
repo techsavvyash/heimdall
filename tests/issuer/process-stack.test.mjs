@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { issuerEnvironment, issuerImages } from "./lifecycle.mjs";
 import { withProcessIssuer } from "./process-stack.mjs";
 
@@ -44,4 +48,59 @@ test("a canceled run never enters its callback", async () => {
     }),
     (error) => error === reason,
   );
+});
+
+test("qualification runs both private probes in order and stops on failure", async (t) => {
+  const dockerfile = await readFile(new URL("Dockerfile", import.meta.url), "utf8");
+  const entry = dockerfile.split("COPY <<'NODE' /app/qualification.mjs\n")[1]?.split("\nNODE\n")[0];
+  assert(entry, "Expected an embedded qualification entrypoint");
+
+  const dir = await mkdtemp(join(tmpdir(), "heimdall-qualification-entry-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const entryPath = join(dir, "qualification.mjs");
+  await writeFile(entryPath, entry);
+  await mkdir(join(dir, "tests", "issuer"), { recursive: true });
+  await mkdir(join(dir, "tests", "bindings"), { recursive: true });
+  const issuer = join(dir, "tests", "issuer", "probe.mjs");
+  const binding = join(dir, "tests", "bindings", "probe.mjs");
+  const check = `
+    import assert from "node:assert/strict";
+    assert.deepEqual(process.argv.slice(2), ["--process"]);
+    assert.equal(process.env.HEIMDALL_BINDING_DATABASE_URL, undefined);
+    console.error("private diagnostic");
+  `;
+  await writeFile(issuer, check + 'console.log("issuer");');
+  await writeFile(binding, check + 'console.log("binding");');
+  const execute = () =>
+    promisify(execFile)(process.execPath, [entryPath], {
+      cwd: dir,
+      env: { HEIMDALL_BINDING_DATABASE_URL: "fixture-canary" },
+      timeout: 5000,
+    });
+
+  const result = await execute();
+  assert.equal(result.stdout, "issuer\nbinding\n");
+  assert.equal(result.stderr, "");
+
+  await writeFile(issuer, check + 'console.log("issuer"); process.exitCode = 1;');
+  await assert.rejects(execute(), (failure) => {
+    assert.equal(failure.code, 1);
+    assert.equal(failure.stdout, "issuer\n");
+    assert.equal(failure.stderr, "The issuer qualification did not complete successfully.\n");
+    return true;
+  });
+
+  await writeFile(issuer, check + 'console.log("issuer");');
+  await writeFile(
+    binding,
+    check +
+      'console.error("Binding qualification failed ts issue result category");' +
+      'console.error("Binding qualification failed private diagnostic"); process.exitCode = 1;',
+  );
+  await assert.rejects(execute(), (failure) => {
+    assert.equal(failure.code, 1);
+    assert.equal(failure.stdout, "issuer\n");
+    assert.equal(failure.stderr, "Binding qualification failed ts issue result category\n");
+    return true;
+  });
 });
