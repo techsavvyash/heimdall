@@ -417,6 +417,7 @@ describe("shared enrollment decisions", () => {
         subject,
         state: name === "scim-inactive" ? "inactive" : "active",
         ...(name === "scim-unmapped" ? {} : { externalId: "scim-user" }),
+        ...(name === "scim-missing-activation" ? {} : { activationId: "approved-1" }),
       }),
     };
     const decide = () =>
@@ -429,6 +430,13 @@ describe("shared enrollment decisions", () => {
     expect(result?.kind).toBe(outcome === "eligible" ? mode : undefined);
     expect(result && result.kind !== "public" ? result.roles : []).toEqual(roles);
     expect(await decide()).toEqual(decision);
+    const timed = result?.kind === "invitation-only" || result?.kind === "verified-domain";
+    expect(result && "validUntil" in result ? result.validUntil : undefined).toBe(
+      timed ? started + 1000 : undefined,
+    );
+    expect(result && "activationId" in result ? result.activationId : undefined).toBe(
+      result?.kind === "scim-only" ? "approved-1" : undefined,
+    );
   });
 });
 

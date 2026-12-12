@@ -449,12 +449,14 @@ func TestSharedEnrollments(t *testing.T) {
 					return i, nil
 				},
 				ReadDirectory: func(_ context.Context, _ PolicyScope, _, _ string) (DirectoryObservation, error) {
-					d := DirectoryObservation{issuer, organization, subject, "active", "scim-user"}
+					d := DirectoryObservation{Issuer: issuer, OrganizationID: organization, Subject: subject, State: "active", ExternalID: "scim-user", ActivationID: "approved-1"}
 					switch vector.Name {
 					case "scim-other-organization":
 						d.OrganizationID = "other"
 					case "scim-inactive":
 						d.State = "inactive"
+					case "scim-missing-activation":
+						d.ActivationID = ""
 					case "scim-unmapped":
 						d.ExternalID = ""
 					}
@@ -476,6 +478,15 @@ func TestSharedEnrollments(t *testing.T) {
 			}
 			if plan != nil && (plan.Kind != vector.Mode || strings.Join(plan.Roles, ",") != strings.Join(vector.Roles, ",")) {
 				t.Fatalf("unexpected grant rule: %#v", plan)
+			}
+			if plan != nil && plan.Kind == "invitation-only" && plan.ValidUntil != started+1000 {
+				t.Fatal("lost invitation expiry")
+			}
+			if plan != nil && plan.Kind == "verified-domain" && plan.ValidUntil != started+1000 {
+				t.Fatal("lost verification expiry")
+			}
+			if plan != nil && plan.Kind == "scim-only" && plan.ActivationID != "approved-1" {
+				t.Fatal("lost directory activation")
 			}
 			replayed, replayErr := decide()
 			if !reflect.DeepEqual(plan, replayed) || !errors.Is(err, replayErr) {

@@ -3,7 +3,8 @@ import { bounded } from "../cancellation.js";
 import { encodeIdentity } from "../identity-encoding.js";
 import { checkCancellation, HeimdallError } from "../errors.js";
 import type { SessionRuntime } from "../sessions-v06/runtime.js";
-import { normalizePolicy } from "../sign-in/enrollment.js";
+import { EnrollmentOperation } from "../managed-memberships.js";
+import { digest, normalizePolicy } from "../sign-in/enrollment.js";
 import { SignIn } from "../sign-in/flow.js";
 import { PostgresSignInStore } from "../sign-in/postgres.js";
 import type { Completion } from "../sign-in/types.js";
@@ -87,6 +88,41 @@ async function complete(
   const { issuer, subject } = input.evidence;
   const recipient = Object.freeze({ issuer, subject });
   const grant = input.admission?.kind === "public" ? undefined : input.admission;
+  const validUntil = Math.min(
+    input.flowExpiresAt,
+    input.evidence.expiresAt,
+    grant && "validUntil" in grant ? grant.validUntil : Number.POSITIVE_INFINITY,
+  );
+  const current = async (s: AbortSignal) => {
+    if (grant?.kind === "scim-only") {
+      if (!options.readDirectory) throw new HeimdallError("unavailable");
+      const entry = await bounded(
+        (operation) =>
+          options.readDirectory!(
+            Object.freeze({ ...input.scope }),
+            grant.organizationId,
+            subject,
+            operation,
+          ),
+        s,
+      );
+      if (
+        entry?.state !== "active" ||
+        entry.organizationId !== grant.organizationId ||
+        entry.issuer !== issuer ||
+        entry.subject !== subject ||
+        entry.activationId !== grant.activationId ||
+        !entry.externalId ||
+        digest(entry.externalId) !== grant.externalIdDigest
+      )
+        return false;
+    }
+    const policy = await currentPolicy(ports, options, input.scope, s);
+    return (
+      normalizePolicy(policy, workspaceId).stamp === input.policyStamp && Date.now() < validUntil
+    );
+  };
+  if (Date.now() >= validUntil) throw refused();
   let sponsor: SessionIdentity | null = null;
   if (grant) {
     if (
@@ -105,13 +141,7 @@ async function complete(
     if (!sponsor || sponsor.issuer !== issuer || sponsor.subject === subject) throw refused();
     sponsor = Object.freeze({ issuer: sponsor.issuer, subject: sponsor.subject });
     encodeIdentity(sponsor.issuer, sponsor.subject);
-    const policy = await currentPolicy(ports, options, input.scope, signal);
-    if (
-      policy.revision !== grant.policyRevision ||
-      policy.enrollment.kind !== grant.kind ||
-      normalizePolicy(policy, workspaceId).stamp !== input.policyStamp
-    )
-      throw refused();
+    if (!(await current(signal))) throw refused();
   }
   const issued = await runtime.issue(
     clientId,
@@ -142,7 +172,7 @@ async function complete(
           actor,
           sponsor,
           { target: recipient, roles: [...grant.roles], idempotencyKey: grant.idempotencyKey },
-          { signal },
+          new EnrollmentOperation(signal, validUntil, current),
         );
       if (result.status !== "confirmed")
         throw new HeimdallError("outcome_unknown", result.operationId);

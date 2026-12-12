@@ -55,6 +55,7 @@ func evaluateEnrollment[T any](ctx context.Context, deps Dependencies[T], scope 
 				return nil, contract.ErrForbidden
 			}
 		}
+		plan.ValidUntil = invite.ExpiresAt
 		plan.InvitationID = invite.InvitationID
 		plan.Roles = slices.Clone(invite.Roles)
 		slices.Sort(plan.Roles)
@@ -63,6 +64,7 @@ func evaluateEnrollment[T any](ctx context.Context, deps Dependencies[T], scope 
 		domain := emailDomain(access.VerifiedEmail)
 		for _, mapping := range e.Domains {
 			if mapping.Domain == domain && mapping.VerifiedUntil > now() {
+				plan.ValidUntil = mapping.VerifiedUntil
 				plan.Roles, plan.RuleID, plan.IdempotencyKey = []string{mapping.Role}, mapping.RuleID, key(mapping.RuleID)
 				return plan, nil
 			}
@@ -89,8 +91,12 @@ func evaluateEnrollment[T any](ctx context.Context, deps Dependencies[T], scope 
 		if scope.Intent != Enroll {
 			return nil, nil
 		}
-		plan.OrganizationID, plan.RuleID, plan.Roles, plan.IdempotencyKey =
-			e.OrganizationID, e.RuleID, e.Roles, key(e.RuleID)
+		if !identifier(directory.ActivationID, 128) {
+			return nil, contract.ErrForbidden
+		}
+		plan.ActivationID = directory.ActivationID
+		plan.ExternalIDDigest = digest([]byte(directory.ExternalID))
+		plan.OrganizationID, plan.RuleID, plan.Roles, plan.IdempotencyKey = e.OrganizationID, e.RuleID, e.Roles, key(strings.Join([]string{e.OrganizationID, e.RuleID, directory.ActivationID, plan.ExternalIDDigest}, "\x00"))
 	default:
 		return nil, contract.ErrUnavailable
 	}
