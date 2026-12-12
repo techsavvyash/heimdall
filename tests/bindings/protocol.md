@@ -21,3 +21,9 @@ These are internal calls from the trusted authentication adapter. No product or 
 | `{op:"revoke",actor,operationId,targetType,targetId}`                                                            | actor, operationId, targetType and targetId. Type is family, execution, client, credential, agent, human or product. For human convert the raw subject targetId to its canonical human principal. Only product may use the literal * and must use that value | `{revision,replayed}`       |
 
 A family result contains `{familyId,kind,principal,revision,issuedAt,expiresAt,credentialId?,executionId?}`. The human principal is the existing identity encoding. The agent principal is its scoped logical ID. No authorization is granted by the existence of a binding. A secret or verification mismatch is unauthenticated. Malformed management orders and unsupported commands are invalid_argument.
+
+## Concurrent requests
+
+A revocation uses the primary database epoch lock shared with issue and refresh. An execution ID is single-use. An authorized cancellation of an active, pending machine flow leaves a permanent cutoff before a family exists. Reissuing with the same execution ID fails even with a new assertion. An independently authorized run needs its own ID. An unknown ID returns `unauthenticated`. A retry with the original operation key returns its durable receipt.
+
+The qualification driver deliberately holds the slot table until it observes the rotation waiting on that lock and the old-key issuance waiting behind the rotation. It then releases the lock and verifies that only the rotation succeeds. A separate blocked read and write must both terminate at PostgreSQL before the client deadline. The receipt trigger simulates unavailable audit storage. The reference store runs in a fresh, disposable database. Activation on a persistent database still requires the release migration and reader checks.
