@@ -1,123 +1,31 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { withDatabase } from "../bindings/lab.mjs";
+import {
+  activateFoundation,
+  checkFoundation,
+  grantMembershipGenerations,
+  installBaseline,
+  inTransaction,
+  stageFoundation,
+  withMigrations,
+} from "../../deploy/local/database.mjs";
 
-const execute = promisify(execFile);
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const persistence = join(root, "contracts/persistence");
-const foundationChecksum = "ef6d6f07c2541055a12cfe9231133a4d549035a776ef06dc5802878e17c55904";
-const readiness = "SELECT heimdall_v06.ready($1, 6, 6) AS ready";
 
-async function installBaseline(adminURL, generations = false, extensions = false) {
-  const temporary = await mkdtemp(join(tmpdir(), "heimdall-identity-migrate-"));
-  try {
-    // A process-mode image can package this same CLI and the shared SQL.
-    const packaged = process.env.HEIMDALL_TEST_IDENTITY_MIGRATE;
-    const binary = packaged ?? join(temporary, "heimdall-migrate");
-    if (!packaged) {
-      await execute(
-        "go",
-        ["build", "-mod=readonly", "-trimpath", "-o", binary, "./cmd/heimdall-migrate"],
-        {
-          cwd: join(root, "sdk/go"),
-          timeout: 120_000,
-        },
-      ).catch(() => {
-        throw new Error("Identity lab could not build the migration CLI");
-      });
-    }
-    const session = join(persistence, "session");
-    const managed = join(persistence, "managed");
-    const drained = ["--writers-drained"];
-    const directory = [...drained, "--sql-directory", session];
-    const commands = generations
-      ? [["--upgrade-managed-generations", ...drained, "--sql", join(managed, "0004.sql")]]
-      : [
-          ["--initialize-session-schema", "--sql", join(session, "0001.sql")],
-          ["--initialize-managed-schema", "--sql", join(managed, "0001.sql")],
-          ["--upgrade-managed-ownership", ...drained, "--sql", join(managed, "0002.sql")],
-          ["--upgrade-managed-retirement", ...drained, "--sql", join(managed, "0003.sql")],
-          ["--prepare-audit-upgrade", ...directory],
-          ["--backfill-audit-upgrade", ...drained],
-          ["--activate-audit-upgrade", ...drained],
-          [
-            "--prepare-capacity-upgrade",
-            ...directory,
-            "--capacity-events",
-            "10000",
-            "--capacity-bytes",
-            // Every pending decision reserves two 1.5 MB records. Budget for
-            // a full 256-action snapshot plus its parent and existing history.
-            "1000000000",
-            "--capacity-deliveries",
-            "32000",
-          ],
-          ["--backfill-capacity-upgrade", ...drained],
-          ["--backfill-capacity-upgrade", ...drained],
-          ["--activate-capacity-upgrade", ...drained],
-          [
-            "--prepare-retention-upgrade",
-            ...directory,
-            // The four pairings share an append-only decision and event history.
-            "--retention-rows",
-            "18000",
-            "--retention-bytes",
-            "147456000",
-          ],
-          ["--backfill-retention-upgrade", ...drained],
-          ["--backfill-retention-upgrade", ...drained],
-          ["--activate-retention-upgrade", ...drained],
-          ["--prepare-hold-release-upgrade", ...directory],
-          ["--activate-hold-release-upgrade", ...drained],
-          ["--install-retirement-index", ...directory],
-          ["--status", "managed-v5"],
-        ];
-    if (extensions)
-      for (const feature of ["rolepolicy", "resources"]) {
-        commands.push(
-          [
-            "--initialize-" + feature + "-schema",
-            ...drained,
-            "--sql",
-            join(persistence, feature, "0001.sql"),
-          ],
-          ["--status", feature],
-        );
-      }
-    for (const args of commands) {
-      await execute(binary, args, {
-        env: { ...process.env, HEIMDALL_MIGRATION_DATABASE_URL: adminURL },
-        timeout: 45_000,
-      }).catch(() => {
-        throw new Error("Identity lab baseline migration failed at " + args[0]);
-      });
-    }
-  } finally {
-    await rm(temporary, { recursive: true, force: true });
-  }
+function installLabBaseline(databaseURL, generations = false, extensions = false) {
+  return withMigrations(
+    (migrate) => installBaseline(migrate, databaseURL, { generations, extensions }),
+    { binary: process.env.HEIMDALL_TEST_IDENTITY_MIGRATE },
+  );
 }
 
-async function transact(databaseURL, run) {
-  return withDatabase(databaseURL, async (pool) => {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const result = await run(client);
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-  });
+function transact(databaseURL, run) {
+  return withDatabase(databaseURL, (pool) => inTransaction(pool, run));
 }
 
 function validateScope({ productId, environment, modelId, storeId, modelHash, manifestVersion }) {
@@ -141,79 +49,10 @@ function validateScope({ productId, environment, modelId, storeId, modelHash, ma
   );
 }
 
-function baselineGrants(writer) {
-  return `
-    GRANT USAGE ON SCHEMA heimdall, heimdall_capacity, heimdall_retention, heimdall_managed,
-      heimdall_v06 TO ${writer};
-    GRANT SELECT ON heimdall.schema_metadata, heimdall.migrations, heimdall.records,
-      heimdall.identity_denials, heimdall.audit_events, heimdall.audit_deliveries,
-      heimdall.audit_decisions TO ${writer};
-    GRANT DELETE ON heimdall.records TO ${writer};
-    GRANT INSERT, UPDATE ON heimdall.identity_denials, heimdall.audit_decisions TO ${writer};
-    GRANT INSERT ON heimdall.audit_events, heimdall.audit_deliveries TO ${writer};
-
-    GRANT SELECT ON heimdall_capacity.policy, heimdall_capacity.upgrade, heimdall_capacity.backfill,
-      heimdall_capacity.event_charges, heimdall_capacity.reservations TO ${writer};
-    GRANT INSERT ON heimdall_capacity.event_charges TO ${writer};
-    GRANT INSERT, UPDATE ON heimdall_capacity.reservations TO ${writer};
-    GRANT UPDATE(used_events, used_bytes, used_deliveries, reserved_events, reserved_bytes,
-      reserved_deliveries) ON heimdall_capacity.policy TO ${writer};
-    GRANT SELECT ON heimdall_retention.capacity, heimdall_retention.upgrade,
-      heimdall_retention.backfill, heimdall_retention.event_identities,
-      heimdall_retention.decision_identities, heimdall_retention.hold_release_capacity,
-      heimdall_retention.hold_release_reservations, heimdall_retention.retirements,
-      heimdall_retention.event_holds TO ${writer};
-    GRANT INSERT, UPDATE ON heimdall_retention.event_identities,
-      heimdall_retention.decision_identities TO ${writer};
-    GRANT UPDATE(used_rows, reserved_rows) ON heimdall_retention.capacity TO ${writer};
-
-    GRANT SELECT ON heimdall_managed.schema_metadata, heimdall_managed.migrations,
-      heimdall_managed.workspaces, heimdall_managed.operations,
-      heimdall_managed.membership_candidates TO ${writer};
-    GRANT INSERT, UPDATE ON heimdall_managed.workspaces, heimdall_managed.operations,
-      heimdall_managed.membership_candidates TO ${writer};
-    GRANT DELETE ON heimdall_managed.membership_candidates TO ${writer};
-    GRANT USAGE ON SEQUENCE heimdall_managed.revision_seq,
-      heimdall_managed.candidate_position_seq TO ${writer};
-
-    GRANT SELECT ON heimdall_v06.schema_metadata, heimdall_v06.migrations TO ${writer};
-    GRANT EXECUTE ON FUNCTION heimdall_v06.ready(text, integer, integer),
-      heimdall_v06.source_history_matches() TO ${writer};
-  `;
-}
-
-function identityGrants(writer) {
-  return `
-    GRANT USAGE ON SCHEMA heimdall_bindings, heimdall_sign_in TO ${writer};
-    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA heimdall_bindings TO ${writer};
-    GRANT SELECT ON ALL TABLES IN SCHEMA heimdall_bindings TO ${writer};
-    GRANT INSERT ON heimdall_bindings.barriers, heimdall_bindings.proofs,
-      heimdall_bindings.receipts, heimdall_bindings.session_events, heimdall_bindings.flows TO ${writer};
-    GRANT INSERT, UPDATE ON heimdall_bindings.epochs, heimdall_bindings.families,
-      heimdall_bindings.slots, heimdall_bindings.session_records,
-      heimdall_bindings.session_workspace_activity, heimdall_bindings.session_workspace_rules
-      TO ${writer};
-    GRANT UPDATE ON heimdall_bindings.barriers TO ${writer};
-    GRANT INSERT, UPDATE ON heimdall_bindings.refresh_cleanup TO ${writer};
-    GRANT INSERT, DELETE ON heimdall_bindings.refresh_successors TO ${writer};
-    GRANT DELETE ON heimdall_bindings.flows, heimdall_bindings.session_records TO ${writer};
-    GRANT EXECUTE ON FUNCTION heimdall_sign_in.apply(jsonb) TO ${writer};
-  `;
-}
-
 // Local qualification only. The test scope is created through real SDK operations.
 // The scoped writer uses the runtime grants and cannot advance either migration ledger.
 export async function prepareDatabase(databaseURL, scope) {
   validateScope(scope);
-  const catalog = JSON.parse(await readFile(join(persistence, "v06/catalog.json"), "utf8"));
-  assert.deepEqual(catalog, {
-    formatVersion: 1,
-    baseline: { release: "sdk/go/v0.5.0", databaseVersion: 5 },
-    migrations: [{ version: 1, path: "0001.sql", checksum: foundationChecksum }],
-  });
-  const foundation = await readFile(join(persistence, "v06/0001.sql"));
-  assert.equal(createHash("sha256").update(foundation).digest("hex"), foundationChecksum);
-
   const name = "heimdall_identity_" + randomBytes(12).toString("hex");
   const writer = name + "_writer";
   const password = randomBytes(24).toString("hex");
@@ -261,18 +100,9 @@ export async function prepareDatabase(databaseURL, scope) {
         GRANT CONNECT ON DATABASE ${name} TO ${writer};
       `);
     });
-    await installBaseline(adminURL);
-    await transact(adminURL, async (client) => {
-      await client.query(foundation.toString("utf8"));
-      await client.query("INSERT INTO heimdall_v06.migrations VALUES (1, $1)", [
-        foundationChecksum,
-      ]);
-      await client.query(baselineGrants(writer));
-    });
-    await withDatabase(writerURL, async (pool) => {
-      const { rows } = await pool.query(readiness, [foundationChecksum]);
-      assert.equal(rows[0]?.ready, false, "Staged identity storage admitted a writer");
-    });
+    await installLabBaseline(adminURL);
+    await withDatabase(adminURL, (pool) => stageFoundation(pool, writer));
+    await withDatabase(writerURL, (pool) => checkFoundation(pool, false));
   } catch (error) {
     await close();
     throw error;
@@ -326,34 +156,12 @@ export async function prepareDatabase(databaseURL, scope) {
     },
     async activate() {
       assert(createdDatabase && !activated, "Identity lab activation requires a staged database");
-      const artifacts = await Promise.all(
-        ["bindings/0001.sql", "bindings/0002.sql", "bindings/0003.sql", "sign-in/0001.sql"].map(
-          (artifact) => readFile(join(persistence, artifact), "utf8"),
-        ),
-      );
-      // Disposable cutover markers. Production deployment must independently
-      // drain incompatible processes, retire admission and verify the affected scopes.
-      await transact(adminURL, async (client) => {
-        await client.query("SELECT pg_advisory_xact_lock(74162401)");
-        for (const artifact of artifacts) await client.query(artifact);
-        await client.query(identityGrants(writer));
-        await client.query(
-          `UPDATE heimdall.schema_metadata
-           SET database_version=6, reader_min=6, reader_max=6, writer_min=6, writer_max=6
-           WHERE singleton AND state='ready' AND database_version=5`,
-        );
-        await client.query("INSERT INTO heimdall.migrations(version, checksum) VALUES (6, $1)", [
-          foundationChecksum,
-        ]);
-        await client.query("UPDATE heimdall_v06.schema_metadata SET state='ready' WHERE singleton");
-        const { rows } = await client.query(readiness, [foundationChecksum]);
-        assert.equal(rows[0]?.ready, true, "Identity lab could not publish the protocol marker");
-      });
+      await withDatabase(adminURL, (pool) => activateFoundation(pool, writer));
       activated = true;
     },
     async activatePolicies() {
       assert(activated, "A bound session database is required");
-      await installBaseline(adminURL, true, true);
+      await installLabBaseline(adminURL, true, true);
       await transact(adminURL, async (client) => {
         await client.query(`
          GRANT USAGE ON SCHEMA heimdall_resources,heimdall_rolepolicy TO ${writer};
@@ -367,8 +175,8 @@ export async function prepareDatabase(databaseURL, scope) {
     },
     async activateAuthority() {
       assert(activated, "A bound session database is required");
-      await installBaseline(adminURL, true);
-      await installBaseline(adminURL, true); // Retrying an interrupted deployment is safe.
+      await installLabBaseline(adminURL, true);
+      await installLabBaseline(adminURL, true); // Retrying an interrupted deployment is safe.
       const ddl = await Promise.all(
         ["agents/0001.sql", "delegation/0001.sql"].map((file) =>
           readFile(join(persistence, file), "utf8"),
@@ -376,8 +184,8 @@ export async function prepareDatabase(databaseURL, scope) {
       );
       await transact(adminURL, async (client) => {
         for (const source of ddl) await client.query(source);
+        await grantMembershipGenerations(client, writer);
         await client.query(`
-          GRANT SELECT ON heimdall_managed.membership_generations TO ${writer};
           GRANT USAGE ON SCHEMA heimdall_delegation, heimdall_agents TO ${writer};
           GRANT SELECT ON ALL TABLES IN SCHEMA heimdall_delegation,heimdall_agents TO ${writer};
           GRANT INSERT ON heimdall_delegation.records,heimdall_delegation.operation_receipts TO ${writer};
