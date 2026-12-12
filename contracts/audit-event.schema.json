@@ -153,6 +153,55 @@
             }
           },
           "required": ["kind", "issuer", "subject", "execution"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": ["user", "agent"]
+            },
+            "issuer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "assignment": {
+              "$ref": "#/$defs/assignment"
+            }
+          },
+          "required": ["kind", "issuer", "subject", "assignment"],
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "agent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "assignment": {
+                "required": ["credentialDigest"],
+                "properties": { "credentialDigest": true },
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "assignment": {
+                "properties": {
+                  "credentialDigest": false
+                },
+                "type": "object"
+              }
+            }
+          }
         }
       ]
     },
@@ -300,6 +349,68 @@
     "attributes"
   ],
   "$defs": {
+    "assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "workspaceId", "clientId", "executionDigest", "workloadDigest"],
+      "properties": {
+        "mode": {
+          "enum": ["independent", "delegated", "instructed"]
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[^A-Za-z0-9_-]"
+          }
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$",
+          "not": {
+            "pattern": "[^A-Za-z0-9_@-]"
+          }
+        },
+        "executionDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "workloadDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "credentialDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "authorityReferenceDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "independent"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authorityReferenceDigest": false
+        }
+      },
+      "else": {
+        "required": ["authorityReferenceDigest"],
+        "properties": { "authorityReferenceDigest": true }
+      }
+    },
     "execution": {
       "type": "object",
       "additionalProperties": false,

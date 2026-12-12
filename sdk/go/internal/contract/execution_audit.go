@@ -44,7 +44,39 @@ func executionAuditShape(v any) bool {
 	return true
 }
 
+func assignmentAuditShape(v, kind any) bool {
+	a, ok := auditFields(v, []string{"mode", "workspaceId", "clientId", "executionDigest", "workloadDigest"},
+		[]string{"credentialDigest", "authorityReferenceDigest"})
+	if !ok || !auditEnum(kind, "user", "agent") || !auditEnum(a["mode"], "independent", "delegated", "instructed") {
+		return false
+	}
+	client, _ := a["clientId"].(string)
+	credential, hasCredential := a["credentialDigest"]
+	authority, hasAuthority := a["authorityReferenceDigest"]
+	return auditText(a["workspaceId"], 128, auditToken) && ValidClientID(client) &&
+		auditText(a["executionDigest"], 64, executionAuditHash) && auditText(a["workloadDigest"], 64, executionAuditHash) &&
+		hasCredential == (kind == "agent") && (!hasCredential || auditText(credential, 64, executionAuditHash)) &&
+		hasAuthority == (a["mode"] != "independent") && (!hasAuthority || auditText(authority, 64, executionAuditHash))
+}
+
+// Assignment metadata is admissible only at initial binding. The task's
+// resolved authority stays in the execution form on subsequent events.
+func validAssignmentActor(e AuditEvent, origin string) bool {
+	a := e.Actor.Assignment
+	return origin == "sdk" && e.Source == "sdk" &&
+		auditEnum(e.EventType, "heimdall.authorization.requested", "heimdall.authorization.completed") &&
+		e.Action == "executions.bind" && e.Permission == e.Action && auditText(e.OperationID, 128, auditToken) &&
+		e.Actor.Execution == nil && e.Actor.ClientID == "" && auditText(e.Actor.Issuer, 2048, nil) &&
+		auditText(e.Actor.Subject, 1024, nil) &&
+		strings.HasPrefix(e.Actor.Subject, "heimdall_agent_") == (e.Actor.Kind == "agent") &&
+		assignmentAuditShape(a, e.Actor.Kind) && e.TenantID != nil && *e.TenantID == a["workspaceId"] &&
+		e.Target.Type == "execution" && e.Target.ID == a["executionDigest"]
+}
+
 func validExecutionActor(e AuditEvent, origin string) bool {
+	if e.Actor.Assignment != nil {
+		return validAssignmentActor(e, origin)
+	}
 	x := e.Actor.Execution
 	if e.Actor.ClientID != "" && (origin != "sdk" || e.Source != "sdk" || e.Actor.Kind != "user" || x != nil || !ValidClientID(e.Actor.ClientID)) {
 		return false
