@@ -22,12 +22,14 @@ type Manifest struct {
 		RedirectURIs     []string `json:"redirectUris"`
 		TransportProfile string   `json:"transportProfile,omitempty"`
 	} `json:"clients"`
-	Permissions    []string                      `json:"permissions"`
-	Roles          map[string][]string           `json:"roles"`
-	MultipleOwners bool                          `json:"multipleOwners,omitempty"`
-	OwnerRole      string                        `json:"ownerRole"`
-	Delegation     map[string][]string           `json:"delegation"`
-	Resources      map[string]ResourceDefinition `json:"resources,omitempty"`
+	Permissions           []string                                   `json:"permissions"`
+	Roles                 map[string][]string                        `json:"roles"`
+	MultipleOwners        bool                                       `json:"multipleOwners,omitempty"`
+	OwnerRole             string                                     `json:"ownerRole"`
+	Delegation            map[string][]string                        `json:"delegation"`
+	Resources             map[string]ResourceDefinition              `json:"resources,omitempty"`
+	WorkspaceRoleControls *WorkspaceRoleControls                     `json:"workspaceRoleControls,omitempty"`
+	RolePolicy            map[string]map[string]RolePermissionPolicy `json:"rolePolicy,omitempty"`
 }
 type Binding struct {
 	ProductID        string `json:"productId"`

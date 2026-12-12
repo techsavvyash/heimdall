@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { HeimdallError } from "./errors.js";
 import { validateManifestBinding } from "./manifest.js";
+import { compileRolePolicy } from "./rolepolicy/compile.js";
 
 type Manifest = Parameters<typeof validateManifestBinding>[0];
 type Binding = Parameters<typeof validateManifestBinding>[1];
@@ -110,12 +111,57 @@ export function compileTenantModel(manifest: Manifest, binding: Binding) {
       metadata[assignment] = { directly_related_user_types: [{ type: "user" }] };
       relations[effective] = intersect(ref("member"), ref(assignment));
     });
+  const { fixed, mapping } = compileRolePolicy(manifest, roles);
+  const customTypes: Json[] = Object.keys(mapping?.customPermissions ?? {}).length
+    ? [
+        {
+          type: "workspace_role",
+          relations: { member: { this: {} } },
+          metadata: {
+            relations: {
+              member: {
+                directly_related_user_types: [{ type: "role_membership", relation: "identity" }],
+              },
+            },
+          },
+        },
+        {
+          type: "role_membership",
+          relations: { identity: { this: {} } },
+          metadata: {
+            relations: { identity: { directly_related_user_types: [{ type: "user" }] } },
+          },
+        },
+      ]
+    : [];
   [...manifest.permissions].sort().forEach((permission, index) => {
     const relation = `p_${index}`;
     permissions[permission] = relation;
     const grants = Object.keys(roles)
-      .filter((role) => manifest.roles[role]!.includes(permission))
+      .filter(
+        (role) =>
+          manifest.roles[role]!.includes(permission) || fixed.get(role)?.includes(permission),
+      )
       .map((role) => ref(roles[role]!.assignment));
+    for (const role of Object.keys(roles)) {
+      if (!Object.hasOwn(mapping?.adjustments ?? {}, role)) continue;
+      const adjustable = mapping!.adjustments[role]!;
+      if (!Object.hasOwn(adjustable, permission)) continue;
+      const adjustment = adjustable[permission]!;
+      relations[adjustment.relation] = { this: {} };
+      metadata[adjustment.relation] = {
+        directly_related_user_types: [{ type: "workspace", relation: adjustment.assignment }],
+      };
+      grants.push(ref(adjustment.relation));
+    }
+    if (Object.hasOwn(mapping?.customPermissions ?? {}, permission)) {
+      const custom = mapping!.customPermissions[permission]!;
+      relations[custom] = { this: {} };
+      metadata[custom] = {
+        directly_related_user_types: [{ type: "workspace_role", relation: "member" }],
+      };
+      grants.push(ref(custom));
+    }
     relations[relation] = intersect(ref("member"), union(grants));
   });
   for (const target of Object.keys(roles)) {
@@ -139,10 +185,18 @@ export function compileTenantModel(manifest: Manifest, binding: Binding) {
       { type: "user" },
       { type: "workspace", relations, metadata: { relations: metadata } },
       ...definitions,
+      ...customTypes,
     ],
   };
   const modelHash = createHash("sha256").update(canonical(model)).digest("hex");
-  return { model, modelHash, roles, permissions, ...(manifest.resources ? { resources } : {}) };
+  return {
+    model,
+    modelHash,
+    roles,
+    permissions,
+    ...(manifest.resources ? { resources } : {}),
+    ...(mapping ? { rolePolicy: mapping } : {}),
+  };
 }
 
 // This resolves a declared name, not actor authorization. The delegate relation

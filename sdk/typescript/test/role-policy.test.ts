@@ -1,0 +1,456 @@
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import type { Pool } from "pg";
+import { expect, it } from "vitest";
+import { validateManifestShape } from "../src/internal/configuration.js";
+import { HeimdallError } from "../src/internal/errors.js";
+import { postgresRolePolicyStore } from "../src/internal/rolepolicy/postgres.js";
+import { createRolePolicy } from "../src/internal/rolepolicy/service.js";
+import { membershipTuple, sameBinding } from "../src/internal/rolepolicy/tuples.js";
+import type {
+  Audit,
+  Binding,
+  JournalEntry,
+  Ports,
+  Receipt,
+  Scope,
+  Snapshot,
+  Tuple,
+} from "../src/internal/rolepolicy/types.js";
+import { compileTenantModel } from "../src/internal/tenant-model.js";
+
+const fixture = JSON.parse(
+  readFileSync(
+    new URL("../../../contracts/fixtures/workspace-role-policy.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  scope: Scope;
+  actor: string;
+  target: string;
+  defaultManifest: Parameters<typeof compileTenantModel>[0];
+  profiles: {
+    name: string;
+    edit: boolean;
+    custom: boolean;
+    modelHash: string;
+    mayAdjust: boolean;
+    mayCreate: boolean;
+  }[];
+  generationTuples: { generation: number; object: string }[];
+};
+const { scope, actor, target } = fixture;
+const south = { ...scope, workspaceId: "south" };
+const signal = new AbortController().signal;
+
+function definition(edit: boolean, custom: boolean) {
+  const manifest = structuredClone(fixture.defaultManifest);
+  manifest.workspaceRoleControls = {
+    editPredefined: edit,
+    protectedPermissions: ["members.manage"],
+    customRoles: custom
+      ? {
+          enabled: true,
+          allowedPermissions: ["document.read", "document.publish"],
+          assignmentRoles: ["owner"],
+        }
+      : { enabled: false },
+  };
+  validateManifestShape(manifest);
+  const model = compileTenantModel(manifest, {
+    productId: scope.productId,
+    clientKey: "web",
+    manifestVersion: 1,
+  });
+  return {
+    model,
+    manifest,
+    definition: {
+      binding: {
+        storeId: "store",
+        modelId: "pinned",
+        modelHash: model.modelHash,
+        manifestVersion: 1,
+      },
+      mapping: model.rolePolicy!,
+    },
+  };
+}
+
+function runtime(ports?: Partial<Ports>) {
+  const snapshots = new Map<string, Snapshot>();
+  const journal = new Map<string, JournalEntry>();
+  const tuples = new Set<string>();
+  const audits: Audit[] = [];
+  let lost = false;
+  let quiescent = false;
+  let allow = true;
+  let failAudit = false;
+  let currentGeneration = 1;
+  let grant = true;
+  const roleMemberships = new Set(["owner"]);
+  const key = (s: Scope, id: string) => s.workspaceId + ":" + id;
+  const snapshot = (s: Scope): Snapshot =>
+    snapshots.get(s.workspaceId) ?? {
+      workspaceRevision: "1",
+      blocked: false,
+      state: null,
+      binding: null,
+    };
+  const tupleKey = ({ user, relation, object }: Tuple) => [user, relation, object].join("|");
+  const adapter: Ports = {
+    store: {
+      load: async (s) => structuredClone(snapshot(s)),
+      ready: async (s, pin) => {
+        const { blocked, binding } = snapshot(s);
+        if (blocked || !sameBinding(binding, pin)) throw new HeimdallError("unavailable");
+      },
+      find: async (s, id) => journal.get(key(s, id)) ?? null,
+      begin: async (s, revision, operation) => {
+        const current = snapshot(s);
+        if (
+          current.blocked ||
+          current.workspaceRevision !== revision ||
+          journal.has(key(s, operation.id))
+        )
+          throw new HeimdallError("conflict");
+        snapshots.set(s.workspaceId, {
+          ...current,
+          blocked: true,
+          workspaceRevision: String(Number(revision) + 1),
+        });
+        journal.set(key(s, operation.id), { operation, receipt: null });
+      },
+      finish: async (s, operation, status) => {
+        const current = snapshot(s);
+        const saved = journal.get(key(s, operation.id))!;
+        if (saved.receipt) return saved.receipt;
+        const receipt: Receipt = {
+          operationId: operation.id,
+          revision: status === "confirmed" ? operation.next.revision : operation.baseRevision,
+          status,
+          ...(operation.roleId ? { roleId: operation.roleId } : {}),
+        };
+        journal.set(key(s, operation.id), { operation, receipt });
+        snapshots.set(s.workspaceId, {
+          ...current,
+          blocked: false,
+          workspaceRevision: String(Number(current.workspaceRevision) + 1),
+          ...(status === "confirmed" ? { state: operation.next, binding: operation.binding } : {}),
+        });
+        return receipt;
+      },
+    },
+    authorize: async () => allow,
+    generation: async (_s, user) => (user === actor ? 1 : currentGeneration),
+    hasRole: async (_s, _user, r) => roleMemberships.has(r),
+    canGrant: async () => grant,
+    apply: async (_s, _b, changes) => {
+      for (const { tuple, present } of changes) {
+        if (present) tuples.add(tupleKey(tuple));
+        else tuples.delete(tupleKey(tuple));
+      }
+      if (lost) throw new Error("lost reply");
+    },
+    matches: async (_s, _b, changes) =>
+      changes.every(({ tuple, present }) => tuples.has(tupleKey(tuple)) === present),
+    audit: async (_s, event) => {
+      if (failAudit && event.phase === "confirmed") throw new Error("durable audit unavailable");
+      audits.push(event);
+    },
+    verifyQuiescence: async () => quiescent,
+    ...ports,
+  };
+  return {
+    ports: adapter,
+    tuples,
+    audits,
+    snapshot,
+    roleMemberships,
+    setters: {
+      lost(value: boolean) {
+        lost = value;
+      },
+      quiescent(value: boolean) {
+        quiescent = value;
+      },
+      allow(value: boolean) {
+        allow = value;
+      },
+      failAudit(value: boolean) {
+        failAudit = value;
+      },
+      generation(value: number) {
+        currentGeneration = value;
+      },
+      grant(value: boolean) {
+        grant = value;
+      },
+    },
+  };
+}
+
+it.each(fixture.profiles)(
+  "enforces independent $name controls and pinned graph mapping",
+  async (profile) => {
+    const compiled = definition(profile.edit, profile.custom);
+    expect(compiled.model.modelHash).toBe(profile.modelHash);
+    const { ports, tuples, audits } = runtime();
+    const api = createRolePolicy(compiled.definition, ports);
+    await expect(api.read(scope, actor, signal)).rejects.toThrow("unavailable");
+    await api.initialize(scope, actor, { idempotencyKey: "init" }, signal);
+    await api.initialize(south, actor, { idempotencyKey: "init" }, signal);
+    const set = () =>
+      api.set(
+        scope,
+        actor,
+        {
+          expectedRevision: 1,
+          idempotencyKey: "switch",
+          role: "editor",
+          permission: "document.publish",
+          enabled: true,
+        },
+        signal,
+      );
+    const adjustment = await set().catch((error: unknown) => error);
+    expect(adjustment).toMatchObject(
+      profile.mayAdjust ? { revision: 2, status: "confirmed" } : { code: "invalid_argument" },
+    );
+    expect(tuples.has("workspace:north#r_0|ap_0|workspace:north")).toBe(profile.mayAdjust);
+    expect(tuples.has("workspace:south#r_0|ap_0|workspace:south")).toBe(false);
+    const revision = profile.mayAdjust ? 2 : 1;
+    const create = () =>
+      api.create(
+        scope,
+        actor,
+        {
+          expectedRevision: revision,
+          idempotencyKey: "role",
+          name: "Reviewer",
+          permissions: ["document.read"],
+        },
+        signal,
+      );
+    const creation = await create().catch((error: unknown) => error);
+    expect(creation).toMatchObject(
+      profile.mayCreate
+        ? { revision: revision + 1, status: "confirmed" }
+        : { code: "invalid_argument" },
+    );
+    expect(audits.filter(({ phase }) => phase === "confirmed")).toHaveLength(
+      2 + Number(profile.mayAdjust) + Number(profile.mayCreate),
+    );
+  },
+);
+
+it("binds memberships to the exact workspace, subject and lifetime", () => {
+  for (const { generation, object } of fixture.generationTuples) {
+    expect(membershipTuple(scope, target, generation)).toEqual({
+      user: target,
+      relation: "identity",
+      object,
+    });
+    expect(membershipTuple(south, target, generation).object).not.toBe(object);
+    expect(membershipTuple(scope, actor, generation).object).not.toBe(object);
+  }
+  expect(() => membershipTuple(scope, target, 0)).toThrow("invalid_argument");
+});
+
+it("preserves independent grants, retries, tenant isolation and role retirement", async () => {
+  const compiled = definition(true, true);
+  const { model } = compiled.model;
+  expect(JSON.stringify(model)).toContain('"relation":"r_2"');
+  const { ports, tuples, setters, roleMemberships } = runtime();
+  const api = createRolePolicy(compiled.definition, ports);
+  await api.initialize(scope, actor, { idempotencyKey: "init" }, signal);
+  await api.initialize(south, actor, { idempotencyKey: "init" }, signal);
+  const create = {
+    expectedRevision: 1,
+    idempotencyKey: "reviewer",
+    name: "Reviewer",
+    permissions: ["document.read"],
+  };
+  const created = await api.create(scope, actor, create, signal);
+  await expect(api.create(scope, actor, create, signal)).resolves.toEqual(created);
+  await expect(api.create(scope, actor, { ...create, name: "other" }, signal)).rejects.toThrow(
+    "conflict",
+  );
+  const roleId = created.roleId!;
+  await expect(
+    api.assign(
+      south,
+      actor,
+      { roleId, target, expectedRevision: 1, idempotencyKey: "cross" },
+      signal,
+    ),
+  ).rejects.toThrow("not_found");
+  const assign = { roleId, target, expectedRevision: 2, idempotencyKey: "assign" };
+  roleMemberships.clear();
+  await expect(api.assign(scope, actor, assign, signal)).rejects.toThrow("forbidden");
+  roleMemberships.add("owner");
+  await expect(api.assign(scope, actor, { ...assign, target: actor }, signal)).rejects.toThrow(
+    "forbidden",
+  );
+  await api.assign(scope, actor, assign, signal);
+  const anchor = membershipTuple(scope, target, 1).object + "#identity";
+  expect([...tuples].some((key) => key.startsWith(anchor + "|member|"))).toBe(true);
+  setters.generation(0);
+  setters.generation(2);
+  expect(
+    [...tuples].some((key) =>
+      key.startsWith(membershipTuple(scope, target, 2).object + "#identity|"),
+    ),
+  ).toBe(false);
+  await expect(
+    api.retire(scope, actor, { roleId, expectedRevision: 3, idempotencyKey: "blocked" }, signal),
+  ).rejects.toThrow("conflict");
+  await api.unassign(
+    scope,
+    actor,
+    { ...assign, expectedRevision: 3, idempotencyKey: "unassign" },
+    signal,
+  );
+  await api.retire(scope, actor, { roleId, expectedRevision: 4, idempotencyKey: "retire" }, signal);
+  const recreated = await api.create(
+    scope,
+    actor,
+    { ...create, expectedRevision: 5, idempotencyKey: "new" },
+    signal,
+  );
+  expect(recreated.roleId).not.toBe(roleId);
+  expect([...tuples].some((key) => key.startsWith(anchor + "|member|"))).toBe(false);
+  await expect(
+    api.create(scope, actor, { ...create, expectedRevision: 5, idempotencyKey: "stale" }, signal),
+  ).rejects.toThrow("conflict");
+});
+
+it("rejects self escalation and an administrator without current grant authority", async () => {
+  const compiled = definition(true, true);
+  const { ports, roleMemberships, setters } = runtime();
+  const api = createRolePolicy(compiled.definition, ports);
+  await api.initialize(scope, actor, { idempotencyKey: "init" }, signal);
+  const change = {
+    role: "editor",
+    permission: "document.publish",
+    enabled: true,
+    expectedRevision: 1,
+    idempotencyKey: "change",
+  };
+  setters.grant(false);
+  await expect(api.set(scope, actor, change, signal)).rejects.toThrow("forbidden");
+  setters.grant(true);
+  roleMemberships.add("editor");
+  await expect(api.set(scope, actor, change, signal)).rejects.toThrow("forbidden");
+  roleMemberships.delete("editor");
+  await expect(api.set(scope, actor, change, signal)).resolves.toMatchObject({ revision: 2 });
+  await expect(
+    api.set(
+      scope,
+      actor,
+      { ...change, enabled: false, idempotencyKey: "disable", expectedRevision: 2 },
+      signal,
+    ),
+  ).resolves.toMatchObject({ revision: 3 });
+  await expect(api.read(scope, actor, signal)).resolves.toMatchObject({
+    switches: { editor: { "document.publish": { enabled: false, overridden: true } } },
+  });
+});
+
+it.each(["lost", "failAudit"] as const)(
+  "holds the gate after %s until verified recovery",
+  async (failure) => {
+    const compiled = definition(true, true);
+    const { ports, setters } = runtime();
+    const api = createRolePolicy(compiled.definition, ports);
+    await api.initialize(scope, actor, { idempotencyKey: "init" }, signal);
+    await api.initialize(south, actor, { idempotencyKey: "init" }, signal);
+    const change = {
+      role: "editor",
+      permission: "document.publish",
+      enabled: true,
+      expectedRevision: 1,
+      idempotencyKey: "change",
+    };
+    setters[failure](true);
+    const error = await api
+      .set(scope, actor, change, signal)
+      .catch((error: unknown) => error as HeimdallError);
+    expect(error).toMatchObject({ code: "outcome_unknown" });
+    const id = error.operationId!;
+    const restarted = createRolePolicy(compiled.definition, ports);
+    await expect(restarted.read(scope, actor, signal)).rejects.toThrow("unavailable");
+    await expect(restarted.read(south, actor, signal)).resolves.toMatchObject({ revision: 1 });
+    await expect(restarted.set(scope, actor, change, signal)).rejects.toMatchObject({
+      code: "outcome_unknown",
+      operationId: id,
+    });
+    await expect(restarted.recover(scope, actor, id, "proof", signal)).rejects.toThrow(
+      "unavailable",
+    );
+    setters[failure](false);
+    setters.quiescent(true);
+    await expect(restarted.recover(scope, actor, id, "proof", signal)).resolves.toMatchObject({
+      operationId: id,
+      revision: 2,
+    });
+    await expect(restarted.read(scope, actor, signal)).resolves.toMatchObject({ revision: 2 });
+  },
+);
+
+it("refuses incompatible activation and previews permissions and assignments", async () => {
+  const { ports } = runtime();
+  const old = createRolePolicy(definition(true, true).definition, ports);
+  await old.initialize(scope, actor, { idempotencyKey: "init" }, signal);
+  const created = await old.create(
+    scope,
+    actor,
+    {
+      name: "Reviewer",
+      permissions: ["document.read"],
+      expectedRevision: 1,
+      idempotencyKey: "create",
+    },
+    signal,
+  );
+  await old.assign(
+    scope,
+    actor,
+    { roleId: created.roleId!, target, expectedRevision: 2, idempotencyKey: "assign" },
+    signal,
+  );
+  const next = createRolePolicy(definition(false, false).definition, ports);
+  await expect(next.read(scope, actor, signal)).rejects.toThrow("unavailable");
+  await expect(next.initialize(scope, actor, { idempotencyKey: "next" }, signal)).rejects.toThrow(
+    "conflict",
+  );
+  await expect(next.preview(scope, actor, signal)).resolves.toMatchObject({
+    revision: 3,
+    affectedRoles: [
+      { roleId: created.roleId, assignments: 1, removedPermissions: ["document.read"] },
+    ],
+    removedAdjustments: [{ role: "editor", permission: "document.publish" }],
+  });
+});
+
+it("requires an initialized policy and a live database gate", async () => {
+  let row = {
+    ready: true,
+    lifecycle: "active",
+    revision: "8",
+    mutation_blocked: false,
+    binding: null as Binding | null,
+    body: null as object | null,
+  };
+  const fake = Object.assign(new EventEmitter(), {
+    query: () => ({ rows: [row] }),
+    release: () => undefined,
+  });
+  const db = postgresRolePolicyStore({ connect: async () => fake } as unknown as Pool);
+  const { binding } = definition(true, true).definition;
+  await expect(db.ready(scope, binding, signal)).rejects.toThrow("unavailable");
+  row = { ...row, binding, body: { revision: 1, switches: {}, defaults: {}, roles: [] } };
+  await expect(db.ready(scope, binding, signal)).resolves.toBeUndefined();
+  row.mutation_blocked = true;
+  await expect(db.ready(scope, binding, signal)).rejects.toThrow("unavailable");
+});

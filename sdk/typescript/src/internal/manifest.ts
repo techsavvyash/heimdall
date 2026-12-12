@@ -6,7 +6,9 @@ type ResourceDefinition = {
   permissions: Record<string, string[][]>;
 };
 
-type Manifest = {
+import type { RoleManifest } from "./rolepolicy/compile.js";
+
+type Manifest = RoleManifest & {
   schemaVersion: 1;
   productId: string;
   version: number;
