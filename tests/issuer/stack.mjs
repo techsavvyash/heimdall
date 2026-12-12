@@ -53,7 +53,7 @@ function healthy(origin, path, { method, headers, body }) {
   });
 }
 
-async function getLoopbackPort() {
+export async function getLoopbackPort() {
   const listener = createServer();
   return new Promise((resolve, reject) => {
     listener.once("error", reject);

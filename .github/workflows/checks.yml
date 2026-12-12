@@ -30,6 +30,32 @@ jobs:
       - name: Run workspace quality and boundary gates
         run: pnpm run check
 
+  functional:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium and host tools for disposable checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client openssl
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Prove issuer behavior on two clean databases
+        run: pnpm run test:issuer
+      - name: Exercise the Ledger and Support products in a browser
+        run: pnpm run test:functional
+
   service-faults:
     runs-on: ubuntu-latest
     timeout-minutes: 25

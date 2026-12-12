@@ -170,6 +170,7 @@ async function sdkRuntime(client, c) {
             apiAudience: c.reference.apiAudience,
             user: c.subject,
             exportToken: c.token,
+            otherProductToken: c.reference.otherProductToken,
             recipient: c.reference.recipient,
             runId,
             otherWorkspace: observations.find((entry) => entry.onboarding)?.onboarding,
@@ -826,6 +827,9 @@ try {
       assert.equal(audiences.length, 1);
       statusCase.reference = {
         apiAudience: audiences[0],
+        ...(process.env.HEIMDALL_FUNCTIONAL_PORT && client.product === "support"
+          ? { otherProductToken: statusCases.find((entry) => entry.product === "ledger").token }
+          : {}),
         recipient: otherUser.id,
         ...(process.env.HEIMDALL_PROBE_COORDINATED_RESTORE === "1"
           ? {
@@ -844,7 +848,9 @@ try {
           : {}),
         authorize: async (location, recipient = false) => {
           const selected = recipient ? otherSession : session;
-          const login = await redirect(location);
+          // Browser navigation has already followed the authorization redirect.
+          const login = location instanceof URL ? location : await redirect(location);
+          assert.equal(login.origin, issuer);
           const id = login.searchParams.get("authRequest");
           assert(id);
           const result = await ok(

@@ -629,7 +629,11 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second}
+	address := ":" + port
+	if os.Getenv("HEIMDALL_REFERENCE_LOOPBACK") == "1" {
+		address = "127.0.0.1" + address
+	}
+	server := &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		log.Fatal("Support HTTP server stopped")
 	}
