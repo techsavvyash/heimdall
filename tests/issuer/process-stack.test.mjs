@@ -56,7 +56,7 @@ test("a canceled run never enters its callback", async () => {
   );
 });
 
-test("qualification runs all three private probes in order and stops on failure", async (t) => {
+test("qualification runs all four private probes in order and stops on failure", async (t) => {
   const dockerfile = await readFile(new URL("Dockerfile", import.meta.url), "utf8");
   const entry = dockerfile.split("COPY <<'NODE' /app/qualification.mjs\n")[1]?.split("\nNODE\n")[0];
   assert(entry, "Expected an embedded qualification entrypoint");
@@ -93,6 +93,17 @@ test("qualification runs all three private probes in order and stops on failure"
   });
   const printProof = `console.log(${JSON.stringify(proof)});`;
   await writeFile(identity, identityCheck + printProof);
+  const authority = join(dir, "tests", "identity", "authority.mjs");
+  const authorityProof = JSON.stringify({
+    authorityProof: {
+      pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
+      checks: 1500,
+      decisions: 500,
+      events: 2400,
+    },
+  });
+  const printAuthority = `console.log(${JSON.stringify(authorityProof)});`;
+  await writeFile(authority, identityCheck + printAuthority);
   const execute = () =>
     promisify(execFile)(process.execPath, [entryPath], {
       cwd: dir,
@@ -104,9 +115,38 @@ test("qualification runs all three private probes in order and stops on failure"
     });
 
   const result = await execute();
-  assert.equal(result.stdout, `issuer\nbinding\n${proof}\n`);
+  assert.equal(result.stdout, `issuer\nbinding\n${proof}\n${authorityProof}\n`);
   assert.equal(result.stderr, "");
 
+  const rejected = "The public authority qualification did not complete successfully.";
+  for (const [name, script, diagnostic] of [
+    ["missing", "", rejected],
+    ["mixed", printAuthority + 'console.log("private diagnostic");', rejected],
+    ["wrong pairs", printAuthority.replace("go-go", "go-ts"), rejected],
+    ["incomplete", printAuthority.replace("1500", "1499"), rejected],
+    ["unpaired decisions", printAuthority.replace("2400", "999"), rejected],
+    [
+      "wrong stage",
+      'console.error("Authority qualification failed at tasks private diagnostic");process.exitCode=1;',
+      rejected,
+    ],
+    [
+      "failed",
+      printAuthority +
+        'console.error("Authority qualification failed at lineage");process.exitCode=1;',
+      "Authority qualification failed at lineage",
+    ],
+  ])
+    await t.test("authority " + name, async () => {
+      await writeFile(authority, identityCheck + script);
+      await assert.rejects(execute(), (failure) => {
+        assert.equal(failure.code, 1);
+        assert.equal(failure.stdout, `issuer\nbinding\n${proof}\n`);
+        assert.equal(failure.stderr, diagnostic + "\n");
+        return true;
+      });
+    });
+  await writeFile(authority, identityCheck + printAuthority);
   await writeFile(issuer, check + 'console.log("issuer"); process.exitCode = 1;');
   await assert.rejects(execute(), (failure) => {
     assert.equal(failure.code, 1);

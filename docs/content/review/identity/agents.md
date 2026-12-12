@@ -6,7 +6,7 @@ aliases:
 
 [[review/index|Review]]  /  [[review/identity/index|Section overview]]
 
-**Accepted scope** Support independent, delegated and instructed execution. Keep SPIFFE optional. Every deployment must meet the security requirements of the execution mode it enables. These additions extend the current human-only application model and require separate implementation approval.
+**Accepted scope** Support independent, delegated and instructed execution. Keep SPIFFE optional. Every deployment must meet the security requirements of the execution mode it enables. The prerelease branch implements these modes. See [[guides/v06-agents|agent authentication]] and [[guides/v06-delegation|delegation and instructions]] for the backend setup.
 
 ## One application service, different entry points
 
@@ -41,7 +41,7 @@ if err := record.Require(ctx, actor, "edit"); err != nil { return err }
 return documents.Update(ctx, workspaceID, documentID, changes)
 ```
 
-The call shape exists today. Accepting a machine or delegated actor is a v0.6.0 target. The product still validates data, protects its transaction and supplies the authoritative resource binding.
+The v0.6.0 candidate accepts verified human and agent executions at this boundary. The product still validates data, protects its transaction and supplies the authoritative resource binding.
 
 ## One verified actor, one source of authority
 

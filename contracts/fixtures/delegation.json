@@ -97,7 +97,7 @@
           "recipient": "humanB",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false,
+          "redelegate": true,
           "expected": "forbidden"
         },
         {
@@ -112,7 +112,7 @@
           "recipient": "humanB",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false
+          "redelegate": true
         },
         {
           "op": "bind",
@@ -122,6 +122,28 @@
           "reference": "grant",
           "targets": ["readA"],
           "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "cycle",
+          "actor": "humanB",
+          "recipient": "humanA",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "expanded",
+          "actor": "humanB",
+          "recipient": "humanC",
+          "targets": ["readB"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
         },
         {
           "op": "check",
@@ -152,7 +174,7 @@
           "recipient": "agentA",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false,
+          "redelegate": true,
           "expected": "forbidden"
         },
         {
@@ -167,7 +189,7 @@
           "recipient": "agentA",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false
+          "redelegate": true
         },
         {
           "op": "bind",
@@ -177,6 +199,28 @@
           "reference": "grant",
           "targets": ["readA"],
           "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "cycle",
+          "actor": "agentA",
+          "recipient": "humanA",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "expanded",
+          "actor": "agentA",
+          "recipient": "humanC",
+          "targets": ["readB"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
         },
         {
           "op": "check",
@@ -215,7 +259,7 @@
           "recipient": "agentB",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false,
+          "redelegate": true,
           "expected": "forbidden",
           "parentTask": "issuing"
         },
@@ -231,7 +275,7 @@
           "recipient": "agentB",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false,
+          "redelegate": true,
           "parentTask": "issuing"
         },
         {
@@ -242,6 +286,28 @@
           "reference": "grant",
           "targets": ["readA"],
           "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "cycle",
+          "actor": "agentB",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "expanded",
+          "actor": "agentB",
+          "recipient": "agentC",
+          "targets": ["readB"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
         },
         {
           "op": "check",
@@ -280,7 +346,7 @@
           "recipient": "humanA",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false,
+          "redelegate": true,
           "expected": "forbidden",
           "parentTask": "issuing"
         },
@@ -296,7 +362,7 @@
           "recipient": "humanA",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false,
+          "redelegate": true,
           "parentTask": "issuing"
         },
         {
@@ -307,6 +373,28 @@
           "reference": "grant",
           "targets": ["readA"],
           "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "cycle",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "expanded",
+          "actor": "humanA",
+          "recipient": "agentC",
+          "targets": ["readB"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
         },
         {
           "op": "check",

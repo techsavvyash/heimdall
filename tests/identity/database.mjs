@@ -14,7 +14,7 @@ const persistence = join(root, "contracts/persistence");
 const foundationChecksum = "ef6d6f07c2541055a12cfe9231133a4d549035a776ef06dc5802878e17c55904";
 const readiness = "SELECT heimdall_v06.ready($1, 6, 6) AS ready";
 
-async function installBaseline(adminURL) {
+async function installBaseline(adminURL, generations = false) {
   const temporary = await mkdtemp(join(tmpdir(), "heimdall-identity-migrate-"));
   try {
     // A process-mode image can package this same CLI and the shared SQL.
@@ -36,43 +36,46 @@ async function installBaseline(adminURL) {
     const managed = join(persistence, "managed");
     const drained = ["--writers-drained"];
     const directory = [...drained, "--sql-directory", session];
-    for (const args of [
-      ["--initialize-session-schema", "--sql", join(session, "0001.sql")],
-      ["--initialize-managed-schema", "--sql", join(managed, "0001.sql")],
-      ["--upgrade-managed-ownership", ...drained, "--sql", join(managed, "0002.sql")],
-      ["--upgrade-managed-retirement", ...drained, "--sql", join(managed, "0003.sql")],
-      ["--prepare-audit-upgrade", ...directory],
-      ["--backfill-audit-upgrade", ...drained],
-      ["--activate-audit-upgrade", ...drained],
-      [
-        "--prepare-capacity-upgrade",
-        ...directory,
-        "--capacity-events",
-        "10000",
-        "--capacity-bytes",
-        "150000000",
-        "--capacity-deliveries",
-        "32000",
-      ],
-      ["--backfill-capacity-upgrade", ...drained],
-      ["--backfill-capacity-upgrade", ...drained],
-      ["--activate-capacity-upgrade", ...drained],
-      [
-        "--prepare-retention-upgrade",
-        ...directory,
-        "--retention-rows",
-        "10000",
-        "--retention-bytes",
-        "81920000",
-      ],
-      ["--backfill-retention-upgrade", ...drained],
-      ["--backfill-retention-upgrade", ...drained],
-      ["--activate-retention-upgrade", ...drained],
-      ["--prepare-hold-release-upgrade", ...directory],
-      ["--activate-hold-release-upgrade", ...drained],
-      ["--install-retirement-index", ...directory],
-      ["--status", "managed-v5"],
-    ]) {
+    const commands = generations
+      ? [["--upgrade-managed-generations", ...drained, "--sql", join(managed, "0004.sql")]]
+      : [
+          ["--initialize-session-schema", "--sql", join(session, "0001.sql")],
+          ["--initialize-managed-schema", "--sql", join(managed, "0001.sql")],
+          ["--upgrade-managed-ownership", ...drained, "--sql", join(managed, "0002.sql")],
+          ["--upgrade-managed-retirement", ...drained, "--sql", join(managed, "0003.sql")],
+          ["--prepare-audit-upgrade", ...directory],
+          ["--backfill-audit-upgrade", ...drained],
+          ["--activate-audit-upgrade", ...drained],
+          [
+            "--prepare-capacity-upgrade",
+            ...directory,
+            "--capacity-events",
+            "10000",
+            "--capacity-bytes",
+            "150000000",
+            "--capacity-deliveries",
+            "32000",
+          ],
+          ["--backfill-capacity-upgrade", ...drained],
+          ["--backfill-capacity-upgrade", ...drained],
+          ["--activate-capacity-upgrade", ...drained],
+          [
+            "--prepare-retention-upgrade",
+            ...directory,
+            "--retention-rows",
+            "10000",
+            "--retention-bytes",
+            "81920000",
+          ],
+          ["--backfill-retention-upgrade", ...drained],
+          ["--backfill-retention-upgrade", ...drained],
+          ["--activate-retention-upgrade", ...drained],
+          ["--prepare-hold-release-upgrade", ...directory],
+          ["--activate-hold-release-upgrade", ...drained],
+          ["--install-retirement-index", ...directory],
+          ["--status", "managed-v5"],
+        ];
+    for (const args of commands) {
       await execute(binary, args, {
         env: { ...process.env, HEIMDALL_MIGRATION_DATABASE_URL: adminURL },
         timeout: 45_000,
@@ -283,6 +286,30 @@ export async function prepareDatabase(databaseURL, scope) {
         assert.equal(rows[0]?.ready, true, "Identity lab could not publish the protocol marker");
       });
       activated = true;
+    },
+    async activateAuthority() {
+      assert(activated, "A bound session database is required");
+      await installBaseline(adminURL, true);
+      await installBaseline(adminURL, true); // Retrying an interrupted deployment is safe.
+      const ddl = await Promise.all(
+        ["agents/0001.sql", "delegation/0001.sql"].map((file) =>
+          readFile(join(persistence, file), "utf8"),
+        ),
+      );
+      await transact(adminURL, async (client) => {
+        for (const source of ddl) await client.query(source);
+        await client.query(`
+          GRANT SELECT ON heimdall_managed.membership_generations TO ${writer};
+          GRANT USAGE ON SCHEMA heimdall_delegation, heimdall_agents TO ${writer};
+          GRANT SELECT ON ALL TABLES IN SCHEMA heimdall_delegation,heimdall_agents TO ${writer};
+          GRANT INSERT ON heimdall_delegation.records,heimdall_delegation.operation_receipts TO ${writer};
+          GRANT UPDATE ON heimdall_delegation.records TO ${writer};
+          GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA heimdall_agents TO ${writer};
+          GRANT INSERT ON ALL TABLES IN SCHEMA heimdall_agents TO ${writer};
+          GRANT UPDATE ON heimdall_agents.agents,heimdall_agents.credentials,heimdall_agents.challenges TO ${writer};
+          GRANT DELETE ON heimdall_agents.challenges TO ${writer};
+        `);
+      });
     },
     close,
   };

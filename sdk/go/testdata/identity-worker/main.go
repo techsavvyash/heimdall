@@ -19,6 +19,7 @@ import (
 )
 
 type options struct {
+	Authority                                                                                             *authorityConfig
 	Config, Manifest                                                                                      json.RawMessage
 	Clients                                                                                               []h.SignInClient
 	ClientSecret, OpenFGAKey, LoginToken, AdminToken, ZitadelAPIAudience, Operator, FederationCallbackURI string
@@ -31,6 +32,7 @@ type options struct {
 }
 
 type controls struct {
+	authorityHost
 	PolicyDown, DirectoryDown, EnrichmentDown bool
 	Policy, ChangeOnClaim                     *h.SignInPolicy
 	Policies                                  map[string]*h.SignInPolicy
@@ -40,6 +42,7 @@ type controls struct {
 	Directory                                 h.DirectoryObservation
 }
 type request struct {
+	Execution                                                h.ExecutionCredential
 	Op, Actor, Name, Target, Key, Workspace, Permission, Raw string
 	OrganizationID, Token, Revision                          string
 	Roles, Workspaces                                        []string
@@ -165,6 +168,9 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 			},
 		}
 	}
+	if s.Authority != nil {
+		configureAuthority(&opt, s)
+	}
 	w.product, w.environment, w.issuer = cfg.ProductID, cfg.Environment, cfg.Issuer
 	w.app, err = h.New(ctx, s.Config, s.Manifest, opt)
 	return record{"ready": true}, err
@@ -172,6 +178,9 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 
 func (w *worker) command(ctx context.Context, q request) (any, error) {
 	actor := w.actors[q.Actor]
+	if strings.HasPrefix(q.Op, "agent.") || strings.HasPrefix(q.Op, "task.") {
+		return w.authorityCommand(ctx, q, actor)
+	}
 	if strings.HasPrefix(q.Op, "directory") {
 		return w.directory(ctx, q, actor)
 	}

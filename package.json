@@ -30,6 +30,8 @@
     "probe:resource-model": "node tests/integration/resource-model.mjs",
     "probe:tenant-model": "node tests/integration/tenant-model.mjs",
     "check:package": "node scripts/check-runtime-package.mjs",
+    "test:authority": "pnpm run build && node tests/identity/authority.mjs",
+    "test:authority:storage": "node tests/identity/authority-storage.mjs",
     "test:bindings": "node --test tests/issuer/binding-fixture.test.mjs && node tests/bindings/probe.mjs",
     "test:sessions": "node tests/sessions/probe.mjs",
     "test:identity": "pnpm run build && node --test tests/identity/enterprise/*.test.mjs && node tests/identity/issuer-revoke.mjs && node tests/identity/probe.mjs && node tests/identity/cleanup.mjs",

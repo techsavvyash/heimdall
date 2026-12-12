@@ -1,4 +1,5 @@
 // An installed-consumer boundary. No imports from the SDK implementation.
+import { authorityCommand, authorityOptions } from "./authority-worker.mjs";
 import { createInterface } from "node:readline";
 import { createHeimdall, HeimdallError } from "@techsavvyash/heimdall-sdk";
 import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
@@ -87,6 +88,7 @@ function makeOptions(s, legacy) {
     identityFreshnessMs: s.identityFreshnessMs ?? 0,
     credentials: { clientSecret: async () => s.clientSecret, openfgaKey: async () => s.openfgaKey },
     ...(legacy ? {} : { identity }),
+    ...(s.authority ? authorityOptions(s, () => settings) : {}),
     authorizeWorkspaceCreation: async (actor) => actor.subject === s.operator,
     membershipDirectory: {
       permission: "members.manage",
@@ -131,6 +133,8 @@ async function command(q, call) {
   }
   const run = (action) => (service ? service.runPromise(action, { signal: call.signal }) : action);
   const actor = principals.get(q.actor);
+  if (q.op.startsWith("agent.") || q.op.startsWith("task."))
+    return authorityCommand(q, app, principals, run, call, !!service);
   if (q.op.startsWith("directory")) {
     const scope = {
       ...config,
