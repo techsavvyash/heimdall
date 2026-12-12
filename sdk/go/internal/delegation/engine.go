@@ -182,6 +182,9 @@ func (e *Engine) resolve(ctx context.Context, snapshot Snapshot, scope Scope, ev
 			evidence.Audience != instruction.Audience || evidence.Executor != instruction.Executor.Actor {
 			return resolved{}, contract.ErrForbidden
 		}
+		if instruction.Initiator.Actor.Subject == instruction.Executor.Actor.Subject {
+			return resolved{}, contract.ErrUnavailable
+		}
 		if err := e.recheckParticipant(ctx, scope, instruction.Initiator); err != nil {
 			return resolved{}, err
 		}
@@ -213,7 +216,7 @@ func (e *Engine) exercise(ctx context.Context, scope Scope, evidence ExecutionEv
 		if target != state.instruction.Target {
 			return contract.ErrForbidden
 		}
-		if err := e.request(ctx, scope, state.instruction); err != nil {
+		if err := e.request(ctx, scope, state.instruction, false); err != nil {
 			return err
 		}
 	} else {
@@ -226,16 +229,22 @@ func (e *Engine) exercise(ctx context.Context, scope Scope, evidence ExecutionEv
 	return e.requireAuthority(ctx, scope, check)
 }
 
-func (e *Engine) request(ctx context.Context, scope Scope, instruction *InstructionRecord) error {
+func (e *Engine) request(ctx context.Context, scope Scope, instruction *InstructionRecord, issuing bool) error {
 	check := AuthorityCheck{
 		Actor: instruction.Initiator.Actor, Subject: instruction.Initiator.Actor,
 		ClientID: instruction.ClientID, Audience: instruction.Audience, Target: instruction.Target,
 	}
 	if instruction.IssuerExecution != nil {
-		independent := check
-		independent.Purpose, independent.Authority = "independent", instruction.Initiator.Actor
-		if err := e.requireAuthority(ctx, scope, independent); err != nil {
+		ownTask := check
+		ownTask.Purpose, ownTask.Authority = "independent", instruction.Initiator.Actor
+		if err := e.requireAuthority(ctx, scope, ownTask); err != nil {
 			return err
+		}
+		if issuing && instruction.Initiator.Actor.Kind == "agent" {
+			ownTask.Purpose = "exercise"
+			if err := e.requireAuthority(ctx, scope, ownTask); err != nil {
+				return err
+			}
 		}
 	}
 	check.Purpose, check.Authority, check.Recipient = "request", instruction.Executor.Actor, &instruction.Executor.Actor

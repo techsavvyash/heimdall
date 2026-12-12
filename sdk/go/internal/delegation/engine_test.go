@@ -35,11 +35,12 @@ type fixtureCase struct {
 }
 
 type fixtureData struct {
-	Now           int64
-	Actors        map[string]ActorRef
-	Targets       map[string]Target
-	InvalidLimits []Limits
-	Cases         []fixtureCase
+	Now            int64
+	Actors         map[string]ActorRef
+	Targets        map[string]Target
+	InvalidLimits  []Limits
+	MalformedState []json.RawMessage
+	Cases          []fixtureCase
 }
 
 func loadFixture(t *testing.T) fixtureData {
@@ -348,6 +349,24 @@ func TestDelegationFixtures(t *testing.T) {
 	for _, testCase := range fixture.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
 			runCase(t, fixture, testCase, newMemoryStore(), "north", nil)
+		})
+	}
+}
+
+func TestMalformedInstructionState(t *testing.T) {
+	for _, body := range loadFixture(t).MalformedState {
+		var h stateHeader
+		if err := json.Unmarshal(body, &h); err != nil {
+			t.Fatal(err)
+		}
+		var record StateRecord = &InstructionRecord{}
+		if h.Kind == "execution" {
+			record = &ExecutionRecord{}
+		}
+		t.Run(h.ID, func(t *testing.T) {
+			if err := decodeState(body, h.Kind, h.ID, record); !errors.Is(err, contract.ErrUnavailable) {
+				t.Fatalf("malformed durable authorization returned %v", err)
+			}
 		})
 	}
 }
