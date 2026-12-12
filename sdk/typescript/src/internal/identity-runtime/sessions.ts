@@ -58,6 +58,7 @@ export function configureSessions(
     };
   };
   const runtime = new SessionRuntime(storage.pool, ports.scope, {
+    ...(ports.agentClients ? { agentClients: ports.agentClients } : {}),
     clients: Object.fromEntries(
       clients.map((c) => [c.clientId, c.limits ?? { absoluteMs: 28_800_000, idleMs: 1_800_000 }]),
     ),
@@ -183,7 +184,10 @@ export function controls(
       const operationId = call.idempotencyKey;
       const who = await authorize(actor, { action, target }, signal);
       const receipt = await runtime[action](who, target, operationId, signal);
-      const providerCleanup = await runtime.cleanupOperation(operationId, signal);
+      const providerCleanup =
+        action === "revokeByClient"
+          ? await runtime.cleanupClientOperation(target, operationId, signal)
+          : await runtime.cleanupOperation(operationId, signal);
       return { operationId, status: "confirmed", ...receipt, providerCleanup };
     };
   const sessions: SessionControls = {

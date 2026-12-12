@@ -1,3 +1,6 @@
+import type { Agents } from "./internal/execution/administration.js";
+import type { Handoffs } from "./internal/execution/handoff.js";
+import type { Executions } from "./internal/execution/types.js";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -98,6 +101,8 @@ export interface EffectTenant extends EffectResource {
     permission: string,
     options: ResourceDiscoveryOptions,
   ): Effect.Effect<EffectResourceDiscovery, HeimdallError>;
+  delegations?: ScopedMethods<Handoffs["delegations"]>;
+  instructions?: ScopedMethods<Handoffs["instructions"]>;
   memberships?: EffectMemberships;
   retire?: ScopedCall<NonNullable<Tenant["retire"]>>;
   suspend?: ScopedCall<NonNullable<Tenant["suspend"]>>;
@@ -133,7 +138,10 @@ export interface EffectSessionControls {
   ): Effect.Effect<Awaited<ReturnType<SessionControls["retryProviderCleanup"]>>, HeimdallError>;
   refresh: ScopedCall<SessionControls["refresh"]>;
 }
+type ScopedMethods<Api> = { readonly [K in keyof Api]: ScopedCall<Api[K]> };
 export interface EffectHeimdall {
+  agents?: ScopedMethods<Agents>;
+  executions?: ScopedMethods<Executions>;
   signIn?: EffectSignIn;
   authenticate?(
     credential: SessionCredential,
@@ -239,6 +247,7 @@ export function makeHeimdall(
         reconcile: (options?: Omit<ReconcileOptions, "signal">) =>
           run((signal) => domainPromise(() => managedOnboarding.reconcile({ ...options, signal }))),
       });
+    const { agents, executions } = runtime.promise;
     const bound = runtime.bound;
     const revoke =
       (action: "revoke" | "revokeByClient" | "revokeAll"): RevokeSession =>
@@ -263,6 +272,29 @@ export function makeHeimdall(
         refresh: lift(bound.sessions.refresh),
       });
     return Object.freeze({
+      ...(agents
+        ? {
+            agents: Object.freeze({
+              begin: lift(agents.begin),
+              issue: lift(agents.issue),
+              register: lift(agents.register),
+              addCredential: lift(agents.addCredential),
+              rotateCredential: lift(agents.rotateCredential),
+              revokeCredential: lift(agents.revokeCredential),
+              disable: lift(agents.disable),
+              status: lift(agents.status),
+              retryCleanup: lift(agents.retryCleanup),
+            }),
+          }
+        : {}),
+      ...(executions
+        ? {
+            executions: Object.freeze({
+              bind: lift(executions.bind),
+              authenticate: lift(executions.authenticate),
+            }),
+          }
+        : {}),
       ...(bound && sessions
         ? {
             sessions,
@@ -302,8 +334,21 @@ export function makeHeimdall(
         domainSync(() => {
           checkCancellation(lifetime);
           const tenant = runtime.tenant(id);
-          const { memberships, retire, suspend, resume } = tenant.promise;
+          const { memberships, retire, suspend, resume, delegations, instructions } =
+            tenant.promise;
           return Object.freeze({
+            ...(delegations
+              ? {
+                  delegations: Object.freeze({
+                    create: lift(delegations.create),
+                    restrict: lift(delegations.restrict),
+                    revoke: lift(delegations.revoke),
+                  }),
+                }
+              : {}),
+            ...(instructions
+              ? { instructions: Object.freeze({ authorize: lift(instructions.authorize) }) }
+              : {}),
             ...(memberships && retire && suspend && resume
               ? {
                   retire: lift(retire, recoveryId),

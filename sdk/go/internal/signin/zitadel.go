@@ -223,6 +223,42 @@ func (p *ZitadelProvider) api(ctx context.Context, path, credential string, body
 	}
 }
 
+// ActiveParticipant performs a fresh service-authenticated lookup for a human
+// grantor who is not presenting a session in the current request.
+func (p *ZitadelProvider) ActiveParticipant(ctx context.Context, subject string) (bool, error) {
+	if !identifier(subject, 128) || strings.HasPrefix(subject, "heimdall_agent_") {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := p.request(ctx, http.MethodGet, p.config.Issuer+"/v2/users/"+subject, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.config.LoginCredential)
+	req.Header.Set("Accept", "application/json")
+	resp, err := p.call(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, contract.ErrUnavailable
+	}
+	var result struct{ User zitadelUser }
+	if err = readJSON(ctx, resp, &result); err != nil {
+		return false, err
+	}
+	u := result.User
+	if u.UserID != subject || u.State == "" {
+		return false, contract.ErrUnavailable
+	}
+	return u.State == "USER_STATE_ACTIVE" && u.Human != nil && !u.Human.PasswordChangeRequired && u.Machine == nil && identifier(u.Details.ResourceOwner, 128), nil
+}
+
 func (p *ZitadelProvider) redirect(ctx context.Context, target string) (*url.URL, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

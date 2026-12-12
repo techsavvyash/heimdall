@@ -87,9 +87,15 @@ func (s *SessionControls) change(ctx context.Context, actor *Principal, action, 
 	if err != nil {
 		return SessionStatus{}, err
 	}
+	var cleanup ProviderCleanupStatus
+	if action == "revokeByClient" {
+		cleanup = runtime.CleanupClientOperation(ctx, target, idempotencyKey)
+	} else {
+		cleanup = runtime.CleanupOperation(ctx, idempotencyKey)
+	}
 	return SessionStatus{
 		OperationID: idempotencyKey, Status: "confirmed", Revision: receipt.Revision, Replayed: receipt.Replayed,
-		ProviderCleanup: runtime.CleanupOperation(ctx, idempotencyKey),
+		ProviderCleanup: cleanup,
 	}, nil
 }
 

@@ -47,7 +47,7 @@ func (b *boundIdentity) configureSessions(ctx context.Context, metadata identity
 	cfg := b.cfg
 	deployed := SessionDeployment{ProductID: cfg.ProductID, Environment: cfg.Environment, Issuer: cfg.Issuer, Audience: cfg.Audience}
 	endpoints := make(map[string]*identity.TokenEndpoint, len(clients))
-	opts := sessionsv06.Options{CheckSession: provider.CheckSession, Clients: map[string]SessionLimits{}, Cipher: b.storage.Cipher, Workspace: b.options.Workspace}
+	opts := sessionsv06.Options{AgentClients: b.agentClients, CheckSession: provider.CheckSession, Clients: map[string]SessionLimits{}, Cipher: b.storage.Cipher, Workspace: b.options.Workspace}
 	for i, client := range clients {
 		endpoint, err := identity.NewTokenEndpoint(metadata, client.ClientID, client.ClientSecret)
 		if err != nil {

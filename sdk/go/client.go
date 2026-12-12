@@ -55,6 +55,7 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
+	Authority                    *AuthorityOptions
 	Identity                     *IdentityOptions
 	ResourceAccess               ResourceAccess
 	TenantSSOPolicy              TenantSSOPolicySource
@@ -99,6 +100,7 @@ type Sessions interface {
 }
 
 type Client struct {
+	authority           *authorityRuntime
 	bound               *boundIdentity
 	managedExport       *managedExportRuntime
 	onboarding          *WorkspaceOnboarding
@@ -171,6 +173,11 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			return nil, err
 		}
 	}
+	authority, registry, err := captureAuthority(options, deployment.Manifest())
+	if err != nil {
+		return nil, err
+	}
+	options.Authority = authority
 	freshness := int64(60000)
 	if options.IdentityFreshnessMs != nil {
 		freshness = *options.IdentityFreshnessMs
@@ -458,6 +465,12 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	}
 	if options.Identity != nil {
 		client.bound, err = newBoundIdentity(ctx, client, options, cfg, profile, metadata, deployment.Manifest())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if authority != nil {
+		client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed)
 		if err != nil {
 			return nil, err
 		}

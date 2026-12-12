@@ -64,7 +64,7 @@ try {
   );
   writeFileSync(
     join(work, "consumer.ts"),
-    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus } from '@techsavvyash/heimdall-sdk';
+    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus, type ExecutionCredential, type ExecutionPrincipal, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
 declare const pool: Parameters<typeof createPostgresStorage>[0];
 const storage = createPostgresStorage(pool,{productId:'ledger',environment:'production',auditSinks:['siem']});
@@ -90,6 +90,16 @@ const authenticated: Principal = await runtime.authenticate!(handle, {signal});
 const revoked: Promise<SessionStatus> = runtime.sessions!.revoke(authenticated, 'session', {signal, idempotencyKey:'request'});
 const members: Promise<MemberPage> = runtime.tenant('acme').memberships!.list(authenticated, {limit:10, signal});
 void challenge; void revoked; void members;
+declare const workload: ExecutionCredential;
+const receipt: ExecutionReceipt = await runtime.executions!.bind(workload,{operationId:'bind-1'},{signal});
+const agent: ExecutionPrincipal = await runtime.executions!.authenticate(workload,{signal});
+await runtime.tenant('acme').resource('invoice','item').require(agent, 'read', {signal});
+await runtime.tenant('acme').delegations!.revoke(agent, {operationId:'end-1',grantId:'grant-1',expectedRevision:receipt.revision},{signal});
+await runtime.agents!.register(authenticated,{operationId:'register-1'},{signal});
+// @ts-expect-error Administrative control needs a directly authenticated human.
+await runtime.agents!.register(agent,{operationId:'register-2'},{signal});
+// @ts-expect-error A grant selector alone carries no proof of task isolation.
+await runtime.executions!.authenticate({executionId:'task'},{signal});
 // @ts-expect-error Raw access tokens cannot be passed as bound session credentials.
 runtime.authenticate!('access-token', {signal});
 // @ts-expect-error Unverified session references cannot administer another user's sessions.
@@ -142,9 +152,10 @@ try {
     join(consumer, "consumer.ts"),
     `import { Effect, type Scope } from 'effect';
 import { Heimdall, HeimdallError, makeHeimdall, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
-import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus, type SignInProgress, type SessionCredential, type SessionStatus, type MemberPage } from '@techsavvyash/heimdall-sdk';
+import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus, type SignInProgress, type SessionCredential, type SessionStatus, type MemberPage, type ExecutionPrincipal, type ExecutionCredential, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 declare const config: string, manifest: string, options: RuntimeOptions;
 declare const promisePrincipal: PromisePrincipal, handle: SessionCredential;
+declare const workload: ExecutionCredential;
 declare const otherBrand: unique symbol;
 declare const incompatible: Omit<Principal, symbol> & { readonly [otherBrand]: true };
 const make: Effect.Effect<EffectHeimdall, HeimdallError, Scope.Scope> =
@@ -156,6 +167,17 @@ const program = Effect.gen(function* () {
   const tenant = yield* service.tenant('acme');
   yield* tenant.can(checked, 'invoice.approve');
   yield* tenant.require(promisePrincipal, 'invoice.approve');
+  if (service.agents && service.executions && tenant.delegations && tenant.instructions) {
+    const confirmed: Effect.Effect<ExecutionReceipt,HeimdallError> =
+      service.executions.bind(workload,{operationId:'bind-1'});
+    yield* confirmed;
+    const who: ExecutionPrincipal = yield* service.executions.authenticate(workload);
+    yield* tenant.resource('invoice','record').require(who,'read');
+    yield* tenant.instructions.authorize(checked,{operationId:'op',instructionId:'job',executor:{issuer:who.issuer,subject:who.subject,kind:who.kind},target:{permission:'invoice.read'},expiresAt:1});
+    yield* service.agents.register(checked,{operationId:'register-1'});
+    // @ts-expect-error An isolated execution cannot administer the credential registry.
+    yield* service.agents.register(who,{operationId:'register-2'});
+  }
   if (service.authenticate && service.sessions && service.signIn && tenant.memberships) {
     const signin: Effect.Effect<SignInProgress, HeimdallError> =
       service.signIn.begin({clientId:'app', browserBinding:'browser', intent:'sign-in'});
