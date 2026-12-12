@@ -54,6 +54,15 @@ func TestClientPolicy(t *testing.T) {
 	if _, allowed := r.Rule("tool", "read", ""); allowed {
 		t.Fatal("workspace alias")
 	}
+	controls, err := NewRegistry([]ClientPolicy{{ClientID: "reader", Principals: []string{"human"}, Modes: []string{"independent"}, AllGranted: true, Administration: []string{"roles.list", "role_policy.read", "resource.grant"}}}, known)
+	if err != nil || !controls.Control("reader", "role_policy.read") || !controls.Control("reader", "resource.grant") {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"role_policy.set", "role_policy.migrate", "resource.revoke", "resource.recover"} {
+		if controls.Control("reader", action) {
+			t.Fatal("inferred administrative rights", action)
+		}
+	}
 	if r.Control("tool", "membership.list") || !r.Control("web@product", "membership.list") || r.Control("web@product", "membership.assign_roles") {
 		t.Fatal("unexpected admin permissions")
 	}

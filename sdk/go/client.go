@@ -60,6 +60,7 @@ type Options struct {
 	PermissionBatchSize int
 	// ClientPolicies enables client limits on direct human sessions without task infrastructure.
 	ClientPolicies               []ClientPolicy
+	RolePolicy                   *WorkspaceRolePolicyOptions
 	Authority                    *AuthorityOptions
 	Identity                     *IdentityOptions
 	ResourceAccess               ResourceAccess
@@ -107,6 +108,7 @@ type Sessions interface {
 type Client struct {
 	outboundGuard       func(string) (outbound.Scope, outbound.Authorize[*Principal])
 	snapshot            *auditflow.SnapshotSource
+	rolesRuntime        *rolePolicyRuntime
 	authority           *authorityRuntime
 	bound               *boundIdentity
 	managedExport       *managedExportRuntime
@@ -192,6 +194,16 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		return nil, err
 	}
 	options.Authority = authority
+	if (options.RolePolicy != nil) != (deployment.Artifact().RolePolicy != nil) {
+		return nil, ErrInvalidArgument
+	}
+	if options.RolePolicy != nil {
+		role := *options.RolePolicy
+		if registry == nil || storage.BoundSessions == nil || storage.Managed == nil || storage.Managed.Operations == nil || storage.Managed.Workspace == nil || role.Authorize == nil || role.AuthorizeMaintenance == nil || role.AuthorizeGrant == nil || role.VerifyQuiescence == nil {
+			return nil, ErrInvalidArgument
+		}
+		options.RolePolicy = &role
+	}
 	freshness := int64(60000)
 	if options.IdentityFreshnessMs != nil {
 		freshness = *options.IdentityFreshnessMs
@@ -298,6 +310,12 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		scope:   contract.CursorScope{ProductID: cfg.ProductID, Environment: cfg.Environment, ModelID: cfg.OpenFGA.ModelID},
 		version: cfg.ManifestVersion, auth: authentication, model: model, managed: managed,
 	}}
+	policy := policyAdministration{authentication, model, cfg, options.PolicyVersion}
+	if options.RolePolicy != nil {
+		if err := policy.enableRoles(ctx, client, managed, options.Storage.BoundSessions.DB, options.RolePolicy, deployment.Artifact()); err != nil {
+			return nil, err
+		}
+	}
 	if options.AuthorizeManagedExport != nil {
 		if managed == nil || managed.ExportReader == nil {
 			return nil, ErrInvalidArgument
