@@ -1,0 +1,69 @@
+{
+  "issuer": "https://issuer.example",
+  "now": 1797075000000,
+  "assertionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "header": { "alg": "RS256", "typ": "JWT", "kid": "machine-key" },
+  "claims": {
+    "sub": "machine-subject",
+    "iss": "machine-subject",
+    "aud": ["https://issuer.example"],
+    "jti": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "iat": 1797075000,
+    "exp": 1797075060
+  },
+  "cases": [
+    { "name": "bound assertion", "outcome": "selected" },
+    {
+      "name": "scalar issuer audience",
+      "claims": { "aud": "https://issuer.example" },
+      "outcome": "selected"
+    },
+    {
+      "name": "machine subject mismatch",
+      "claims": { "iss": "sibling-machine" },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "same issuer with another audience",
+      "claims": { "aud": ["https://issuer.example", "https://unrelated.example"] },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "another challenge",
+      "claims": { "jti": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "expired at exact deadline",
+      "claims": { "iat": 1797074940, "exp": 1797075000 },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "future issue time",
+      "claims": { "iat": 1797075001 },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "assertion longer than a minute",
+      "claims": { "exp": 1797075061 },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "not yet valid",
+      "claims": { "nbf": 1797075001 },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "unexpected algorithm",
+      "header": { "alg": "HS256" },
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "external key reference",
+      "header": { "jku": "https://unrelated.example/keys" },
+      "outcome": "unauthenticated"
+    },
+    { "name": "duplicate subject claim", "duplicateClaim": true, "outcome": "unauthenticated" },
+    { "name": "duplicate key selector", "duplicateHeader": true, "outcome": "unauthenticated" }
+  ]
+}
