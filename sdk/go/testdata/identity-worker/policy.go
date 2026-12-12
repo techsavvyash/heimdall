@@ -77,6 +77,9 @@ func configurePolicies(opt *h.Options, s options) error {
 }
 
 func (w *worker) policyCommand(ctx context.Context, q request, actor *h.Principal) (any, error) {
+	if q.Op == "policy.contract" {
+		return policyContract(ctx, q)
+	}
 	t := w.app.Tenant(q.Workspace)
 	p := t.RolePolicy()
 	r := t.Resource(q.Name, q.Target)
