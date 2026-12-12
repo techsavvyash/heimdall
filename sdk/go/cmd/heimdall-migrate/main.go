@@ -22,6 +22,7 @@ func run() int {
 	initialize := flag.Bool("initialize-session-schema", false, "explicitly authorize installation in the selected application database")
 	managedOwnership := flag.Bool("upgrade-managed-ownership", false, "upgrade managed storage for multiple owners")
 	managedRetirement := flag.Bool("upgrade-managed-retirement", false, "upgrade managed storage for workspace retirement")
+	managedGenerations := flag.Bool("upgrade-managed-generations", false, "activate managed membership generations on a ready v0.6 database")
 	managed := flag.Bool("initialize-managed-schema", false, "install managed schema after verifying session/audit readiness")
 	setup := flag.Bool("initialize-setup-schema", false, "install the independent operator setup journal")
 	status := flag.String("status", "", "read-only compatibility status: session, managed, setup, audit-v2, managed-v2, audit-v3, managed-v3, audit-v4, managed-v4, audit-v5 or managed-v5")
@@ -49,6 +50,7 @@ func run() int {
 	prepareMode := *prepare || *capacity || *retention || *holdRelease || *retirementIndex
 	activateMode := *activate || *capacityActivate || *retentionActivate || *holdReleaseActivate
 	backfillMode := *backfill || *capacityBackfill || *retentionBackfill
+	managedUpgrade := *managedOwnership || *managedRetirement || *managedGenerations
 	batchSet := false
 	capacitySet := false
 	retentionSet := false
@@ -113,13 +115,16 @@ func run() int {
 	if *managedRetirement {
 		modes++
 	}
+	if *managedGenerations {
+		modes++
+	}
 	if *managed {
 		modes++
 	}
 	if *status != "" {
 		modes++
 	}
-	if ((*managedOwnership || *managedRetirement) && !*drained) || (*retention && (*directory == "" || !*drained || *sqlPath != "" || *retentionRows < 1 || *retentionRows > 1099511627775 || *retentionBytes < 8192 || *retentionBytes > 9007199254740991)) || (!*retention && retentionSet) || (*capacity && (*directory == "" || !*drained || *sqlPath != "" || *capacityEvents < 1 || *capacityEvents > 9007199254740991 || *capacityBytes < 1 || *capacityBytes > 9007199254740991 || *capacityDeliveries < 1 || *capacityDeliveries > 9007199254740991)) || (!*capacity && capacitySet) || (activateMode && (!*drained || *directory != "" || *sqlPath != "")) || (backfillMode && (!*drained || *directory != "" || *sqlPath != "" || *batch < 1 || *batch > 100)) || (!backfillMode && batchSet) || modes != 1 || dsn == "" || flag.NArg() != 0 || (prepareMode && (*directory == "" || !*drained || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && (*directory != "" || (*drained && !*managedOwnership && !*managedRetirement))) || (*status != "" && (*status != "session" && *status != "managed" && *status != "setup" && *status != "audit-v2" && *status != "managed-v2" && *status != "audit-v3" && *status != "managed-v3" && *status != "audit-v4" && *status != "managed-v4" && *status != "audit-v5" && *status != "managed-v5" || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && *status == "" && *sqlPath == "") {
+	if (managedUpgrade && !*drained) || (*retention && (*directory == "" || !*drained || *sqlPath != "" || *retentionRows < 1 || *retentionRows > 1099511627775 || *retentionBytes < 8192 || *retentionBytes > 9007199254740991)) || (!*retention && retentionSet) || (*capacity && (*directory == "" || !*drained || *sqlPath != "" || *capacityEvents < 1 || *capacityEvents > 9007199254740991 || *capacityBytes < 1 || *capacityBytes > 9007199254740991 || *capacityDeliveries < 1 || *capacityDeliveries > 9007199254740991)) || (!*capacity && capacitySet) || (activateMode && (!*drained || *directory != "" || *sqlPath != "")) || (backfillMode && (!*drained || *directory != "" || *sqlPath != "" || *batch < 1 || *batch > 100)) || (!backfillMode && batchSet) || modes != 1 || dsn == "" || flag.NArg() != 0 || (prepareMode && (*directory == "" || !*drained || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && (*directory != "" || (*drained && !managedUpgrade))) || (*status != "" && (*status != "session" && *status != "managed" && *status != "setup" && *status != "audit-v2" && *status != "managed-v2" && *status != "audit-v3" && *status != "managed-v3" && *status != "audit-v4" && *status != "managed-v4" && *status != "audit-v5" && *status != "managed-v5" || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && *status == "" && *sqlPath == "") {
 		fmt.Fprintln(os.Stderr, "select one initialization, status, drained upgrade preparation, backfill or activation mode with its required inputs")
 		return 2
 	}
@@ -241,6 +246,8 @@ func run() int {
 		err = postgres.CheckManagedReadiness(ctx, db)
 	case *status == "session":
 		err = postgres.CheckReadiness(ctx, db)
+	case *managedGenerations:
+		err = postgres.UpgradeManagedMembershipGenerations(ctx, db, migration)
 	case *managedRetirement:
 		err = postgres.UpgradeManagedRetirement(ctx, db, migration)
 	case *managedOwnership:
@@ -266,6 +273,8 @@ func run() int {
 		if json.NewEncoder(os.Stdout).Encode(step) != nil {
 			return 1
 		}
+	} else if *managedGenerations {
+		fmt.Println("managed membership generations ready; reader and writer protocol 6 required")
 	} else if *managedRetirement {
 		fmt.Println("managed retirement schema v3 ready")
 	} else if *managedOwnership {
