@@ -45,8 +45,9 @@ export async function withMigrations(run, { binary, signal } = {}) {
 export async function installBaseline(
   migrate,
   adminURL,
-  { generations = false, extensions = false } = {},
+  { generations = false, extensions = false, auditBudget } = {},
 ) {
+  const { events = 10000, deliveries = 32000, retainedRows = 18000 } = auditBudget ?? {};
   const session = join(persistence, "session");
   const managed = join(persistence, "managed");
   const drained = ["--writers-drained"];
@@ -65,13 +66,13 @@ export async function installBaseline(
           "--prepare-capacity-upgrade",
           ...directory,
           "--capacity-events",
-          "10000",
+          String(events),
           "--capacity-bytes",
           // Every pending decision reserves two 1.5 MB records. Budget for
           // a full 256-action snapshot plus its parent and existing history.
           "1000000000",
           "--capacity-deliveries",
-          "32000",
+          String(deliveries),
         ],
         ["--backfill-capacity-upgrade", ...drained],
         ["--backfill-capacity-upgrade", ...drained],
@@ -81,9 +82,9 @@ export async function installBaseline(
           ...directory,
           // The four pairings share an append-only decision and event history.
           "--retention-rows",
-          "18000",
+          String(retainedRows),
           "--retention-bytes",
-          "147456000",
+          String(retainedRows * 8192),
         ],
         ["--backfill-retention-upgrade", ...drained],
         ["--backfill-retention-upgrade", ...drained],

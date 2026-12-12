@@ -17,11 +17,10 @@ import {
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const persistence = join(root, "contracts/persistence");
 
-function installLabBaseline(databaseURL, generations = false, extensions = false) {
-  return withMigrations(
-    (migrate) => installBaseline(migrate, databaseURL, { generations, extensions }),
-    { binary: process.env.HEIMDALL_TEST_IDENTITY_MIGRATE },
-  );
+function installLabBaseline(databaseURL, options) {
+  return withMigrations((migrate) => installBaseline(migrate, databaseURL, options), {
+    binary: process.env.HEIMDALL_TEST_IDENTITY_MIGRATE,
+  });
 }
 
 function transact(databaseURL, run) {
@@ -51,7 +50,7 @@ function validateScope({ productId, environment, modelId, storeId, modelHash, ma
 
 // Local qualification only. The test scope is created through real SDK operations.
 // The scoped writer uses the runtime grants and cannot advance either migration ledger.
-export async function prepareDatabase(databaseURL, scope) {
+export async function prepareDatabase(databaseURL, scope, { auditBudget } = {}) {
   validateScope(scope);
   const name = "heimdall_identity_" + randomBytes(12).toString("hex");
   const writer = name + "_writer";
@@ -100,7 +99,7 @@ export async function prepareDatabase(databaseURL, scope) {
         GRANT CONNECT ON DATABASE ${name} TO ${writer};
       `);
     });
-    await installLabBaseline(adminURL);
+    await installLabBaseline(adminURL, { auditBudget });
     await withDatabase(adminURL, (pool) => stageFoundation(pool, writer));
     await withDatabase(writerURL, (pool) => checkFoundation(pool, false));
   } catch (error) {
@@ -161,7 +160,7 @@ export async function prepareDatabase(databaseURL, scope) {
     },
     async activatePolicies() {
       assert(activated, "A bound session database is required");
-      await installLabBaseline(adminURL, true, true);
+      await installLabBaseline(adminURL, { generations: true, extensions: true });
       await transact(adminURL, async (client) => {
         await client.query(`
          GRANT USAGE ON SCHEMA heimdall_resources,heimdall_rolepolicy TO ${writer};
@@ -175,8 +174,8 @@ export async function prepareDatabase(databaseURL, scope) {
     },
     async activateAuthority() {
       assert(activated, "A bound session database is required");
-      await installLabBaseline(adminURL, true);
-      await installLabBaseline(adminURL, true); // Retrying an interrupted deployment is safe.
+      await installLabBaseline(adminURL, { generations: true });
+      await installLabBaseline(adminURL, { generations: true }); // Retrying an interrupted deployment is safe.
       const ddl = await Promise.all(
         ["agents/0001.sql", "delegation/0001.sql"].map((file) =>
           readFile(join(persistence, file), "utf8"),

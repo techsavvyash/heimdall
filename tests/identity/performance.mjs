@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { inTransaction } from "../../deploy/local/database.mjs";
 import { pairLab } from "./authority-host.mjs";
 import { activate, withIdentityLab } from "./lab.mjs";
 import { performanceFixture, performanceWorkloads } from "./performance-fixture.mjs";
@@ -64,39 +63,6 @@ function percentiles(values) {
   const rank = (fraction) =>
     ordered.length ? round(ordered[Math.ceil(ordered.length * fraction) - 1]) : null;
   return { p50: rank(0.5), p95: rank(0.95), p99: rank(0.99) };
-}
-
-async function configureAuditBudget(lab) {
-  // Only this disposable benchmark uses these limits. Keep the upgrade
-  // receipts consistent with the runtime ledger and leave all charges intact.
-  await inTransaction(lab.sql, async (client) => {
-    const payload = await client.query(
-      `WITH revised AS (
-        UPDATE heimdall_capacity.policy
-           SET event_limit=GREATEST(event_limit,$1::bigint),
-               delivery_limit=GREATEST(delivery_limit,$2::bigint)
-         WHERE singleton RETURNING event_limit,delivery_limit
-      )
-      UPDATE heimdall_capacity.upgrade
-         SET event_limit=revised.event_limit,delivery_limit=revised.delivery_limit
-        FROM revised WHERE singleton`,
-      [auditBudget.events, auditBudget.deliveries],
-    );
-    const retention = await client.query(
-      `WITH revised AS (
-        UPDATE heimdall_retention.capacity
-           SET row_limit=GREATEST(row_limit,$1::bigint),
-               byte_limit=GREATEST(byte_limit,$1::bigint*8192)
-         WHERE singleton RETURNING row_limit,byte_limit
-      )
-      UPDATE heimdall_retention.upgrade
-         SET row_limit=revised.row_limit,byte_limit=revised.byte_limit
-        FROM revised WHERE singleton`,
-      [auditBudget.retainedRows],
-    );
-    assert.equal(payload.rowCount, 1);
-    assert.equal(retention.rowCount, 1);
-  });
 }
 
 async function auditCapacity(lab) {
@@ -290,8 +256,6 @@ try {
     },
     async (lab) => {
       await activate(lab);
-      stage = "configure benchmark audit capacity";
-      await configureAuditBudget(lab);
       stage = "enable authority and policy storage";
       await lab.db.activateAuthority();
       await lab.db.activatePolicies();
@@ -334,7 +298,7 @@ try {
         configured,
       );
     },
-    { resources: "policy" },
+    { resources: "policy", auditBudget },
   );
   console.log(
     JSON.stringify({
