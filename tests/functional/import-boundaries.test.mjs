@@ -100,3 +100,29 @@ test("fails closed when an import-bearing source file cannot be parsed", async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("covers fixed template imports, TS import aliases, private chunks and null exports", async () => {
+  const { root, sdk } = await makeWorkspace("await import(`@techsavvyash/heimdall-sdk/internal`);");
+  try {
+    const manifest = JSON.parse(await readFile(join(sdk, "package.json"), "utf8"));
+    manifest.exports["./internal"] = null;
+    await writeFile(join(sdk, "package.json"), JSON.stringify(manifest));
+    await writeFile(
+      join(root, "examples/aliases.cts"),
+      'import alias = require("@techsavvyash/heimdall-sdk/private");',
+    );
+    await mkdir(join(root, "tests"));
+    await writeFile(
+      join(root, "tests/probe.mjs"),
+      'import "../sdk/typescript/dist/index.js"; import "../sdk/typescript/dist/private-chunk.js";',
+    );
+    const errors = await findBoundaryViolations(root);
+    assert.deepEqual(errors.map(({ specifier }) => specifier).sort(), [
+      "../sdk/typescript/dist/private-chunk.js",
+      "@techsavvyash/heimdall-sdk/internal",
+      "@techsavvyash/heimdall-sdk/private",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

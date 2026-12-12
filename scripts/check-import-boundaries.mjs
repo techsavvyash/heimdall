@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseSync } from "oxc-parser";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
-const SOURCE_EXTENSIONS = new Set([".cjs", ".js", ".jsx", ".mjs", ".ts", ".tsx"]);
+const SOURCE_EXTENSIONS = new Set([".cjs", ".js", ".jsx", ".mjs", ".cts", ".mts", ".ts", ".tsx"]);
 const WALK_IGNORES = new Set([".git", "dist", "node_modules"]);
 
 function isWithin(parent, child) {
@@ -39,27 +39,28 @@ function getImportSpecifiers(filePath, source) {
     );
   }
   const specifiers = [];
+  function record(literal) {
+    if (typeof literal?.value === "string") specifiers.push(literal.value);
+    if (literal?.type === "TemplateLiteral" && literal.expressions.length === 0)
+      specifiers.push(literal.quasis[0].value.cooked);
+  }
   const visit = (node) => {
     if (!node || typeof node !== "object") return;
-    if (
-      (node.type === "ImportDeclaration" ||
-        node.type === "ExportNamedDeclaration" ||
-        node.type === "ExportAllDeclaration") &&
-      typeof node.source?.value === "string"
-    ) {
-      specifiers.push(node.source.value);
-    } else if (
-      (node.type === "ImportExpression" || node.type === "TSImportType") &&
-      typeof node.source?.value === "string"
-    ) {
-      specifiers.push(node.source.value);
-    } else if (
-      node.type === "CallExpression" &&
-      node.callee?.type === "Identifier" &&
-      node.callee.name === "require" &&
-      typeof node.arguments?.[0]?.value === "string"
-    ) {
-      specifiers.push(node.arguments[0].value);
+    switch (node.type) {
+      case "ImportDeclaration":
+      case "ExportNamedDeclaration":
+      case "ExportAllDeclaration":
+      case "ImportExpression":
+      case "TSImportType":
+        record(node.source);
+        break;
+      case "TSExternalModuleReference":
+        record(node.expression);
+        break;
+      case "CallExpression":
+        if (node.callee?.type === "Identifier" && node.callee.name === "require")
+          record(node.arguments[0]);
+        break;
     }
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) value.forEach(visit);
@@ -80,7 +81,9 @@ function getExportedSubpaths(exportsField) {
   if (exportsField === undefined) return new Set(["."]);
   if (typeof exportsField === "string" || Array.isArray(exportsField)) return new Set(["."]);
   if (Object.keys(exportsField).some((key) => key.startsWith("."))) {
-    return new Set(Object.keys(exportsField).filter((key) => !key.includes("*")));
+    return new Set(
+      Object.keys(exportsField).filter((key) => !key.includes("*") && exportsField[key] !== null),
+    );
   }
   return new Set(["."]);
 }
@@ -94,6 +97,12 @@ export async function findBoundaryViolations(rootDirectory) {
   const testsRoot = resolve(root, "tests");
   const sdkPackage = JSON.parse(await readFile(resolve(sdkRoot, "package.json"), "utf8"));
   const exportedSubpaths = getExportedSubpaths(sdkPackage.exports);
+  const publicFiles = new Set();
+  const collectExports = (entry) => {
+    if (typeof entry === "string") publicFiles.add(resolve(sdkRoot, entry));
+    else if (entry) Object.values(entry).forEach(collectExports);
+  };
+  collectExports(sdkPackage.exports);
   const files = [];
   for (const directory of [sdkRoot, resolve(root, "scripts"), testsRoot, examplesRoot]) {
     try {
@@ -116,9 +125,21 @@ export async function findBoundaryViolations(rootDirectory) {
         });
       }
 
-      if (!specifier.startsWith(".") && !isAbsolute(specifier)) continue;
-      const target = resolve(dirname(importer), specifier);
-      if (!isWithin(sdkRoot, importer) && isWithin(sdkSource, target)) {
+      if (!specifier.startsWith(".") && !isAbsolute(specifier) && !specifier.startsWith("file:"))
+        continue;
+      const target = specifier.startsWith("file:")
+        ? fileURLToPath(specifier)
+        : resolve(dirname(importer), specifier);
+      // Integration runners can load exact built entry points and SDK test
+      // fixtures. Product code must use a declared package import.
+      if (
+        !isWithin(sdkRoot, importer) &&
+        isWithin(sdkRoot, target) &&
+        !(
+          isWithin(testsRoot, importer) &&
+          (publicFiles.has(target) || isWithin(resolve(sdkRoot, "test/fixtures"), target))
+        )
+      ) {
         violations.push({
           file: relative(root, importer),
           specifier,
@@ -127,12 +148,15 @@ export async function findBoundaryViolations(rootDirectory) {
       }
       if (
         isWithin(sdkRoot, importer) &&
-        (isWithin(examplesRoot, target) || isWithin(testsRoot, target))
+        (isWithin(examplesRoot, target) ||
+          isWithin(testsRoot, target) ||
+          (isWithin(sdkSource, importer) && !isWithin(sdkSource, target)))
       ) {
         violations.push({
           file: relative(root, importer),
           specifier,
-          reason: "the SDK package cannot depend on workspace examples or external tests",
+          reason:
+            "the SDK package cannot depend on examples, tests or files outside the SDK source",
         });
       }
     }
