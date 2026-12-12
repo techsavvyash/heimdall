@@ -85,7 +85,10 @@ func (b *boundIdentity) claim(ctx context.Context, in signin.Completion, recipie
 	if grant == nil || grant.Kind == "public" {
 		return nil, nil
 	}
-	if b.options.ClaimEnrollment == nil || in.Scope.WorkspaceID == "" || grant.WorkspaceID != in.Scope.WorkspaceID || b.client.membership == nil {
+	if ok, err := b.currentGrant(ctx, in); err != nil || !ok {
+		if err != nil {
+			return nil, err
+		}
 		return nil, ErrForbidden
 	}
 	claim := EnrollmentClaim{Scope: in.Scope, Recipient: recipient, Admission: *grant}
@@ -109,18 +112,38 @@ func (b *boundIdentity) claim(ctx context.Context, in signin.Completion, recipie
 	return sponsor, nil
 }
 
+func (b *boundIdentity) failedAdmission(ctx context.Context, in signin.Completion, err error) error {
+	grant := in.Admission
+	if grant == nil || grant.Kind == "public" {
+		return err
+	}
+	outcome := "unavailable"
+	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnauthenticated) {
+		outcome = "denied"
+	}
+	audit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if failure := b.auditEligibility(audit, signin.EnrollmentAudit{Scope: in.Scope, Identity: signin.VerifiedIdentity{Issuer: in.Evidence.Issuer, Subject: in.Evidence.Subject}, PolicyRevision: grant.PolicyRevision, Policy: grant.Kind, Outcome: outcome}); failure != nil {
+		return ErrAuditUnavailable
+	}
+	return err
+}
+
 func (b *boundIdentity) complete(ctx context.Context, in signin.Completion) (result IssuedSession, err error) {
 	recipient := Identity{Issuer: in.Evidence.Issuer, Subject: in.Evidence.Subject}
-	sponsor, err := b.claim(ctx, in, recipient)
-	if err != nil {
-		return IssuedSession{}, err
+	grant := in.Admission
+	if time.Now().UnixMilli() >= enrollmentDeadline(in) ||
+		grant != nil && grant.Kind != "public" &&
+			(b.options.ClaimEnrollment == nil || in.Scope.WorkspaceID == "" || grant.WorkspaceID != in.Scope.WorkspaceID || b.client.membership == nil) {
+		return IssuedSession{}, b.failedAdmission(ctx, in, ErrForbidden)
 	}
+	// Claim an enrollment source only after the private family passes its cutoff.
 	issued, err := b.sessions.Issue(ctx, in.Scope.ClientID, sessionsv06.Issue{
 		Flow: in.Flow, ProviderSessionID: in.ProviderSession.SessionID, ProviderVerifiedAt: in.ProviderSession.VerifiedAt, Evidence: in.Evidence, AuthenticatedAt: in.AuthenticatedAt, WorkspaceID: in.Scope.WorkspaceID, EnterpriseEvidence: in.EnterpriseEvidence,
 		Tokens: sessionsv06.ProviderTokens{AccessToken: in.AccessToken, RefreshToken: in.RefreshToken},
 	})
 	if err != nil {
-		return IssuedSession{}, err
+		return IssuedSession{}, b.failedAdmission(ctx, in, err)
 	}
 	// Failed admission never releases a handle. Revoke even when the request was cancelled.
 	defer func() {
@@ -138,10 +161,13 @@ func (b *boundIdentity) complete(ctx context.Context, in signin.Completion) (res
 	credential := SessionCredential{ClientID: in.Scope.ClientID, Handle: issued.Handle}
 	actor, err := b.client.Authenticate(ctx, credential)
 	if err != nil {
-		return IssuedSession{}, err
+		return IssuedSession{}, b.failedAdmission(ctx, in, err)
+	}
+	sponsor, err := b.claim(ctx, in, recipient)
+	if err != nil {
+		return IssuedSession{}, b.failedAdmission(ctx, in, err)
 	}
 	if sponsor != nil {
-		grant := in.Admission
 		members := b.client.Tenant(grant.WorkspaceID).Memberships()
 		members.validUntil = enrollmentDeadline(in)
 		members.eligibility = func(ctx context.Context) (bool, error) { return b.currentGrant(ctx, in) }

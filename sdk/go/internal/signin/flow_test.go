@@ -34,6 +34,10 @@ type fixture struct {
 		Name, Mode, Outcome string
 		Roles               []string
 	}
+	SCIMGrantKeys []struct {
+		Name, ActivationID, ExternalID, IdempotencyKey string
+		Roles                                          []string
+	}
 	PasswordEmail []struct {
 		Name, Outcome          string
 		Registration, Verified bool
@@ -50,7 +54,7 @@ func loadFixture(t *testing.T) fixture {
 	if err := json.Unmarshal(encoded, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Flows) == 0 || len(cases.Admissions) == 0 || len(cases.PasswordEmail) == 0 {
+	if len(cases.Flows) == 0 || len(cases.Admissions) == 0 || len(cases.PasswordEmail) == 0 || len(cases.SCIMGrantKeys) == 0 {
 		t.Fatal("missing shared sign-in vectors")
 	}
 	return cases
@@ -491,6 +495,23 @@ func TestSharedEnrollments(t *testing.T) {
 			replayed, replayErr := decide()
 			if !reflect.DeepEqual(plan, replayed) || !errors.Is(err, replayErr) {
 				t.Fatal("decision was not stable")
+			}
+		})
+	}
+}
+
+func TestSCIMGrantKeys(t *testing.T) {
+	for _, item := range loadFixture(t).SCIMGrantKeys {
+		t.Run(item.Name, func(t *testing.T) {
+			target := PolicyScope{Scope: scope, WorkspaceID: "target", Intent: Enroll}
+			target.ClientID = "web"
+			deps := Dependencies[string]{ReadDirectory: func(context.Context, PolicyScope, string, string) (DirectoryObservation, error) {
+				return DirectoryObservation{Issuer: issuer, OrganizationID: organization, Subject: subject, State: "active", ExternalID: item.ExternalID, ActivationID: item.ActivationID}, nil
+			}}
+			policy := Policy{Revision: "current", Methods: []Method{Password}, Enrollment: Enrollment{Kind: "scim-only", OrganizationID: organization, RuleID: "mapping", Roles: item.Roles}}
+			plan, err := evaluateEnrollment(t.Context(), deps, target, verifiedAccess("web"), policy, "", func() int64 { return started })
+			if err != nil || plan == nil || plan.IdempotencyKey != item.IdempotencyKey || plan.ActivationID != item.ActivationID || !reflect.DeepEqual(item.Roles, plan.Roles) {
+				t.Fatalf("unexpected activation grant: %#v, %v", plan, err)
 			}
 		})
 	}

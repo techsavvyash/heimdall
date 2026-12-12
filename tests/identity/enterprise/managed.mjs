@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { activate, attempt, clients, login, matrix, openPair, withIdentityLab } from "../lab.mjs";
 import { withEnterpriseDirectories } from "./fixture.mjs";
@@ -8,6 +9,8 @@ import { waitFor } from "../../issuer/lifecycle.mjs";
 
 const federationCallbackUri = "https://enterprise-fixture.example.invalid/federation";
 const viewer = "viewer";
+const approver = "approver";
+const installedDirectory = new WeakSet();
 const permission = "invoice.read";
 let stage = "startup";
 let currentPair = "setup";
@@ -25,7 +28,7 @@ export function managedProbeDiagnostic(error) {
     " " +
     stage +
     "." +
-    (/^(?:ts|go) (?:worker ended or timed out at )?(?:init|begin|advance|authenticate|refresh|can|create|roles|add|remove|revoke)(?: result category)?$/.test(
+    (/^(?:ts|go) (?:worker ended or timed out at )?(?:init|begin|advance|authenticate|refresh|can|create|roles|add|remove|revoke|transferOwnership|directoryObserve|directoryPending|directoryCleanup|directoryPrepare|directoryRelease|claimCount)(?: result category)?$/.test(
       text,
     )
       ? " " +
@@ -36,6 +39,7 @@ export function managedProbeDiagnostic(error) {
           "forbidden",
           "unavailable",
           "not_found",
+          "conflict",
           "unexpected",
         ].includes(error.actual)
           ? " (" + error.actual + ")"
@@ -102,14 +106,17 @@ async function federationFinish(
   settings,
   intent = "sign-in",
   profile = "browser",
+  prepared,
 ) {
-  const { binding, input, verifier } = attempt(lab, profile, {
-    workspaceId,
-    method: "sso",
-    intent,
-  });
+  const { binding, input, verifier } =
+    prepared?.turn ??
+    attempt(lab, profile, {
+      workspaceId,
+      method: "sso",
+      intent,
+    });
   stage = directory.protocol + " SDK begin";
-  const started = await a.call("begin", { input }, undefined, settings);
+  const started = prepared?.progress ?? (await a.call("begin", { input }, undefined, settings));
   assert(started.step === "federation" && started.url, "SDK did not start federation");
   stage = directory.protocol + " upstream sign-in";
   const url = await directory.followRedirect(started.url, federationCallbackUri);
@@ -323,11 +330,60 @@ async function isolateRevocationStore(lab, worker, credential, settings) {
   }
 }
 
+async function installDirectoryLifecycle(lab) {
+  if (installedDirectory.has(lab.sql)) return;
+  const role = new URL(lab.db.writerURL).username;
+  assert(/^[a-z][a-z0-9_]+$/.test(role), "Unexpected disposable writer name");
+  for (const revision of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    const migration = new URL(
+      `../../../contracts/persistence/directory/000${revision}.sql`,
+      import.meta.url,
+    );
+    await lab.sql.query(await readFile(migration, "utf8"));
+  }
+  await lab.sql.query(`
+    GRANT USAGE ON SCHEMA heimdall_directory TO "${role}";
+    GRANT USAGE ON SEQUENCE heimdall_directory.cleanup_revision TO "${role}";
+    GRANT SELECT, INSERT, UPDATE ON heimdall_directory.deactivations TO "${role}";
+    GRANT SELECT ON heimdall_directory.enrollments TO "${role}";
+    GRANT DELETE ON heimdall.identity_denials TO "${role}";
+  `);
+  installedDirectory.add(lab.sql);
+}
+
+async function cleanupDirectory(lab, a, b, directory, manager, managerSettings, workspace) {
+  const observer = {
+    target: directory.subject,
+    organizationId: directory.organizationId,
+    token: directory.scim.readerToken,
+  };
+  assert.equal((await a.call("directoryObserve", observer)).state, "inactive");
+  const pending = await b.call("directoryPending", observer);
+  const revision = pending.find((item) => item.subject === directory.subject)?.revision;
+  assert(revision, "The peer cannot see the durable deactivation");
+  await authenticate(b, manager.credential, manager.actor, manager.subject, managerSettings);
+  const cleaned = await b.call(
+    "directoryCleanup",
+    { ...observer, revision, actor: manager.actor, workspaces: [workspace] },
+    undefined,
+    managerSettings,
+  );
+  assert.equal(cleaned.status, "confirmed");
+  assert.deepEqual(await directRelations(lab, workspace, directory.subject), []);
+  return { ...observer, revision };
+}
+
 export async function managedEnterpriseLane(lab, pair, { directories }) {
   currentPair = pair.join("-");
+  stage = "install directory lifecycle";
+  await installDirectoryLifecycle(lab);
   stage = "provision mapped SAML identity";
   const email = "same-pair-" + randomUUID() + "@example.invalid";
   const saml = await directories.saml.provision({ email });
+  stage = "provision directory lifecycle manager";
+  const manager = await directories.saml.provision({
+    email: "manager-" + randomUUID() + "@example.invalid",
+  });
   stage = "provision mapped OIDC identity";
   const oidc = await directories.oidc.provision({ email });
   stage = "provision unmapped identity";
@@ -355,6 +411,7 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       const south = await createWorkspace(b, "South OIDC");
       for (const [workspace, target] of [
         [north, oidc.subject],
+        [north, manager.subject],
         [south, saml.subject],
         [south, oidc.subject],
       ]) {
@@ -397,6 +454,15 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       assert.deepEqual(await directRelations(lab, north, oidc.subject), expectedRoles);
       assert.deepEqual(await directRelations(lab, north, saml.subject), []);
 
+      stage = "delegate directory workspace ownership";
+      await authenticate(b, operator.credential, "operator", operatorSubject);
+      const transfer = await b.call("transferOwnership", {
+        actor: "operator",
+        workspace: north,
+        target: manager.subject,
+        key: randomUUID(),
+      });
+      assert.equal(transfer.status, "confirmed");
       const policies = {
         [north]: policy(saml, {
           kind: "scim-only",
@@ -408,7 +474,7 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       };
       const northSettings = {
         policies,
-        sponsor: lab.users.operator.id,
+        sponsor: manager.subject,
         expectedRecipient: saml.subject,
         directory: await observeDirectory(saml, saml.subject, initialActivation),
       };
@@ -550,55 +616,164 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       await isolateRevocationStore(lab, b, northCredential, northSettings);
       await can(b, northSession, north, true, northSettings);
 
-      stage = "SCIM deactivation and reactivation";
-      await saml.scim.disable(saml.subject);
-      await saml.scim.observe(saml.subject, (identity) => identity.active === false);
-      await saml.scim.activate(saml.subject);
-      await saml.scim.observe(saml.subject, (identity) => identity.active === true);
-      const oldActivation = await activationEvent(saml, "user.reactivated");
-      const deletionCredential = await issue(
+      stage = "qualify the SCIM cleanup operator under strict SSO";
+      const managerSettings = {
+        policies,
+        directory: await observeDirectory(manager, manager.subject),
+      };
+      const managerCredential = await issue(
         lab,
         b,
         a,
-        saml,
+        manager,
         north,
-        northSettings,
+        managerSettings,
         "sign-in",
         "browser",
       );
+      const managerSession = {
+        actor: "directory-manager",
+        subject: manager.subject,
+        credential: managerCredential,
+      };
+      const turn = attempt(lab, "browser", { workspaceId: north, method: "sso", intent: "enroll" });
+      const progress = await a.call("begin", { input: turn.input }, undefined, northSettings);
       const pending = await federationFinish(lab, a, b, saml, north, northSettings, "enroll");
+
       stage = "SCIM historical activation replay after disable";
+      await authenticate(b, northCredential, "pre-cutoff-north", saml.subject, northSettings);
       await saml.scim.disable(saml.subject);
       await saml.scim.observe(saml.subject, (identity) => identity.active === false);
       const replay = (await saml.scim.events(saml.subject)).find(
-        (event) => event.sequence === oldActivation.sequence,
+        (event) => event.sequence === initialActivation.sequence,
       );
-      assert.deepEqual(replay, oldActivation);
+      assert.deepEqual(replay, initialActivation);
       const revokedSettings = {
         ...northSettings,
         directory: await observeDirectory(saml, saml.subject, replay),
       };
-      assert(
-        revokedSettings.directory.state === "inactive",
-        "Historical activation did not match current provider state",
-      );
+      assert.equal(revokedSettings.directory.state, "inactive");
       const unchanged = await recordCount(lab);
-      // The pinned issuer refuses the interrupted authorization-code exchange upstream.
+      // ZITADEL itself refuses this code, which was obtained before deactivation.
       await a.call("advance", pending, "unavailable", revokedSettings);
-      assert.equal(await recordCount(lab), unchanged, "A replayed activation issued a family");
-      assert.deepEqual(
-        await memberOperations(lab, north, saml.subject),
-        completedGrant,
-        "A replayed activation dispatched another membership operation",
+      assert.equal(await recordCount(lab), unchanged);
+      assert.deepEqual(await memberOperations(lab, north, saml.subject), completedGrant);
+
+      stage = "durable SCIM denial and managed role cleanup";
+      const reactivation = await cleanupDirectory(
+        lab,
+        a,
+        b,
+        saml,
+        managerSession,
+        managerSettings,
+        north,
       );
-      await a.call(
+      await b.call(
         "authenticate",
         { actor: "disabled-north", credential: northCredential },
         "unauthenticated",
         revokedSettings,
       );
-      await a.call("refresh", { credential: northCredential }, "unavailable", revokedSettings);
+      await b.call("refresh", { credential: northCredential }, "unauthenticated", revokedSettings);
       await can(b, southSession, south, true, { policies });
+
+      stage = "approve a new SCIM generation without reinstating roles";
+      await saml.scim.activate(saml.subject);
+      await saml.scim.observe(saml.subject, (identity) => identity.active === true);
+      const newActivation = await activationEvent(saml, "user.reactivated");
+      await b.call("directoryPrepare", reactivation);
+      await a.call("directoryRelease", { ...reactivation, enrollments: [] });
+      await b.call(
+        "can",
+        { actor: "pre-cutoff-north", workspace: north, permission },
+        "unauthenticated",
+        northSettings,
+      );
+      await b.call(
+        "authenticate",
+        { actor: "old-north", credential: northCredential },
+        "unauthenticated",
+        northSettings,
+      );
+      await b.call("refresh", { credential: northCredential }, "unauthenticated", northSettings);
+      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+
+      const freshSettings = {
+        ...northSettings,
+        directory: await observeDirectory(saml, saml.subject, newActivation),
+      };
+      stage = "pre-cutoff login must not claim the new activation";
+      const beforeClaim = await b.call("claimCount");
+      const refusalCount = async () =>
+        (await auditEvents(lab, saml.subject, north)).filter(
+          (event) => event.action === "enrollment.scim_only" && event.outcome === "deny",
+        ).length;
+      const beforeRefusal = await refusalCount();
+      const held = await federationFinish(
+        lab,
+        a,
+        b,
+        saml,
+        north,
+        freshSettings,
+        "enroll",
+        "browser",
+        { turn, progress },
+      );
+      await b.call("advance", held, "unauthenticated", freshSettings);
+      assert.deepEqual(await b.call("claimCount"), beforeClaim);
+      assert.equal(await recordCount(lab), unchanged);
+      assert.deepEqual(await memberOperations(lab, north, saml.subject), completedGrant);
+      assert.equal(await refusalCount(), beforeRefusal + 1);
+
+      stage = "an external ID correction does not grant again under an old activation";
+      const corrected = {
+        ...northSettings,
+        directory: { ...northSettings.directory, externalId: "corrected-employee" },
+      };
+      const replayCredential = await issue(lab, a, b, saml, north, corrected, "enroll", "browser");
+      await can(
+        b,
+        { actor: "historical", subject: saml.subject, credential: replayCredential },
+        north,
+        false,
+        corrected,
+      );
+      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+      assert.deepEqual(await memberOperations(lab, north, saml.subject), completedGrant);
+
+      stage = "a role-policy edit does not grant again under an old activation";
+      const changedPolicies = {
+        ...policies,
+        [north]: {
+          ...policies[north],
+          revision: "proof-v2",
+          enrollment: { ...policies[north].enrollment, roles: [approver] },
+        },
+      };
+      const changed = { ...freshSettings, policies: changedPolicies };
+      await issue(
+        lab,
+        a,
+        b,
+        saml,
+        north,
+        { ...corrected, policies: changedPolicies },
+        "enroll",
+        "browser",
+        "conflict",
+      );
+      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+
+      stage = "new SCIM activation grants exactly the currently approved roles";
+      const deletionCredential = await issue(lab, b, a, saml, north, changed, "enroll", "browser");
+      const newRoles = ["member", lab.graph.expected.roles.approver.assignment].sort();
+      assert.deepEqual(await directRelations(lab, north, saml.subject), newRoles);
+      const grants = await memberOperations(lab, north, saml.subject);
+      assert.equal(grants.length, 2);
+      assert(grants.every(({ state, dispatches }) => state === "completed" && dispatches === 1));
+      assert.deepEqual(grants.map(({ roles }) => roles[0]).sort(), [approver, viewer].sort());
 
       stage = "SCIM removal and surviving sibling";
       await saml.scim.remove(saml.subject);
@@ -609,6 +784,7 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       );
       const removed = await observeDirectory(saml, saml.subject, replay);
       assert(removed.state === "missing");
+      assert.equal((await a.call("directoryObserve", reactivation)).state, "missing");
       await b.call(
         "authenticate",
         { actor: "removed-north", credential: deletionCredential },
@@ -618,14 +794,14 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
           directory: removed,
         },
       );
-      await b.call("refresh", { credential: deletionCredential }, "unavailable", {
+      await b.call("refresh", { credential: deletionCredential }, "unauthenticated", {
         ...northSettings,
         directory: removed,
       });
       await can(a, southSession, south, true, { policies });
       assert.deepEqual(
         await directRelations(lab, north, saml.subject),
-        expectedRoles,
+        newRoles,
         "Identity refusal control requires the stale member tuple to remain",
       );
       assert.deepEqual(
@@ -644,7 +820,7 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         scimLifecycle: "disabled-removed",
       };
     },
-    { ...lab.options, federationCallbackUri },
+    { ...lab.options, federationCallbackUri, identityFreshnessMs: 60000 },
   );
 }
 

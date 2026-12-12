@@ -31,6 +31,13 @@ const fixtures = JSON.parse(
 ) as {
   flows: { name: string; profile: ClientRegistration["profile"]; outcome: string }[];
   admissions: { name: string; mode: Enrollment["kind"]; outcome: string; roles: string[] }[];
+  scimGrantKeys: {
+    name: string;
+    activationId: string;
+    externalId: string;
+    roles: string[];
+    idempotencyKey: string;
+  }[];
   passwordEmail: { name: string; registration: boolean; verified: boolean; outcome: string }[];
 };
 const issuer = "https://issuer.example";
@@ -439,6 +446,39 @@ describe("shared enrollment decisions", () => {
     );
   });
 });
+
+it.each(fixtures.scimGrantKeys)(
+  "$name",
+  async ({ activationId, externalId, roles, idempotencyKey }) => {
+    const target: PolicyScope = {
+      ...scope,
+      clientId: "web",
+      workspaceId: "target",
+      intent: "enroll",
+    };
+    const deps = {
+      readDirectory: async (): Promise<DirectoryObservation> => ({
+        issuer,
+        organizationId,
+        subject,
+        state: "active",
+        externalId,
+        activationId,
+      }),
+    };
+    const { policy } = normalizePolicy(
+      {
+        revision: "current",
+        methods: ["password"],
+        enrollment: { kind: "scim-only", organizationId, ruleId: "mapping", roles },
+      },
+      "target",
+    );
+    await expect(
+      evaluateEnrollment(deps, target, verified("web"), policy, undefined, () => started, signal),
+    ).resolves.toMatchObject({ idempotencyKey, roles, activationId });
+  },
+);
 
 it("refuses a directory rejection without an error object and records it as unavailable", async () => {
   const { flow, completion, auditEnrollment } = fake("directory-rejection");

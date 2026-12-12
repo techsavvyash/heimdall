@@ -96,7 +96,7 @@ func evaluateEnrollment[T any](ctx context.Context, deps Dependencies[T], scope 
 		}
 		plan.ActivationID = directory.ActivationID
 		plan.ExternalIDDigest = digest([]byte(directory.ExternalID))
-		plan.OrganizationID, plan.RuleID, plan.Roles, plan.IdempotencyKey = e.OrganizationID, e.RuleID, e.Roles, key(strings.Join([]string{e.OrganizationID, e.RuleID, directory.ActivationID, plan.ExternalIDDigest}, "\x00"))
+		plan.OrganizationID, plan.RuleID, plan.Roles, plan.IdempotencyKey = e.OrganizationID, e.RuleID, e.Roles, key(strings.Join([]string{e.OrganizationID, e.RuleID, directory.ActivationID}, "\x00"))
 	default:
 		return nil, contract.ErrUnavailable
 	}
