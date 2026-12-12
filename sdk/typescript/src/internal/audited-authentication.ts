@@ -128,7 +128,7 @@ export class AuditedAuthentication {
       throw new HeimdallError("invalid_argument");
     this.clients = clients;
   }
-  private auditActor(p: Principal) {
+  auditActor(p: Principal) {
     const execution = this.tasks.get(p)?.audit;
     return {
       kind: p.kind === "agent" ? "agent" : "user",
