@@ -22,15 +22,15 @@ export async function withIdentityLab(
   processMode,
   report,
   run,
-  { enterpriseDirectory = false, enterpriseCertificate, signal, resources = false } = {},
+  { enterpriseDirectory = false, enterpriseCertificate, signal, resources = false, installed } = {},
 ) {
   const temp = await mkdtemp(join(tmpdir(), "heimdall-identity-"));
   try {
-    const paths = {
+    const paths = installed ?? {
       ts: "sdk/typescript/test/fixtures/identity-worker.mjs",
       go: processMode ? "/app/identity-go" : join(temp, "worker"),
     };
-    if (!processMode)
+    if (!processMode && !installed)
       execFileSync(
         "go",
         ["build", "-mod=readonly", "-trimpath", "-o", paths.go, "./testdata/identity-worker"],

@@ -45,6 +45,7 @@ func main() {
 	read, write := f.Actions[0], f.Actions[1]
 	check := func() (bool, error) { return tenant.Can(ctx, actor, read) }
 	report := map[string]any{
+		"pid":         os.Getpid(),
 		"roles":       must(tenant.Roles(ctx, actor)),
 		"decisions":   must(tenant.CheckPermissions(ctx, actor, f.Actions)),
 		"permissions": must(tenant.Permissions(ctx, actor)),

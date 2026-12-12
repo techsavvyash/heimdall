@@ -46,4 +46,4 @@ report.stale = await category(check);
 now = options.identities[0].expiresAt;
 report.expired = await category(check);
 assert.throws(() => tenant.resource("invoice", "example"), UnsupportedTestFeatureError);
-console.log(JSON.stringify({ ...report, unsupported: true }));
+console.log(JSON.stringify({ ...report, unsupported: true, pid: process.pid }));

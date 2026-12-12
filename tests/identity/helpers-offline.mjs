@@ -11,6 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { evidence } from "../acceptance/evidence.mjs";
+import { installHelpers } from "./helper-install.mjs";
 
 const tmp = mkdtempSync(join(tmpdir(), "heimdall-offline-"));
 const image =
@@ -50,7 +52,10 @@ const input = {
   },
 };
 try {
-  const archive = process.argv[2];
+  const args = process.argv.slice(2);
+  const compare = args.includes("--compare");
+  const archive = args.find((a) => a !== "--compare");
+  const { effect, pg } = JSON.parse(readFileSync("sdk/typescript/package.json")).dependencies;
   if (archive) copyFileSync(archive, join(tmp, "sdk.tgz"));
   else
     exec("pnpm", ["--filter", "@techsavvyash/heimdall-sdk", "pack", "--pack-destination", tmp], {
@@ -65,7 +70,7 @@ try {
     join(tmp, "package.json"),
     JSON.stringify({
       type: "module",
-      dependencies: { "@techsavvyash/heimdall-sdk": "file:./" + tarball },
+      dependencies: { effect, pg, "@techsavvyash/heimdall-sdk": "file:./" + tarball },
     }),
   );
   writeFileSync(
@@ -73,23 +78,8 @@ try {
     "minimumReleaseAge: 43200\nminimumReleaseAgeStrict: true\n",
   );
   exec("pnpm", ["install", "--prefer-offline", "--ignore-scripts"]);
-  copyFileSync("sdk/typescript/test/fixtures/helper-consumer.mjs", join(tmp, "helper.mjs"));
+  const installNative = installHelpers(exec, tmp, here);
   writeFileSync(join(tmp, "fixture.json"), JSON.stringify(input));
-  exec(
-    "go",
-    [
-      "build",
-      "-mod=readonly",
-      "-trimpath",
-      "-o",
-      join(tmp, "helper-go"),
-      "./testdata/helper-consumer",
-    ],
-    {
-      cwd: "sdk/go",
-      env: { ...process.env, GOOS: "linux", CGO_ENABLED: "0" },
-    },
-  );
   // Only the installed runtime, test binaries and a public fixture enter
   // the isolated container. No credentials or external network are available.
   const payload = exec(
@@ -133,7 +123,14 @@ try {
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.equal(actual.length, 2);
-  for (const result of actual)
+  assert.equal(new Set(actual.map((row) => row.pid)).size, 2);
+  const results = evidence();
+  for (const [index, sdk] of ["ts", "go"].entries()) {
+    const record = results.observer({ productId: input.manifest.productId, environment }, "O4", [
+      sdk,
+    ]);
+    const scope = { workspace: input.workspace, operationId: digest + "-" + sdk };
+    const { pid, ...result } = actual[index];
     assert.deepEqual(result, {
       roles: ["reader"],
       permissions: ["document.read"],
@@ -153,9 +150,24 @@ try {
       expired: "unauthenticated",
       unsupported: true,
     });
+    record("network-disabled-testing-sdk", {
+      ...scope,
+      processes: [pid],
+      outcome: "parity",
+      observations: ["offline", "decisions", "boundary-times", "errors"],
+    });
+    record("unsupported-test-helper-path", {
+      ...scope,
+      processes: [pid],
+      outcome: "unsupported",
+      observations: ["explicit-failure", "no-fallback"],
+    });
+  }
+  const observations = results.finish(process.env.HEIMDALL_OFFLINE_EVIDENCE, 4);
   console.log(
     JSON.stringify({
       offlineHelpers: {
+        observations,
         sdks: ["ts", "go"],
         network: "none",
         archiveSHA256: digest,
@@ -163,6 +175,11 @@ try {
       },
     }),
   );
+  if (compare) {
+    installNative();
+    const { compareInstalled } = await import("./helper-parity.mjs");
+    await compareInstalled(tmp);
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

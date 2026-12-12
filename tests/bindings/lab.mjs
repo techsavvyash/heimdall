@@ -118,7 +118,13 @@ export function worker(language, paths, databaseURL, watchdogMs = 9000) {
     language === "ts" ? process.execPath : paths.go,
     language === "ts" ? [paths.ts] : [],
     {
-      env: { HEIMDALL_BINDING_DATABASE_URL: databaseURL, PATH: process.env.PATH },
+      env: {
+        HEIMDALL_BINDING_DATABASE_URL: databaseURL,
+        PATH: process.env.PATH,
+        ...(paths.testIdentity
+          ? { HEIMDALL_TEST_IDENTITY: paths.testIdentity, NODE_ENV: "test" }
+          : {}),
+      },
       stdio: ["pipe", "pipe", "inherit"],
     },
   );

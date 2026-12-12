@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
+import { evidence } from "../acceptance/evidence.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { activate, openPair, login, withIdentityLab } from "./lab.mjs";
@@ -13,7 +12,6 @@ const [read, write] = actions;
 // gives the resulting request principal a five-second execution window.
 const freshness = 5000;
 const actor = "reader";
-const tsConsumer = "sdk/typescript/test/fixtures/helper-consumer.mjs";
 const shared = { actor };
 const errors = [
   "invalid_argument",
@@ -22,7 +20,7 @@ const errors = [
   "unauthenticated",
   "audit_unavailable",
 ];
-async function compare(lab, worker, credential, workspace, goPath) {
+async function compare(lab, worker, credential, workspace, dir) {
   const scope = { ...shared, workspace };
   const command = (op, more, expected) => worker.call(op, { ...scope, ...more }, expected);
   const refusal = async (op, more) => {
@@ -107,15 +105,17 @@ async function compare(lab, worker, credential, workspace, goPath) {
   };
   const output =
     worker.language === "ts"
-      ? execFileSync(process.execPath, [tsConsumer], params)
-      : execFileSync(goPath, [], params);
-  const { unsupported, expired, ...simulated } = JSON.parse(output);
+      ? execFileSync(process.execPath, [join(dir, "helper.mjs")], params)
+      : execFileSync(join(dir, "helper-native"), [], params);
+  const { pid, unsupported, expired, ...simulated } = JSON.parse(output);
+  assert(pid > 0 && pid !== worker.pid);
   assert.equal(unsupported, true);
   assert.equal(expired, "unauthenticated");
   assert.deepEqual(simulated, report);
   assert.equal(report.allowed, true);
   assert.equal(report.denied, false);
   assert.equal(report.stale, "unavailable");
+  assert.equal(report.missing, "unauthenticated");
   assert.equal(report.authorization, "unavailable");
   assert.equal(report.audit, "audit_unavailable");
   assert.deepEqual(report.decisions, [
@@ -125,75 +125,95 @@ async function compare(lab, worker, credential, workspace, goPath) {
   return Object.keys(report).length;
 }
 
-const dir = await mkdtemp(join(tmpdir(), "heimdall-real-helper-"));
-let checks = 0;
-let stage = "compile";
-const comparisons = {};
-try {
-  const go = join(dir, "helper-go");
-  execFileSync(
-    "go",
-    ["build", "-trimpath", "-mod=readonly", "-o", go, "./testdata/helper-consumer"],
-    { cwd: "sdk/go" },
-  );
-  const deps = execFileSync("go", ["list", "-deps", "."], { cwd: "sdk/go", encoding: "utf8" });
-  assert(!deps.includes("/heimdalltest"));
-  await withIdentityLab(
-    false,
-    (mark) => {
-      if (mark === "checked") checks++;
-      else stage = mark;
-    },
-    async (lab) => {
-      await activate(lab);
-      await openPair(
-        lab,
-        ["ts", "go"],
-        async (a, b) => {
-          stage = "membership";
-          const operator = await login(lab, a, b);
-          const { workspaceId } = await b.call("create", {
-            actor: "operator",
-            name: "Helpers",
-            key: randomUUID(),
-          });
-          const { credential } = await login(lab, a, b, { actor, user: lab.users.reader });
-          await a.call("authenticate", { actor: "operator", credential: operator.credential });
-          const result = await a.call("add", {
-            actor: "operator",
-            workspace: workspaceId,
-            target: lab.users.reader.id,
-            roles: ["viewer"],
-            key: randomUUID(),
-          });
-          assert.equal(result.status, "confirmed");
-          for (const worker of [a, b]) {
-            stage = worker.language;
-            comparisons[stage] = await compare(lab, worker, credential, workspaceId, go);
-          }
-          const { rows } = await lab.sql.query(
-            "SELECT count(*)::int AS n FROM heimdall.audit_decisions WHERE resolution='pending'",
-          );
-          assert.equal(rows[0].n, 0);
+export async function compareInstalled(dir) {
+  let checks = 0;
+  let stage = "compile";
+  const comparisons = {};
+  const results = evidence();
+  try {
+    await withIdentityLab(
+      false,
+      (mark) => {
+        if (mark === "checked") checks++;
+        else stage = mark;
+      },
+      async (lab) => {
+        await activate(lab);
+        await openPair(
+          lab,
+          ["ts", "go"],
+          async (a, b) => {
+            stage = "membership";
+            const operator = await login(lab, a, b);
+            const { workspaceId } = await b.call("create", {
+              actor: "operator",
+              name: "Helpers",
+              key: randomUUID(),
+            });
+            const { credential } = await login(lab, a, b, { actor, user: lab.users.reader });
+            await a.call("authenticate", { actor: "operator", credential: operator.credential });
+            const result = await a.call("add", {
+              actor: "operator",
+              workspace: workspaceId,
+              target: lab.users.reader.id,
+              roles: ["viewer"],
+              key: randomUUID(),
+            });
+            assert.equal(result.status, "confirmed");
+            for (const worker of [a, b]) {
+              stage = worker.language;
+              comparisons[stage] = await compare(lab, worker, credential, workspaceId, dir);
+              results.observer(lab.options.config, "O4", [stage])(
+                "production-entry-point-isolation",
+                {
+                  workspace: workspaceId,
+                  operationId: result.operationId,
+                  processes: [worker.pid],
+                  outcome: "isolated",
+                  observations: ["no-test-identity", "no-environment-fallback"],
+                },
+              );
+              results.observer(lab.options.config, "O4", [stage])(
+                "test-helper-real-adapter-parity",
+                {
+                  workspace: workspaceId,
+                  operationId: result.operationId,
+                  processes: [worker.pid],
+                  outcome: "parity",
+                  observations: ["independently-compared", "decisions", "boundary-times", "errors"],
+                },
+              );
+            }
+            const { rows } = await lab.sql.query(
+              "SELECT count(*)::int AS n FROM heimdall.audit_decisions WHERE resolution='pending'",
+            );
+            assert.equal(rows[0].n, 0);
+          },
+          lab.options,
+        );
+      },
+      {
+        signal: AbortSignal.timeout(240000),
+        installed: {
+          ts: join(dir, "identity-worker.mjs"),
+          go: join(dir, "worker-native"),
+          testIdentity: actor,
         },
-        lab.options,
-      );
-    },
-    { signal: AbortSignal.timeout(240000) },
-  );
-  console.log(JSON.stringify({ helperParity: { checks, comparisons } }));
-} catch (error) {
-  console.error("Helper comparison failed", stage, error.code, checks);
-  console.error(
-    error.stack
-      ?.split("\n")
-      .filter((line) => line.trim().startsWith("at "))
-      .slice(0, 7)
-      .join("\n"),
-  );
-  if (error.code === "ERR_ASSERTION" && error.message.includes("result category"))
-    console.error(error.message.split("\n")[0].slice(0, 90));
-  process.exitCode = 1;
-} finally {
-  await rm(dir, { recursive: true, force: true });
+      },
+    );
+    const observations = results.finish(process.env.HEIMDALL_PARITY_EVIDENCE, 4);
+    console.log(JSON.stringify({ helperParity: { checks, comparisons, observations } }));
+  } catch (error) {
+    console.error("Helper comparison failed", stage, error.code, checks);
+    console.error(
+      error.stack
+        ?.split("\n")
+        .filter((line) => line.trim().startsWith("at "))
+        .slice(0, 7)
+        .join("\n"),
+    );
+    if (error.code === "ERR_ASSERTION" && error.message.includes("result category"))
+      console.error(error.message.split("\n")[0].slice(0, 90));
+    process.exitCode = 1;
+  }
 }
