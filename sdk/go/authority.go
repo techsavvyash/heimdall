@@ -58,15 +58,20 @@ func (t *Tenant) Instructions() *Instructions {
 }
 func captureAuthority(options Options, manifest contract.Manifest) (*AuthorityOptions, *execution.Registry, error) {
 	src := options.Authority
-	if src == nil {
+	if src == nil && options.ClientPolicies == nil {
 		return nil, nil, nil
 	}
-	if options.Identity == nil || options.Storage.BoundSessions == nil || options.Storage.Managed == nil ||
-		options.Storage.Managed.Operations == nil || src.ResolveTask == nil {
+	if options.Identity == nil || options.Storage.BoundSessions == nil {
 		return nil, nil, ErrInvalidArgument
 	}
-	a := *src
-	registry, err := execution.NewRegistry(a.Clients, func(permission, resourceType string) bool {
+	clients := options.ClientPolicies
+	if src != nil {
+		if clients != nil || options.Storage.Managed == nil || options.Storage.Managed.Operations == nil || src.ResolveTask == nil {
+			return nil, nil, ErrInvalidArgument
+		}
+		clients = src.Clients
+	}
+	registry, err := execution.NewRegistry(clients, func(permission, resourceType string) bool {
 		if resourceType == "" {
 			return slices.Contains(manifest.Permissions, permission)
 		}
@@ -76,6 +81,28 @@ func captureAuthority(options Options, manifest contract.Manifest) (*AuthorityOp
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(registry.ClientsFor("human")) != len(options.Identity.Clients) {
+		return nil, nil, ErrInvalidArgument
+	}
+	for _, c := range options.Identity.Clients {
+		if !registry.Accepts(c.ClientID, "human", "") {
+			return nil, nil, ErrInvalidArgument
+		}
+	}
+	if src == nil {
+		for _, c := range clients {
+			if len(c.Principals) != 1 || c.Principals[0] != "human" || len(c.Modes) != 1 || c.Modes[0] != "independent" {
+				return nil, nil, ErrInvalidArgument
+			}
+			for _, rule := range c.Permissions {
+				if rule.RequestWith != "" || rule.DelegateWith != "" || rule.RecipientWith != "" {
+					return nil, nil, ErrInvalidArgument
+				}
+			}
+		}
+		return nil, registry, nil
+	}
+	a := *src
 	if a.Delegation != nil {
 		d := *a.Delegation
 		if d.MaxDepth <= 0 || d.MaxDepth > 32 || d.MaxLifetimeMS <= 0 || d.MaxLifetimeMS > 9007199254740991 {
@@ -96,14 +123,6 @@ func captureAuthority(options Options, manifest contract.Manifest) (*AuthorityOp
 			v.Spiffe = &binding
 		}
 		a.Agents = &v
-	}
-	if len(registry.ClientsFor("human")) != len(options.Identity.Clients) {
-		return nil, nil, ErrInvalidArgument
-	}
-	for _, c := range options.Identity.Clients {
-		if !registry.Accepts(c.ClientID, "human", "") {
-			return nil, nil, ErrInvalidArgument
-		}
 	}
 	for _, c := range a.Clients {
 		restricted := slices.Contains(c.Modes, "delegated") || slices.Contains(c.Modes, "instructed")

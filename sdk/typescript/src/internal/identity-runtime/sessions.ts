@@ -132,7 +132,9 @@ export function configureSessions(
         const current = await runtime.use(clientId, use, operation);
         if (
           current.family.familyId !== family.familyId ||
-          current.family.principal !== family.principal
+          current.family.principal !== family.principal ||
+          !current.live.principal ||
+          current.live.principal.grantedScopes?.join(" ") !== principal.grantedScopes?.join(" ")
         )
           return denied();
         if (workspaceId !== null)

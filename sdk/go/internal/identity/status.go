@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ type Principal struct {
 	enterprise                   *contract.EnterpriseEvidence
 	kind                         string
 	clientID                     string
+	grantedScopes                []string
 }
 
 // BindSession keeps live authorization state separate from cached identity evidence.
@@ -78,10 +80,12 @@ func (p *Principal) Scope() (product, environment, policy string) {
 }
 
 // ClientID is set only when the signed and live client evidence agree.
-func (p *Principal) ClientID() string   { return p.clientID }
-func (p *Principal) Kind() string       { return p.kind }
-func (p *Principal) ValidatedAt() int64 { return p.validatedAt }
-func (p *Principal) ExpiresAt() int64   { return p.expiresAt }
+// GrantedScopes returns a copy of the scopes evidenced by this bound access token.
+func (p *Principal) GrantedScopes() []string { return slices.Clone(p.grantedScopes) }
+func (p *Principal) ClientID() string        { return p.clientID }
+func (p *Principal) Kind() string            { return p.kind }
+func (p *Principal) ValidatedAt() int64      { return p.validatedAt }
+func (p *Principal) ExpiresAt() int64        { return p.expiresAt }
 
 type cacheEntry struct {
 	principal *Principal
@@ -448,7 +452,14 @@ func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, o
 	if reason != "" {
 		return deny(reason)
 	}
-	principal := &Principal{identity: identity, product: v.config.ProductID, environment: v.config.Environment, policy: v.config.PolicyVersion, validatedAt: started, expiresAt: expires, owner: v, kind: kind, clientID: expectedClient}
+	var grantedScopes []string
+	if expectedClient != "" {
+		grantedScopes, err = contract.GrantedScopes(data)
+		if err != nil {
+			return nil, err
+		}
+	}
+	principal := &Principal{grantedScopes: grantedScopes, identity: identity, product: v.config.ProductID, environment: v.config.Environment, policy: v.config.PolicyVersion, validatedAt: started, expiresAt: expires, owner: v, kind: kind, clientID: expectedClient}
 	until := min(started+v.freshness, expires)
 	v.mu.Lock()
 	if expectedClient == "" && observation.reason == "" && v.now().UnixMilli() < until {

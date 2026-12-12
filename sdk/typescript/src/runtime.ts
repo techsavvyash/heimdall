@@ -8,6 +8,11 @@ import type { Handoffs } from "./internal/execution/handoff.js";
 import type { Executions } from "./internal/execution/types.js";
 import type { Mode } from "./internal/execution/client-policy.js";
 import type { Person } from "./internal/execution/proof.js";
+import {
+  ClientRegistry,
+  type ClientPolicy,
+  type Catalog,
+} from "./internal/execution/client-policy.js";
 import { captureIdentity, createBoundIdentity } from "./internal/identity-runtime/index.js";
 import type { BoundIdentity, IdentityOptions } from "./internal/identity-runtime/types.js";
 import type { BoundSessionStore } from "./internal/postgres/bound-storage.js";
@@ -95,6 +100,8 @@ export type RuntimeStorage = {
 export type RuntimeOptions = {
   /** Maximum number of tuples per OpenFGA batch request. Defaults to 50. */
   permissionBatchSize?: number;
+  /** Direct human clients with bound identity. Use authority.clients when enabling tasks. */
+  clientPolicies?: readonly ClientPolicy[];
   authority?: AuthorityOptions;
   identity?: IdentityOptions;
   policyVersion: string;
@@ -440,16 +447,35 @@ function configureRuntime(
   const boundSessions = storage.boundSessions;
   if (options.authority !== undefined && (!managed || !operations || !boundSessions))
     throw new HeimdallError("invalid_argument");
+  const known: Catalog = (permission, type) =>
+    type === undefined
+      ? Object.hasOwn(artifact.permissions, permission)
+      : !!artifact.resources &&
+        Object.hasOwn(artifact.resources, type) &&
+        Object.hasOwn(artifact.resources[type]!.permissions, permission);
+  let humanClients: ClientRegistry | undefined;
+  if (options.clientPolicies !== undefined) {
+    if (options.authority !== undefined || !identity) throw new HeimdallError("invalid_argument");
+    const clients = new ClientRegistry(options.clientPolicies, known);
+    if (
+      identity.clients.length !== clients.clientsFor("human").length ||
+      identity.clients.some(({ clientId }) => !clients.accepts(clientId, "human", "independent")) ||
+      options.clientPolicies.some(
+        (c) =>
+          c.principals.length !== 1 ||
+          c.modes.length !== 1 ||
+          c.principals[0] !== "human" ||
+          c.modes[0] !== "independent" ||
+          c.permissions?.some((r) => r.requestWith || r.delegateWith || r.recipientWith),
+      )
+    )
+      throw new HeimdallError("invalid_argument");
+    humanClients = clients;
+  }
   const authorityConfig =
     options.authority === undefined
       ? undefined
-      : captureAuthority(options.authority, identity, (permission, type) =>
-          type === undefined
-            ? Object.hasOwn(artifact.permissions, permission)
-            : !!artifact.resources &&
-              Object.hasOwn(artifact.resources, type) &&
-              Object.hasOwn(artifact.resources[type]!.permissions, permission),
-        );
+      : captureAuthority(options.authority, identity, known);
   const freshnessMs = identity ? 0 : (options.identityFreshnessMs ?? 60000);
   const profile = config.transportProfile ?? "production";
   const directory =
@@ -492,6 +518,7 @@ function configureRuntime(
     identity,
     boundSessions,
     authorityConfig,
+    humanClients,
     profile,
     directory,
   };
@@ -535,6 +562,7 @@ export function initializeRuntime(
       identity,
       boundSessions,
       authorityConfig,
+      humanClients,
       profile,
       directory,
     } = yield* domainSync(() => configureRuntime(configJSON, manifestJSON, options, signal));
@@ -1038,6 +1066,7 @@ export function initializeRuntime(
             signal,
           )
         : undefined;
+    if (humanClients) yield* domainSync(() => authentication.enableClients(humanClients));
     if (authorityConfig) {
       if (!bound || !boundSessions || !managed)
         return yield* Effect.fail(new HeimdallError("invalid_argument"));

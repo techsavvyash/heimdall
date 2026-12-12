@@ -52,6 +52,7 @@ var controls = []string{
 }
 
 type ClientRule struct {
+	RequiredScope string `json:"requiredScope,omitempty"`
 	Permission    string `json:"permission"`
 	ResourceType  string `json:"resourceType,omitempty"`
 	DelegateWith  string `json:"delegateWith,omitempty"`
@@ -118,6 +119,9 @@ func NewRegistry(clients []ClientPolicy, known Catalog) (*Registry, error) {
 		rules := map[key]ClientRule{}
 		for _, rule := range input.Permissions {
 			k := key{rule.Permission, rule.ResourceType}
+			if rule.RequiredScope != "" && (!contract.ApplicationScope(rule.RequiredScope) || input.AllGranted || len(principals) != 1 || !principals["human"] || len(modes) != 1 || !modes["independent"] || rule.DelegateWith != "" || rule.RequestWith != "" || rule.RecipientWith != "") {
+				return nil, contract.ErrInvalidArgument
+			}
 			if _, ok := rules[k]; ok || !known(k.permission, k.resourceType) {
 				return nil, contract.ErrInvalidArgument
 			}
@@ -154,11 +158,17 @@ func (r *Registry) Control(id, op string) bool {
 	return c != nil && c.administration[op]
 }
 func (r *Registry) Rule(id, permission, resourceType string) (ClientRule, bool) {
+	return r.RuleWithScopes(id, permission, resourceType, nil)
+}
+func (r *Registry) RuleWithScopes(id, permission, resourceType string, scopes []string) (ClientRule, bool) {
 	c := r.clients[id]
 	if c == nil || !r.known(permission, resourceType) {
 		return ClientRule{}, false
 	}
 	if v, ok := c.rules[key{permission, resourceType}]; ok {
+		if v.RequiredScope != "" && !slices.Contains(scopes, v.RequiredScope) {
+			return ClientRule{}, false
+		}
 		return v, true
 	}
 	if c.all {

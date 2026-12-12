@@ -56,7 +56,9 @@ type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
 	// PermissionBatchSize is the per-request OpenFGA limit. Zero selects 50.
-	PermissionBatchSize          int
+	PermissionBatchSize int
+	// ClientPolicies enables client limits on direct human sessions without task infrastructure.
+	ClientPolicies               []ClientPolicy
 	Authority                    *AuthorityOptions
 	Identity                     *IdentityOptions
 	ResourceAccess               ResourceAccess
@@ -477,6 +479,11 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if options.Identity != nil {
 		client.bound, err = newBoundIdentity(ctx, client, options, cfg, profile, metadata, deployment.Manifest())
 		if err != nil {
+			return nil, err
+		}
+	}
+	if authority == nil && registry != nil {
+		if err = client.authentication.EnableClients(registry); err != nil {
 			return nil, err
 		}
 	}

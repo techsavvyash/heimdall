@@ -91,6 +91,6 @@ func (a *Authentication) clientAllows(p *identity.Principal, tenant, permission 
 	if target.Permission == "" {
 		return true
 	}
-	_, ok := a.clients.Rule(p.ClientID(), target.Permission, target.ResourceType)
+	_, ok := a.clients.RuleWithScopes(p.ClientID(), target.Permission, target.ResourceType, p.GrantedScopes())
 	return ok
 }

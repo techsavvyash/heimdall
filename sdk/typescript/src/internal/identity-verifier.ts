@@ -1,3 +1,4 @@
+import { grantedScopes } from "./scopes.js";
 import { validClientId } from "./endpoints.js";
 import { createHash } from "node:crypto";
 import { TokenVerifier } from "./token-verifier.js";
@@ -25,6 +26,7 @@ type Principal = Readonly<
   Identity & {
     kind: "human" | "machine" | "agent";
     clientId?: string;
+    grantedScopes?: readonly string[];
     productId: string;
     environment: string;
     policyVersion: string;
@@ -397,7 +399,9 @@ export class IdentityVerifier {
         productId: this.config.productId,
         environment: this.config.environment,
         policyVersion: this.config.policyVersion,
-        ...(expectedClient ? { clientId: expectedClient } : {}),
+        ...(expectedClient
+          ? { clientId: expectedClient, grantedScopes: grantedScopes(body.scope) }
+          : {}),
         identityValidatedAt: started,
         expiresAt,
       });

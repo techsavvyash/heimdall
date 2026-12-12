@@ -315,7 +315,13 @@ export class AuditedAuthentication {
                 append: this.append,
                 now: this.now,
                 allowedByClient: (action) =>
-                  !this.clients || !!this.clients.rule(principal.clientId!, action),
+                  !this.clients ||
+                  !!this.clients.rule(
+                    principal.clientId!,
+                    action,
+                    undefined,
+                    principal.grantedScopes,
+                  ),
                 ...(task
                   ? {
                       task: (action: string, s: AbortSignal) =>
@@ -444,7 +450,12 @@ export class AuditedAuthentication {
               if (
                 business !== "composite" &&
                 !(business
-                  ? this.clients.rule(id, business.permission, business.resourceType)
+                  ? this.clients.rule(
+                      id,
+                      business.permission,
+                      business.resourceType,
+                      principal.grantedScopes,
+                    )
                   : this.clients.control(id, permission))
               )
                 return false;
