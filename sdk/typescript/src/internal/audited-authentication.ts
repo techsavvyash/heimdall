@@ -1,6 +1,13 @@
 import type { ClientRegistry } from "./execution/client-policy.js";
 import type { ExecutionAudit } from "./execution-audit.js";
 import type { Person } from "./execution/proof.js";
+import { encodeIdentity } from "./identity-encoding.js";
+import {
+  auditedSnapshot,
+  snapshotActions,
+  type PermissionDecision,
+  type SnapshotSource,
+} from "./permission-snapshot.js";
 import { sdkVersion } from "./version.js";
 import {
   validateEnterpriseEvidence,
@@ -275,6 +282,61 @@ export class AuditedAuthentication {
       throw new HeimdallError("unavailable");
     }
   }
+  snapshotEffect(
+    principal: Principal,
+    workspaceId: string,
+    source: SnapshotSource,
+    requested: readonly string[] | undefined,
+    signal: AbortSignal,
+  ) {
+    return Effect.gen({ self: this }, function* () {
+      const actions = yield* domainSync(() => snapshotActions(source, requested));
+      let decisions: PermissionDecision[] | undefined;
+      const allowed = yield* this.checkPermissionEffect(
+        principal,
+        workspaceId,
+        requested === undefined ? "permissions.list" : "permissions.check",
+        source.modelId,
+        source.manifestVersion,
+        (operation, parent) =>
+          domainPromise(async () => {
+            const task = this.tasks.get(principal);
+            decisions = await auditedSnapshot(
+              {
+                source,
+                actions,
+                parent,
+                workspaceId,
+                productId: this.productId,
+                environment: this.environment,
+                policyVersion: this.policyVersion,
+                actor: this.auditActor(principal),
+                user: encodeIdentity(principal.issuer, principal.subject),
+                append: this.append,
+                now: this.now,
+                allowedByClient: (action) =>
+                  !this.clients || !!this.clients.rule(principal.clientId!, action),
+                ...(task
+                  ? {
+                      task: (action: string, s: AbortSignal) =>
+                        task.allows({ permission: action }, s),
+                    }
+                  : {}),
+              },
+              operation,
+            );
+            return true;
+          }),
+        signal,
+        undefined,
+        undefined,
+        false,
+        "composite",
+      );
+      if (!allowed || !decisions) return yield* Effect.fail(new HeimdallError("forbidden"));
+      return decisions;
+    });
+  }
   checkPermission(
     principal: Principal,
     tenantId: string | null,
@@ -286,7 +348,7 @@ export class AuditedAuthentication {
     parentDecisionId?: string,
     resourceTarget?: { type: string; id: string },
     operatorImport = false,
-    business?: BusinessTarget | "handoff",
+    business?: BusinessTarget | "composite",
   ) {
     return Effect.runPromise(
       this.checkPermissionEffect(
@@ -317,7 +379,7 @@ export class AuditedAuthentication {
     parentDecisionId?: string,
     resourceTarget?: { type: string; id: string },
     operatorImport = false,
-    business?: BusinessTarget | "handoff",
+    business?: BusinessTarget | "composite",
   ): Effect.Effect<boolean, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
       if (!this.owns(principal)) return yield* Effect.fail(new HeimdallError("unauthenticated"));
@@ -367,7 +429,7 @@ export class AuditedAuthentication {
             if (
               task &&
               business &&
-              business !== "handoff" &&
+              business !== "composite" &&
               !this.clients?.rule(task.audit.clientId, business.permission, business.resourceType)
             )
               return false;
@@ -380,7 +442,7 @@ export class AuditedAuthentication {
               )
                 return false;
               if (
-                business !== "handoff" &&
+                business !== "composite" &&
                 !(business
                   ? this.clients.rule(id, business.permission, business.resourceType)
                   : this.clients.control(id, permission))
@@ -397,7 +459,7 @@ export class AuditedAuthentication {
               ))
             )
               return false;
-            if (task && business && business !== "handoff")
+            if (task && business && business !== "composite")
               return yield* domainPromise(() =>
                 bounded((s) => task.allows(business, s), operation),
               );

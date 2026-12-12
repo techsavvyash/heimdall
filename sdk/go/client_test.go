@@ -63,6 +63,12 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	if json.Unmarshal(raw, &base) != nil {
 		t.Fatal("fixtures")
 	}
+	if failure == "snapshots" {
+		f := snapshotFixture(t)
+		base.Manifest["permissions"] = f.Permissions
+		base.Manifest["roles"].(map[string]any)["owner"] = f.Permissions
+		base.Manifest["roles"].(map[string]any)["approver"] = f.Allowed
+	}
 	if failure == "resource" {
 		raw, err := os.ReadFile("../../contracts/fixtures/resource-model-v1.json")
 		if err != nil {
@@ -192,6 +198,10 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 			}
 			w.WriteHeader(response.StatusCode)
 			_, _ = io.Copy(w, response.Body)
+			return
+		}
+		if failure == "snapshots" && (r.URL.Path == "/stores/store-1/batch-check" || r.URL.Path == "/stores/store-1/check") {
+			snapshotResponse(h, issuer, w, r)
 			return
 		}
 		var body any

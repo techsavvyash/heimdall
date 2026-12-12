@@ -134,6 +134,18 @@ func (d *Decision) run(ctx context.Context, input map[string]any, evaluate func(
 	if failure == nil {
 		failure = contract.CheckCancellation(operation)
 	}
+	if e = d.finish(request, value, failure); e != nil {
+		return false, e
+	}
+	if e = contract.CheckCancellation(operation); e != nil {
+		return false, e
+	}
+	return value, nil
+}
+
+// finish records the same terminal result for an individual decision and a
+// decision belonging to a batch. Completed items survive later batch failures.
+func (d *Decision) finish(request map[string]any, value bool, failure error) error {
 	outcome := "deny"
 	if value {
 		outcome = "allow"
@@ -158,11 +170,11 @@ func (d *Decision) run(ctx context.Context, input map[string]any, evaluate func(
 	}
 	completed, e := snapshot(request)
 	if e != nil {
-		return false, contract.ErrAuditUnavailable
+		return contract.ErrAuditUnavailable
 	}
 	id := make([]byte, 16)
 	if _, e = rand.Read(id); e != nil {
-		return false, contract.ErrAuditUnavailable
+		return contract.ErrAuditUnavailable
 	}
 	completed["eventId"] = hex.EncodeToString(id)
 	completed["eventType"] = "heimdall.authorization.completed"
@@ -176,13 +188,8 @@ func (d *Decision) run(ctx context.Context, input map[string]any, evaluate func(
 		completed["reasonCode"] = string(known.Code)
 	}
 	if e = d.commit(completed); e != nil {
-		return false, e
+		return e
 	}
-	if failure != nil {
-		return false, failure
-	}
-	if e = contract.CheckCancellation(operation); e != nil {
-		return false, e
-	}
-	return value, nil
+
+	return failure
 }

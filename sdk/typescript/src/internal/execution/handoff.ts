@@ -131,7 +131,7 @@ export function createHandoffs(options: Options, workspaceId: string): Handoffs 
           undefined,
           undefined,
           false,
-          "handoff",
+          "composite",
         );
       } catch (error) {
         decisionFailure = known(error);

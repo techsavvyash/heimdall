@@ -53,6 +53,7 @@ import type { SessionStoreOptions } from "./internal/custom-session-store.js";
 import { parseIdentityContext } from "./internal/identity-context.js";
 import { parseDeployment } from "./internal/configuration.js";
 import { discoverOIDC } from "./internal/oidc-discovery.js";
+import type { PermissionDecision, SnapshotSource } from "./internal/permission-snapshot.js";
 import { PinnedModel } from "./internal/model-binding.js";
 import { AuditedAuthentication } from "./internal/audited-authentication.js";
 import { bounded } from "./internal/audited-decision.js";
@@ -92,6 +93,8 @@ export type RuntimeStorage = {
   };
 };
 export type RuntimeOptions = {
+  /** Maximum number of tuples per OpenFGA batch request. Defaults to 50. */
+  permissionBatchSize?: number;
   authority?: AuthorityOptions;
   identity?: IdentityOptions;
   policyVersion: string;
@@ -199,6 +202,12 @@ export type Tenant = Partial<Handoffs> &
     ): Promise<WorkspaceRetirementStatus>;
     suspend?: LifecycleChange;
     resume?: LifecycleChange;
+    permissions(actor: DecisionActor, options: { signal: AbortSignal }): Promise<string[]>;
+    checkPermissions(
+      actor: DecisionActor,
+      permissions: readonly string[],
+      options: { signal: AbortSignal },
+    ): Promise<PermissionDecision[]>;
     roles(actor: Principal, options: { signal: AbortSignal }): Promise<string[]>;
     can(
       actor: DecisionActor,
@@ -304,6 +313,10 @@ function configureRuntime(
   const storage = options?.storage;
   if (
     !options ||
+    (options.permissionBatchSize !== undefined &&
+      (!Number.isSafeInteger(options.permissionBatchSize) ||
+        options.permissionBatchSize < 1 ||
+        options.permissionBatchSize > 50)) ||
     typeof options.policyVersion !== "string" ||
     (options.resourceAccess !== undefined && typeof options.resourceAccess !== "function") ||
     !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(options.policyVersion) ||
@@ -454,6 +467,7 @@ function configureRuntime(
     config,
     manifest,
     artifact,
+    permissionBatchSize: options.permissionBatchSize ?? 50,
     resourceAccess,
     ready,
     append,
@@ -496,6 +510,7 @@ export function initializeRuntime(
       config,
       manifest,
       artifact,
+      permissionBatchSize,
       resourceAccess,
       ready,
       append,
@@ -633,6 +648,34 @@ export function initializeRuntime(
           { permission },
         );
       };
+      const snapshotSource: SnapshotSource = {
+        modelId: config.openfga.modelId,
+        manifestVersion: config.manifestVersion,
+        permissions: artifact.permissions,
+        batchSize: permissionBatchSize,
+        async state(signal) {
+          const current = await workspace?.(id, signal);
+          if (current?.mutationBlocked) throw new HeimdallError("unavailable");
+          const active =
+            (!workspace || current?.lifecycle === "active") &&
+            (!managed || (await managed.allows(id, signal)));
+          return { active, ...(current ? { revision: current.revision } : {}) };
+        },
+        batch: (user, actions, signal) => model.checkBatch(user, id, actions, signal),
+      };
+      const checkPermissions = (
+        actor: DecisionActor,
+        actions: readonly string[],
+        signal: AbortSignal,
+      ) =>
+        !Array.isArray(actions)
+          ? Effect.fail(new HeimdallError("invalid_argument"))
+          : authentication.snapshotEffect(actor, id, snapshotSource, actions, signal);
+      const permissions = (actor: DecisionActor, signal: AbortSignal) =>
+        Effect.map(
+          authentication.snapshotEffect(actor, id, snapshotSource, undefined, signal),
+          (decisions) => decisions.filter((d) => d.allowed).map((d) => d.permission),
+        );
       const knownResource = (type: string, permission: string) =>
         typeof type === "string" &&
         artifact.resources &&
@@ -803,6 +846,13 @@ export function initializeRuntime(
       };
       const promise: Tenant = Object.freeze({
         ...authority?.tenant(id),
+        permissions: (actor: DecisionActor, call: { signal: AbortSignal }) =>
+          runRequest(call, (signal) => permissions(actor, signal)),
+        checkPermissions: (
+          actor: DecisionActor,
+          actions: readonly string[],
+          call: { signal: AbortSignal },
+        ) => runRequest(call, (signal) => checkPermissions(actor, actions, signal)),
         ...(administration
           ? {
               ...administration,
@@ -892,7 +942,7 @@ export function initializeRuntime(
         require: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
           runRequest(call, (signal) => require(actor, permission, signal)),
       });
-      return { promise, can, require, roles, resource };
+      return { promise, can, require, roles, resource, permissions, checkPermissions };
     }
     function createSessions(options: SessionOptions, caller: AbortSignal) {
       return Effect.gen(function* () {

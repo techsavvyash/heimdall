@@ -55,6 +55,12 @@ function setup(failure = "", environment = "production", usePinnedResource = tru
   const manifest = structuredClone(
     failure === "resource" ? read("resource-model-v1.json")[0].manifest : base.manifest,
   );
+  if (failure === "snapshots") {
+    const f = read("permission-snapshot-v1.json");
+    manifest.permissions = f.permissions;
+    manifest.roles.owner = f.permissions;
+    manifest.roles.approver = f.allowed;
+  }
   config.manifestVersion = manifest.version;
   if (pinned)
     manifest.clients.web = {
@@ -248,6 +254,28 @@ function setup(failure = "", environment = "production", usePinnedResource = tru
         )
           throw new Error("simulated lost response");
         return Response.json({});
+      }
+      if (failure === "snapshots" && (url.endsWith("/batch-check") || url.endsWith("/check"))) {
+        const { checks, tuple_key, authorization_model_id, consistency } = JSON.parse(
+          String(init?.body),
+        );
+        assert.equal(authorization_model_id, config.openfga.modelId);
+        assert.equal(consistency, "HIGHER_CONSISTENCY");
+        const allowed = (key: { object: string; relation: string; user: string }) => {
+          assert.equal(key.user, encodeIdentity(token.issuer, token.subject));
+          return key.object === "workspace:acme" && Number(key.relation.slice(2)) % 3 !== 1;
+        };
+        if (!checks) return Response.json({ allowed: allowed(tuple_key) });
+        order.push("batch." + checks.length);
+        const entries = checks
+          .map((c: { correlation_id: string; tuple_key: Parameters<typeof allowed>[0] }) => [
+            c.correlation_id,
+            { allowed: allowed(c.tuple_key) },
+          ])
+          .reverse();
+        if (fga.fault === "second" && order.filter((s) => s.startsWith("batch.")).length === 2)
+          entries.pop();
+        return Response.json({ result: Object.fromEntries(entries) });
       }
       if (url.endsWith("/check")) {
         order.push("check");
@@ -2845,3 +2873,137 @@ test("managed member directories authorize each page and keep enrichment scoped"
     await pool.end();
   }
 }, 30_000);
+
+const snapshot = read("permission-snapshot-v1.json") as {
+  permissions: string[];
+  requested: string[];
+  allowed: string[];
+  chunks: number[];
+  batchSize: number;
+};
+const expectedSnapshot = snapshot.requested.map((permission) => ({
+  permission,
+  allowed: snapshot.allowed.includes(permission),
+}));
+
+test("permission snapshots preserve action order, scope, item receipts and individual parity", async () => {
+  const s = setup("snapshots");
+  const call = { signal: new AbortController().signal };
+  const auth = await createHeimdall(
+    JSON.stringify(s.config),
+    JSON.stringify(s.manifest),
+    { ...s.options, permissionBatchSize: snapshot.batchSize },
+    call,
+  );
+  const actor = await auth.tokens.verify(raw, call);
+  const tenant = auth.tenant("acme");
+  const started = s.events.length;
+  const actions = snapshot.requested.slice();
+  const pending = tenant.checkPermissions(actor, actions, call);
+  actions.fill("invoice.approve");
+  expect(await pending).toEqual(expectedSnapshot);
+  expect(s.order.filter((r) => r.startsWith("batch."))).toEqual(
+    snapshot.chunks.map((n) => "batch." + n),
+  );
+  const events = s.events.slice(started);
+  expect(events).toHaveLength(82);
+  const items = events.filter((e) => e.parentDecisionId === events[0]?.decisionId);
+  expect(items).toHaveLength(80);
+  expect(new Set(items.map((e) => e.decisionId)).size).toBe(40);
+  expect(
+    items
+      .filter((e) => e.outcome !== "requested")
+      .map((e) => ({ permission: e.permission, allowed: e.outcome === "allow" })),
+  ).toEqual(expectedSnapshot);
+  expect(await tenant.permissions(actor, call)).toEqual(snapshot.allowed);
+  expect(await auth.tenant("missing").permissions(actor, call)).toEqual([]);
+  for (const { permission, allowed } of expectedSnapshot)
+    expect(await tenant.can(actor, permission, call)).toBe(allowed);
+  const before = s.order.length;
+  expect(await tenant.checkPermissions(actor, [], call)).toEqual([]);
+  for (const names of [
+    ["bogus"],
+    ["invoice.read", "invoice.read"],
+    Array<string>(257).fill("invoice.read"),
+  ])
+    await expect(tenant.checkPermissions(actor, names, call)).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+  await expect(tenant.checkPermissions({ ...actor }, [], call)).rejects.toMatchObject({
+    code: "unauthenticated",
+  });
+  expect(s.order.length).toBe(before);
+});
+
+test("the Effect service checks a snapshot at each evaluation", async () => {
+  const s = setup("snapshots");
+  const layer = HeimdallService.layer(
+    JSON.stringify(s.config),
+    JSON.stringify(s.manifest),
+    s.options,
+  );
+  const program = Effect.gen(function* () {
+    const auth = yield* HeimdallService;
+    const actor = yield* auth.tokens.verify(raw);
+    const tenant = yield* auth.tenant("acme");
+    const check = tenant.checkPermissions(actor, snapshot.requested);
+    expect(yield* check).toEqual(expectedSnapshot);
+    expect(yield* check).toEqual(expectedSnapshot);
+    expect(yield* tenant.permissions(actor)).toEqual(snapshot.allowed);
+  });
+  await Effect.runPromise(Effect.provide(program, layer));
+  expect(s.order.filter((r) => r === "batch.40")).toHaveLength(3);
+});
+
+test.each(["second", "revision", "audit", "blocked"] as const)(
+  "permission snapshots fail closed on %s",
+  async (fault) => {
+    const s = setup("snapshots");
+    s.fga.fault = fault;
+    let revision = 1;
+    s.options.storage.managed = {
+      source() {
+        throw new Error("unused");
+      },
+      allows: async () => true,
+      workspace: async (workspaceId) => ({
+        schemaVersion: 1,
+        productId: "ledger",
+        environment: "production",
+        workspaceId,
+        name: "acme",
+        lifecycle: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        mutationBlocked: fault === "blocked",
+        revision: String(fault === "revision" ? ++revision : revision),
+      }),
+    };
+    const append = s.options.storage.appendAudit;
+    let failed = false;
+    s.options.storage.appendAudit = async (e, signal) => {
+      if (!failed && fault === "audit" && e.parentDecisionId && e.outcome === "allow") {
+        failed = true;
+        throw new Error("offline");
+      }
+      return append(e, signal);
+    };
+    const call = { signal: new AbortController().signal };
+    const auth = await createHeimdall(
+      JSON.stringify(s.config),
+      JSON.stringify(s.manifest),
+      { ...s.options, permissionBatchSize: snapshot.batchSize },
+      call,
+    );
+    const actor = await auth.tokens.verify(raw, call);
+    await expect(auth.tenant("acme").permissions(actor, call)).rejects.toMatchObject({
+      code: fault === "audit" ? "audit_unavailable" : "unavailable",
+    });
+    expect(s.events.at(-1)).toMatchObject({ action: "permissions.list", outcome: "unavailable" });
+    const completed = s.events.filter(
+      (e) => e.parentDecisionId && e.outcome !== "requested" && e.outcome !== "unavailable",
+    );
+    const counts = { second: 7, revision: 40, blocked: 0, audit: 39 };
+    expect(completed).toHaveLength(counts[fault]);
+  },
+);

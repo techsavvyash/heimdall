@@ -1,3 +1,4 @@
+export type { PermissionDecision } from "./internal/permission-snapshot.js";
 export type { AuthorityOptions } from "./internal/execution/authority.js";
 export type {
   Executions,

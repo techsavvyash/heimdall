@@ -39,31 +39,8 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 	if !a.Owns(principal) {
 		return false, contract.ErrUnauthenticated
 	}
-	at := float64(a.writer.now().UnixMilli())
-	var request [16]byte
-	rand.Read(request[:])
 	task := identity.ExecutionOf(principal)
-	event := map[string]any{
-		"schemaVersion": float64(1), "eventId": "pending", "eventType": "heimdall.authorization.requested", "eventVersion": float64(1),
-		"occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": tenant,
-		"actor":  a.auditActor(principal),
-		"target": map[string]any{"type": "workspace", "id": tenant}, "action": permission, "permission": permission,
-		"outcome": "requested", "requestId": hex.EncodeToString(request[:]), "source": "sdk", "sdkVersion": contract.SDKVersion,
-		"attributes": map[string]any{}, "decisionId": "pending", "modelId": model, "manifestVersion": float64(version), "policyVersion": a.policy,
-	}
-	if parent != "" {
-		event["parentDecisionId"] = parent
-	}
-	if tenant == "" {
-		event["tenantId"] = nil
-		if task != nil {
-			event["tenantId"] = task.Context.WorkspaceID
-		}
-		event["target"] = map[string]any{"type": "product", "id": a.writer.product}
-	}
-	if target != nil {
-		event["target"] = target
-	}
+	event := a.permissionRequest(principal, tenant, permission, model, version, parent, target)
 	allowed, err := a.writer.run(ctx, event, func(ctx context.Context, decisionID string) (bool, error) {
 		if !a.clientAllows(principal, tenant, permission, business) {
 			return false, nil
@@ -102,4 +79,34 @@ func LoadCredential(ctx context.Context, load func(context.Context) (string, err
 		return "", contract.ErrUnavailable
 	}
 	return value, nil
+}
+
+func (a *Authentication) permissionRequest(principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any) map[string]any {
+	at := float64(a.writer.now().UnixMilli())
+	var request [16]byte
+	rand.Read(request[:])
+	task := identity.ExecutionOf(principal)
+	event := map[string]any{
+		"schemaVersion": float64(1), "eventId": "pending", "eventType": "heimdall.authorization.requested", "eventVersion": float64(1),
+		"occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": tenant,
+		"actor":  a.auditActor(principal),
+		"target": map[string]any{"type": "workspace", "id": tenant}, "action": permission, "permission": permission,
+		"outcome": "requested", "requestId": hex.EncodeToString(request[:]), "source": "sdk", "sdkVersion": contract.SDKVersion,
+		"attributes": map[string]any{}, "decisionId": "pending", "modelId": model, "manifestVersion": float64(version), "policyVersion": a.policy,
+	}
+	if parent != "" {
+		event["parentDecisionId"] = parent
+	}
+	if tenant == "" {
+		event["tenantId"] = nil
+		if task != nil {
+			event["tenantId"] = task.Context.WorkspaceID
+		}
+		event["target"] = map[string]any{"type": "product", "id": a.writer.product}
+	}
+	if target != nil {
+		event["target"] = target
+	}
+
+	return event
 }
