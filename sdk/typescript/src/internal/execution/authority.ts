@@ -33,71 +33,103 @@ type Dependencies = AuditOptions & {
   resourceAccess: ResourceAccess | undefined;
 };
 
+function captureAgents(input: AgentOptions): AgentOptions {
+  if (!input) invalid();
+  const { organizationId, requireKeyExpiry, managementCredential, authorize, workload, spiffe } =
+    input;
+  const verifyRegistration = workload?.verifyRegistration;
+  const verify = workload?.verify;
+  const verifySpiffe = spiffe?.verify;
+  if (
+    typeof managementCredential !== "function" ||
+    typeof authorize !== "function" ||
+    typeof verifyRegistration !== "function" ||
+    typeof verify !== "function" ||
+    (spiffe !== undefined && typeof verifySpiffe !== "function")
+  )
+    invalid();
+  return Object.freeze({
+    organizationId,
+    managementCredential: managementCredential.bind(input),
+    authorize: authorize.bind(input),
+    ...(requireKeyExpiry !== undefined ? { requireKeyExpiry } : {}),
+    workload: Object.freeze({
+      verifyRegistration: verifyRegistration.bind(workload),
+      verify: verify.bind(workload),
+    }),
+    ...(spiffe && verifySpiffe
+      ? {
+          spiffe: Object.freeze({
+            trustDomain: spiffe.trustDomain,
+            verify: verifySpiffe.bind(spiffe),
+          }),
+        }
+      : {}),
+  });
+}
+
 // Snapshot the declared clients and callbacks before the first discovery or storage request.
 export function captureAuthority(
   input: AuthorityOptions,
   identity: IdentityOptions | undefined,
   known: Catalog,
 ) {
+  if (!identity || !input) invalid();
+  const {
+    clients,
+    delegation: suppliedLimits,
+    agents,
+    resolveTask,
+    constrain,
+    participantSession,
+    verifyHumanWorkload,
+  } = input;
   if (
-    !identity ||
-    !input ||
-    typeof input.resolveTask !== "function" ||
-    [input.constrain, input.participantSession, input.verifyHumanWorkload].some(
+    typeof resolveTask !== "function" ||
+    [constrain, participantSession, verifyHumanWorkload].some(
       (v) => v !== undefined && typeof v !== "function",
     )
   )
     invalid();
-  const registry = new ClientRegistry(input.clients, known);
-  if (input.delegation !== undefined) validateLimits(input.delegation);
+  const registry = new ClientRegistry(clients, known);
+  let delegation: AuthorityOptions["delegation"];
+  if (suppliedLimits !== undefined) {
+    if (!suppliedLimits) invalid();
+    const { maxDepth, maxLifetimeMs } = suppliedLimits;
+    delegation = Object.freeze({ maxDepth, maxLifetimeMs });
+    validateLimits(delegation);
+  }
   const humans = new Set(identity.clients.map((c) => c.clientId));
   if (
     registry.clientsFor("human").length !== humans.size ||
     [...humans].some((id) => !registry.accepts(id, "human"))
   )
     invalid();
-  const agentClients = registry.clientsFor("agent");
-  if (agentClients.length > 0 !== (input.agents !== undefined)) invalid();
-  for (const c of input.clients) {
-    if (c.modes.includes("delegated") && !input.delegation) invalid();
+  const agentClients = Object.freeze(registry.clientsFor("agent"));
+  if (agentClients.length > 0 !== (agents !== undefined)) invalid();
+  for (const c of clients) {
+    if (c.modes.includes("delegated") && !delegation) invalid();
     if (
       c.principals.includes("human") &&
       c.modes.some((m) => m !== "independent") &&
-      !input.verifyHumanWorkload
+      !verifyHumanWorkload
     )
       invalid();
   }
-  const a = input.agents;
-  if (
-    a !== undefined &&
-    (!a ||
-      typeof a.workload?.verifyRegistration !== "function" ||
-      typeof a.workload.verify !== "function" ||
-      typeof a.authorize !== "function" ||
-      typeof a.managementCredential !== "function" ||
-      (a.spiffe !== undefined && typeof a.spiffe?.verify !== "function"))
-  )
-    invalid();
   const options: AuthorityOptions = Object.freeze({
-    ...input,
-    clients: [], // All client entries have been copied into the registry.
-    ...(input.delegation ? { delegation: Object.freeze({ ...input.delegation }) } : {}),
-    ...(a
-      ? {
-          agents: Object.freeze({
-            ...a,
-            workload: Object.freeze({
-              verifyRegistration: a.workload.verifyRegistration.bind(a.workload),
-              verify: a.workload.verify.bind(a.workload),
-            }),
-            ...(a.spiffe
-              ? { spiffe: Object.freeze({ ...a.spiffe, verify: a.spiffe.verify.bind(a.spiffe) }) }
-              : {}),
-          }),
-        }
+    clients: Object.freeze([]), // All client entries have been copied into the registry.
+    resolveTask: resolveTask.bind(input),
+    ...(constrain !== undefined ? { constrain: constrain.bind(input) } : {}),
+    ...(participantSession !== undefined
+      ? { participantSession: participantSession.bind(input) }
       : {}),
+    ...(verifyHumanWorkload !== undefined
+      ? { verifyHumanWorkload: verifyHumanWorkload.bind(input) }
+      : {}),
+    ...(delegation !== undefined ? { delegation } : {}),
+    ...(agents !== undefined ? { agents: captureAgents(agents) } : {}),
   });
-  return { registry, options, agentClients };
+  return Object.freeze({ registry, options, agentClients });
 }
 export async function createAuthority(
   ports: Dependencies,
@@ -113,7 +145,7 @@ export async function createAuthority(
     ? await createAgents(
         {
           ...ports,
-          clients: agentClients,
+          clients: [...agentClients],
           clientSecret: await bounded(ports.clientSecret, signal),
         },
         options.agents,
