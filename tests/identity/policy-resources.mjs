@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { read } from "./authority-host.mjs";
 import { editable } from "./policy-products.mjs";
@@ -185,9 +185,18 @@ export async function resources(ctx, prepare) {
     await invoice.can(a, "reader", "review", true);
     if (fault === "late-write") {
       assert.equal((await workspaceState(lab, workspace)).blocked, false);
+      const { productId, environment } = lab.options.config;
+      const { rows } = await lab.sql.query(
+        `SELECT state,recovery_digest FROM heimdall_resources.operations
+         WHERE (product_id,environment,workspace_id,operation_id)=($1,$2,$3,$4)`,
+        [productId, environment, workspace, operationId],
+      );
+      assert.deepEqual(rows, [
+        { state: "completed", recovery_digest: createHash("sha256").update(proof).digest("hex") },
+      ]);
       const receiptIds = await operationReceipts(lab, workspace, operationId, [
+        "resource.grant.intent",
         "resource.grant.recovery",
-        "resource.grant.completion",
       ]);
       policyObserver(results, lab, [a, peer], workspace)(
         "P8",
