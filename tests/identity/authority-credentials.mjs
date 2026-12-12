@@ -425,7 +425,8 @@ export async function credentials(ctx, stage, peers, proof) {
       )
     ).rows;
   const beforeCutoff = await memberships();
-  assert.equal(beforeCutoff.length, 2);
+  // The qualification run grants a second agent access for the cross-instance control.
+  assert.equal(beforeCutoff.length, proof ? 3 : 2);
   assert(beforeCutoff.every((m) => m.active));
   const { mint, signedAssertion } = machineCredentials(lab.f, lab.stack.issuer);
   const current = await mint(signedAssertion(unbound.signing));
