@@ -41,21 +41,86 @@ export async function createBrowserOIDC(
     Date.now,
     lifetime,
   );
-  const authorization =
-    "Basic " +
-    Buffer.from(formEncode(clientId) + ":" + formEncode(clientSecret)).toString("base64");
+  const endpoint = createTokenEndpoint(metadata.token_endpoint, clientId, clientSecret);
+  return {
+    authorizationURL(state: string, nonce: string, pkceChallenge: string, organizationId?: string) {
+      if (organizationId !== undefined && !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(organizationId))
+        throw new HeimdallError("invalid_argument");
+      const url = new URL(metadata.authorization_endpoint);
+      url.search = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: `openid profile offline_access urn:zitadel:iam:org:project:id:${audience}:aud${zitadelAPIAudience === undefined ? "" : " urn:zitadel:iam:org:project:id:zitadel:aud"}`,
+        state,
+        nonce,
+        code_challenge: pkceChallenge,
+        code_challenge_method: "S256",
+      }).toString();
+      if (organizationId !== undefined)
+        url.searchParams.set(
+          "scope",
+          url.searchParams.get("scope")! + ` urn:zitadel:iam:org:id:${organizationId}`,
+        );
+      return url.href;
+    },
+    // Claim is supplied by the callback so no code is dispatched before a confirmed claim.
+    async exchange(code: string, claim: () => Promise<Claim>, caller?: AbortSignal) {
+      if (caller) checkCancellation(caller);
+      if (!visible(code, 4096)) throw new HeimdallError("unauthenticated");
+      const { nonce, pkceVerifier, federation } = await claim();
+      const tokens = await endpoint.exchange(code, redirectUri, pkceVerifier, caller);
+      const identity = await verifier.verifyIDToken(
+        tokens.idToken,
+        clientId,
+        nonce,
+        tokens.accessToken,
+        caller,
+        zitadelAPIAudience,
+        federation,
+      );
+      const access = await verifier.verify(tokens.accessToken, caller);
+      if (identity.subject !== access.subject) throw new HeimdallError("unauthenticated");
+      return {
+        identity,
+        accessExpiresAt: access.expiresAt,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+      };
+    },
+    refresh: endpoint.refresh,
+  };
+}
 
+// A discovered, same-issuer endpoint. Only the configured public clients omit
+// credentials. Never convert a failed confidential request into a public one.
+export function createTokenEndpoint(
+  tokenEndpoint: string,
+  clientId: string,
+  clientSecret?: string,
+) {
+  validateEndpoint(tokenEndpoint, "loopback");
+  if (!visible(clientId, 128) || (clientSecret !== undefined && !visible(clientSecret, 4096)))
+    throw new HeimdallError("invalid_argument");
+  const authorization =
+    clientSecret === undefined
+      ? undefined
+      : "Basic " +
+        Buffer.from(formEncode(clientId) + ":" + formEncode(clientSecret)).toString("base64");
   async function requestTokens(body: URLSearchParams, caller?: AbortSignal) {
     if (caller) checkCancellation(caller);
+    if (authorization === undefined) body.set("client_id", clientId);
     const signal = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
     let response: Response;
     let raw: string;
     try {
       response = await boundedResponse(
         (signal) =>
-          fetch(metadata.token_endpoint, {
+          fetch(tokenEndpoint, {
             method: "POST",
-            headers: { authorization, accept: "application/json" },
+            headers: authorization
+              ? { authorization, accept: "application/json" }
+              : { accept: "application/json" },
             redirect: "error",
             body,
             signal,
@@ -117,32 +182,9 @@ export async function createBrowserOIDC(
   }
 
   return {
-    authorizationURL(state: string, nonce: string, pkceChallenge: string, organizationId?: string) {
-      if (organizationId !== undefined && !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(organizationId))
-        throw new HeimdallError("invalid_argument");
-      const url = new URL(metadata.authorization_endpoint);
-      url.search = new URLSearchParams({
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        response_type: "code",
-        scope: `openid profile offline_access urn:zitadel:iam:org:project:id:${audience}:aud${zitadelAPIAudience === undefined ? "" : " urn:zitadel:iam:org:project:id:zitadel:aud"}`,
-        state,
-        nonce,
-        code_challenge: pkceChallenge,
-        code_challenge_method: "S256",
-      }).toString();
-      if (organizationId !== undefined)
-        url.searchParams.set(
-          "scope",
-          url.searchParams.get("scope")! + ` urn:zitadel:iam:org:id:${organizationId}`,
-        );
-      return url.href;
-    },
-    // Claim is supplied by the callback so no code is dispatched before a confirmed claim.
-    async exchange(code: string, claim: () => Promise<Claim>, caller?: AbortSignal) {
-      if (caller) checkCancellation(caller);
-      if (!visible(code, 4096)) throw new HeimdallError("unauthenticated");
-      const { nonce, pkceVerifier, federation } = await claim();
+    async exchange(code: string, redirectUri: string, pkceVerifier: string, caller?: AbortSignal) {
+      if (!visible(code, 4096) || !visible(redirectUri, 2048) || !visible(pkceVerifier, 128))
+        throw new HeimdallError("unauthenticated");
       const tokens = await requestTokens(
         new URLSearchParams({
           grant_type: "authorization_code",
@@ -153,23 +195,7 @@ export async function createBrowserOIDC(
         caller,
       );
       if (!visible(tokens.idToken, 16384)) throw new HeimdallError("unavailable");
-      const identity = await verifier.verifyIDToken(
-        tokens.idToken,
-        clientId,
-        nonce,
-        tokens.accessToken,
-        caller,
-        zitadelAPIAudience,
-        federation,
-      );
-      const access = await verifier.verify(tokens.accessToken, caller);
-      if (identity.subject !== access.subject) throw new HeimdallError("unauthenticated");
-      return {
-        identity,
-        accessExpiresAt: access.expiresAt,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-      };
+      return { ...tokens, idToken: tokens.idToken };
     },
     async refresh(refreshToken: string, caller?: AbortSignal) {
       if (!visible(refreshToken, 16384)) throw new HeimdallError("unauthenticated");

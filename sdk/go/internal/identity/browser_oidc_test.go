@@ -269,3 +269,43 @@ func TestLiveBrowserExchange(t *testing.T) {
 	}
 
 }
+
+func TestPublicTokenEndpoint(t *testing.T) {
+	var f struct{ Code, Verifier string }
+	raw, e := os.ReadFile("../../../../contracts/fixtures/browser-oidc.json")
+	if e != nil || json.Unmarshal(raw, &f) != nil {
+		t.Fatal("fixture")
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.PostFormValue("client_id") != "native@ledger" {
+			t.Error("unexpected credential")
+		}
+		n := calls.Add(1)
+		if n == 1 && (r.PostFormValue("code_verifier") != f.Verifier || r.PostFormValue("grant_type") != "authorization_code") {
+			t.Error("bad grant")
+		}
+		if n > 1 && r.PostFormValue("grant_type") != "refresh_token" {
+			t.Error("bad refresh")
+		}
+		_ = json.NewEncoder(w).Encode(tokenResponse{"access", "id", "replacement", "Bearer"})
+	}))
+	defer server.Close()
+	endpoint, err := NewTokenEndpoint(OIDCMetadata{Issuer: server.URL, TokenEndpoint: server.URL + "/token"}, "native@ledger", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if tokens, e := endpoint.Exchange(ctx, f.Code, "http://127.0.0.1/callback", f.Verifier); e != nil || tokens.IDToken != "id" {
+		t.Fatal("exchange", e)
+	}
+	if _, next, e := endpoint.Refresh(ctx, "previous"); e != nil || next != "replacement" {
+		t.Fatal("refresh", e)
+	}
+	if _, _, e := endpoint.Refresh(ctx, "replacement"); !errors.Is(e, contract.ErrUnauthenticated) {
+		t.Fatal("reused credential", e)
+	}
+	if calls.Load() != 3 {
+		t.Fatal("extra calls")
+	}
+}

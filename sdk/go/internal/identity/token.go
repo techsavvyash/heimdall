@@ -56,16 +56,7 @@ func NewTokenVerifier(config Config, now func() time.Time) (*TokenVerifier, erro
 	issuer, _ := url.Parse(config.Issuer)
 	jwks, _ := url.Parse(config.JWKSURI)
 	// URL default ports are normalized to match the TypeScript origin comparison.
-	port := func(u *url.URL) string {
-		if u.Port() != "" {
-			return u.Port()
-		}
-		if u.Scheme == "https" {
-			return "443"
-		}
-		return "80"
-	}
-	if issuer.Scheme != jwks.Scheme || issuer.Hostname() != jwks.Hostname() || port(issuer) != port(jwks) {
+	if !sameOrigin(issuer, jwks) {
 		return nil, contract.ErrInvalidArgument
 	}
 	if now == nil {

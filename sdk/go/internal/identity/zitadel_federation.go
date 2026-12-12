@@ -40,19 +40,6 @@ func (b *BrowserOIDC) Federation(credential string) (*ZitadelFederation, error) 
 	return &ZitadelFederation{base, b.verifier.client, credential}, nil
 }
 
-func sameOrigin(a, b *url.URL) bool {
-	port := func(u *url.URL) string {
-		if u.Port() != "" {
-			return u.Port()
-		}
-		if u.Scheme == "https" {
-			return "443"
-		}
-		return "80"
-	}
-	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
-}
-
 func (f *ZitadelFederation) request(ctx context.Context, u *url.URL, authenticated bool, body any) (*http.Response, error) {
 	if !sameOrigin(u, f.base) || u.User != nil || u.Fragment != "" {
 		return nil, contract.ErrUnavailable
