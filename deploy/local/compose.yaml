@@ -1,0 +1,158 @@
+name: heimdall-local
+x-zitadel: &zitadel
+  image: ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b
+  read_only: true
+  environment: &zitadel-environment
+    ZITADEL_PORT: '8080'
+    ZITADEL_EXTERNALDOMAIN: 127.0.0.1
+    ZITADEL_EXTERNALPORT: ${HEIMDALL_LOCAL_ISSUER_PORT:-8088}
+    ZITADEL_EXTERNALSECURE: 'false'
+    ZITADEL_TLS_ENABLED: 'false'
+    ZITADEL_DATABASE_POSTGRES_HOST: postgres
+    ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+    ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+    ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: ${HEIMDALL_ZITADEL_DB_PASSWORD:?Run ./init.sh first}
+    ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+    ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: 'true'
+    ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}/ui/v2/login/
+    ZITADEL_OIDC_DEFAULTLOGINURLV2: http://127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}/ui/v2/login/login?authRequest=
+    ZITADEL_OIDC_DEFAULTLOGOUTURLV2: http://127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}/ui/v2/login/logout?post_logout_redirect=
+    ZITADEL_SAML_DEFAULTLOGINURLV2: http://127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}/ui/v2/login/login?samlRequest=
+    ZITADEL_MASTERKEY: ${HEIMDALL_ZITADEL_MASTERKEY:?Run ./init.sh first}
+    ZITADEL_TELEMETRY_ENABLED: 'false'
+    ZITADEL_LOG_LEVEL: warn
+x-openfga: &openfga
+  image: openfga/openfga:v1.22.0@sha256:9cf9a20af32a40434cd3a788c429879439ee9ea9abf65c9c200ee17cd43f769e
+  read_only: true
+  environment: &openfga-environment
+    OPENFGA_DATASTORE_ENGINE: postgres
+    OPENFGA_DATASTORE_URI: postgres://openfga:${HEIMDALL_OPENFGA_DB_PASSWORD:?Run ./init.sh first}@postgres:5432/openfga?sslmode=disable
+services:
+  postgres:
+    image: postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${HEIMDALL_POSTGRES_ADMIN_PASSWORD:?Run ./init.sh first}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      ZITADEL_DB_PASSWORD: ${HEIMDALL_ZITADEL_DB_PASSWORD:?Run ./init.sh first}
+      OPENFGA_DB_PASSWORD: ${HEIMDALL_OPENFGA_DB_PASSWORD:?Run ./init.sh first}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-heimdall.sh:ro
+    ports:
+      - 127.0.0.1:${HEIMDALL_LOCAL_POSTGRES_PORT:-55432}:5432
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, postgres]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  zitadel-init:
+    <<: *zitadel
+    command: [init, zitadel]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  zitadel-setup:
+    <<: *zitadel
+    command: [setup, --masterkeyFromEnv]
+    environment:
+      <<: *zitadel-environment
+      ZITADEL_FIRSTINSTANCE_INSTANCENAME: Heimdall Local
+      ZITADEL_FIRSTINSTANCE_ORG_NAME: Heimdall Local
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: zitadel-admin
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${HEIMDALL_ZITADEL_ADMIN_PASSWORD:?Run ./init.sh first}
+    depends_on:
+      zitadel-init:
+        condition: service_completed_successfully
+  zitadel:
+    <<: *zitadel
+    command: [start, --masterkeyFromEnv]
+    restart: unless-stopped
+    environment:
+      <<: *zitadel-environment
+      ZITADEL_SYSTEMAPIUSERS: '{"login-client":{"Path":"/run/secrets/login.crt","Memberships":[{"MemberType":"System","Roles":["IAM_LOGIN_CLIENT"]}]}}'
+    volumes:
+      - ./secrets/login.crt:/run/secrets/login.crt:ro
+    depends_on:
+      zitadel-setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /app/zitadel, ready]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+  login:
+    image: ghcr.io/zitadel/zitadel-login:v4.19.4@sha256:93ffd1395b827f685ba29c02fa70aee881fc21102519c4e2bbb0b89c0e00f42c
+    restart: unless-stopped
+    user: ${HEIMDALL_LOCAL_UID:?Run ./init.sh first}:${HEIMDALL_LOCAL_GID:?Run ./init.sh first}
+    environment:
+      ZITADEL_API_URL: http://zitadel:8080
+      AUDIENCE: http://127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}
+      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
+      ZITADEL_LOGINCLIENT_KEYFILE: /run/secrets/login.key
+      ZITADEL_SESSION_COOKIE_SECRET: ${HEIMDALL_ZITADEL_LOGIN_COOKIE_SECRET:?Run ./init.sh first}
+      CUSTOM_REQUEST_HEADERS: Host:127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088},X-Zitadel-Instance-Host:127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088},X-Zitadel-Public-Host:127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088},X-Forwarded-Proto:http
+      OTEL_SDK_DISABLED: 'true'
+    volumes:
+      - ./secrets/login.key:/run/secrets/login.key:ro
+    depends_on:
+      zitadel:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, /app/healthcheck.mjs, /ui/v2/login/ready]
+      interval: 5s
+      timeout: 7s
+      retries: 24
+  openfga-migrate:
+    <<: *openfga
+    command: [migrate]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  openfga:
+    <<: *openfga
+    command: [run]
+    restart: unless-stopped
+    environment:
+      <<: *openfga-environment
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${HEIMDALL_OPENFGA_KEY:?Run ./init.sh first}
+      OPENFGA_PLAYGROUND_ENABLED: 'false'
+      OPENFGA_METRICS_ENABLED: 'false'
+      OPENFGA_DATASTORE_MAX_OPEN_CONNS: '10'
+    ports:
+      - 127.0.0.1:${HEIMDALL_LOCAL_OPENFGA_PORT:-8089}:8080
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /usr/local/bin/grpc_health_probe, -addr=:8081]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  edge:
+    image: caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
+    restart: unless-stopped
+    environment:
+      ZITADEL_UPSTREAM: h2c://zitadel:8080
+      LOGIN_UPSTREAM: http://login:3000
+      ISSUER_AUTHORITY: 127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}
+      ISSUER_SCHEME: http
+    ports:
+      - 127.0.0.1:${HEIMDALL_LOCAL_ISSUER_PORT:-8088}:8080
+    volumes:
+      - ../helm/heimdall/files/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      zitadel:
+        condition: service_healthy
+      login:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/ui/v2/login/ready]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+volumes:
+  postgres:

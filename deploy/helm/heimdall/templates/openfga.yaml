@@ -1,0 +1,77 @@
+{{- $labels := include "heimdall.labels" (dict "root" . "component" "openfga") -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-openfga
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      {{- include "heimdall.pod.security" 0 | nindent 6 }}
+      containers:
+        - name: openfga
+          image: {{ .Values.images.openfga | quote }}
+          args: [run]
+          securityContext:
+            {{- include "heimdall.container.security" 65532 | nindent 12 }}
+          env:
+            {{- include "heimdall.openfga.database" . | nindent 12 }}
+            - name: OPENFGA_AUTHN_METHOD
+              value: preshared
+            - name: OPENFGA_AUTHN_PRESHARED_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "set secrets.openfga" .Values.secrets.openfga | quote }}
+                  key: api-key
+            - name: OPENFGA_PLAYGROUND_ENABLED
+              value: "false"
+            - name: OPENFGA_METRICS_ENABLED
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: grpc
+              containerPort: 8081
+          startupProbe:
+            grpc:
+              port: 8081
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            grpc:
+              port: 8081
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 10
+          {{- if .Values.postgres.openfga.caSecret }}
+          volumeMounts:
+            {{- include "heimdall.databaseCa.mount" "openfga-ca" | nindent 12 }}
+          {{- end }}
+      {{- if .Values.postgres.openfga.caSecret }}
+      volumes:
+        {{- include "heimdall.databaseCa.volume" (dict "name" "openfga-ca" "secret" .Values.postgres.openfga.caSecret) | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-openfga
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  selector:
+    {{- $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

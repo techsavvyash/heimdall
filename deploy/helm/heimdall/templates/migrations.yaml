@@ -1,0 +1,75 @@
+{{- include "heimdall.validate" . -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels:
+    {{- include "heimdall.labels" (dict "root" . "component" "migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: {{ .Values.migrations.deadlineSeconds }}
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "heimdall.labels" (dict "root" . "component" "migrate") | nindent 8 }}
+    spec:
+      {{- include "heimdall.pod.security" 0 | nindent 6 }}
+      restartPolicy: Never
+      initContainers:
+        - name: zitadel-init
+          image: {{ .Values.images.zitadel | quote }}
+          args: [init, zitadel]
+          securityContext:
+            {{- include "heimdall.container.security" 1000 | nindent 12 }}
+          env:
+            {{- include "heimdall.zitadel.database" . | nindent 12 }}
+          {{- if .Values.postgres.zitadel.caSecret }}
+          volumeMounts:
+            {{- include "heimdall.databaseCa.mount" "zitadel-ca" | nindent 12 }}
+          {{- end }}
+        - name: zitadel-setup
+          image: {{ .Values.images.zitadel | quote }}
+          args: [setup, --masterkeyFromEnv]
+          securityContext:
+            {{- include "heimdall.container.security" 1000 | nindent 12 }}
+          env:
+            {{- include "heimdall.zitadel.env" . | nindent 12 }}
+            - name: ZITADEL_FIRSTINSTANCE_INSTANCENAME
+              value: Heimdall
+            - name: ZITADEL_FIRSTINSTANCE_ORG_NAME
+              value: Heimdall
+            - name: ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME
+              value: zitadel-admin
+            - name: ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "set bootstrap.adminPasswordSecret" .Values.bootstrap.adminPasswordSecret | quote }}
+                  key: password
+          {{- if .Values.postgres.zitadel.caSecret }}
+          volumeMounts:
+            {{- include "heimdall.databaseCa.mount" "zitadel-ca" | nindent 12 }}
+          {{- end }}
+      containers:
+        - name: openfga-migrate
+          image: {{ .Values.images.openfga | quote }}
+          args: [migrate]
+          securityContext:
+            {{- include "heimdall.container.security" 65532 | nindent 12 }}
+          env:
+            {{- include "heimdall.openfga.database" . | nindent 12 }}
+          {{- if .Values.postgres.openfga.caSecret }}
+          volumeMounts:
+            {{- include "heimdall.databaseCa.mount" "openfga-ca" | nindent 12 }}
+          {{- end }}
+      {{- if or .Values.postgres.zitadel.caSecret .Values.postgres.openfga.caSecret }}
+      volumes:
+        {{- if .Values.postgres.zitadel.caSecret }}
+        {{- include "heimdall.databaseCa.volume" (dict "name" "zitadel-ca" "secret" .Values.postgres.zitadel.caSecret) | nindent 8 }}
+        {{- end }}
+        {{- if .Values.postgres.openfga.caSecret }}
+        {{- include "heimdall.databaseCa.volume" (dict "name" "openfga-ca" "secret" .Values.postgres.openfga.caSecret) | nindent 8 }}
+        {{- end }}
+      {{- end }}
