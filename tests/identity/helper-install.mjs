@@ -23,7 +23,7 @@ function mirrorDependencies(exec, go, dir, proxy, manifest, checksums) {
         return [path + " " + version, sum];
       }),
   );
-  const downloads = exec(go, ["mod", "download", "-json", "all"], {
+  const downloads = exec(go, ["mod", "download", "-json"], {
     cwd: dir,
     env: { ...process.env, GOWORK: "off", GOFLAGS: "", GOTOOLCHAIN: "local" },
   }).toString();
@@ -34,8 +34,12 @@ function mirrorDependencies(exec, go, dir, proxy, manifest, checksums) {
     assert.notEqual(entry.Path, module);
     const key = entry.Path + " " + entry.Version;
     assert(entry.Sum && entry.GoModSum, "Missing module pin for " + key);
-    assert.equal(entry.Sum, hashes.get(key));
-    assert.equal(entry.GoModSum, hashes.get(key + "/go.mod"));
+    assert.equal(entry.Sum, hashes.get(key), "Archive module checksum differs for " + key);
+    assert.equal(
+      entry.GoModSum,
+      hashes.get(key + "/go.mod"),
+      "Archive go.mod checksum differs for " + key,
+    );
     const target = join(proxy, escaped(entry.Path), "@v", escaped(entry.Version));
     mkdirSync(join(proxy, escaped(entry.Path), "@v"), { recursive: true });
     for (const [file, extension] of [
@@ -45,6 +49,7 @@ function mirrorDependencies(exec, go, dir, proxy, manifest, checksums) {
     ])
       copyFileSync(file, target + extension);
   }
+  return hashes;
 }
 
 export function installHelpers(exec, tmp, here, archive, sdkVersion) {
@@ -93,7 +98,14 @@ export function installHelpers(exec, tmp, here, archive, sdkVersion) {
     .toString()
     .trim();
   const binary = join(toolchain, "bin", "go");
-  mirrorDependencies(exec, binary, join(tmp, "dependencies"), proxy, manifest, checksums);
+  const hashes = mirrorDependencies(
+    exec,
+    binary,
+    join(tmp, "dependencies"),
+    proxy,
+    manifest,
+    checksums,
+  );
   const env = {
     ...process.env,
     GOWORK: "off",
@@ -119,6 +131,7 @@ export function installHelpers(exec, tmp, here, archive, sdkVersion) {
       installed.Sum === downloaded.Sum &&
       installed.Sum?.startsWith("h1:"),
   );
+  hashes.set(module + " " + version, installed.Sum);
   const sources = archive ? join(downloaded.Dir, "testdata") : join(here, "sdk/go/testdata");
   function build(target, file, environment) {
     exec(binary, ["build", "-mod=readonly", "-trimpath", "-o", join(tmp, file), "./" + target], {
@@ -126,6 +139,12 @@ export function installHelpers(exec, tmp, here, archive, sdkVersion) {
     });
     const buildInfo = go("version", "-m", join(tmp, file));
     assert(buildInfo.includes("dep\t" + module + "\t" + version + "\t" + installed.Sum));
+    for (const line of buildInfo.split("\n")) {
+      const [kind, path, revision, checksum] = line.trimStart().split("\t");
+      if (kind !== "dep") continue;
+      const key = path + " " + revision;
+      assert(checksum && checksum === hashes.get(key), "Unpinned binary dependency " + key);
+    }
   }
   mkdirSync(join(tmp, "helper"));
   copyFileSync(join(sources, "helper-consumer/main.go"), join(tmp, "helper/main.go"));
@@ -137,7 +156,6 @@ export function installHelpers(exec, tmp, here, archive, sdkVersion) {
       .includes(module + "/heimdalltest"),
   );
   build("helper", "helper-go", env);
-  go("mod", "verify");
   function installNative() {
     // Use the same installation for a native pair against the real adapters.
     cpSync(join(sources, "identity-worker"), join(tmp, "worker"), { recursive: true });
