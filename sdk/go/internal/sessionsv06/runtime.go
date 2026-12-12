@@ -94,6 +94,16 @@ func (r *Runtime) live(ctx context.Context, scope binding.Scope, accessToken, su
 		!millis(live.ExpiresAt) || live.ExpiresAt <= time.Now().UnixMilli() {
 		return LiveAccess{}, contract.ErrUnauthenticated
 	}
+	if principal := live.Principal; principal != nil {
+		identity := principal.Identity()
+		product, environment, _ := principal.Scope()
+		if identity.Issuer != scope.Issuer || identity.Subject != subject ||
+			product != scope.ProductID || environment != scope.Environment ||
+			principal.Kind() != string(kind) || !millis(principal.ExpiresAt()) ||
+			principal.ExpiresAt() <= time.Now().UnixMilli() {
+			return LiveAccess{}, contract.ErrUnauthenticated
+		}
+	}
 	return live, nil
 }
 
@@ -217,7 +227,7 @@ func (r *Runtime) Use(ctx context.Context, clientID string, input Use) (Used, er
 	if err != nil {
 		return Used{}, err
 	}
-	checked, err := r.check(ctx, scope, input, inspected.Revision)
+	checked, err := r.check(ctx, scope, input, inspected.Revision, live.ExpiresAt)
 	if err != nil {
 		return Used{}, err
 	}
@@ -232,15 +242,15 @@ func (r *Runtime) Check(ctx context.Context, clientID string, input Use) (bindin
 	if err != nil {
 		return binding.Family{}, err
 	}
-	return r.check(ctx, scope, input, 0)
+	return r.check(ctx, scope, input, 0, 0)
 }
 
-func (r *Runtime) check(ctx context.Context, scope binding.Scope, input Use, expectedRevision int64) (binding.Family, error) {
+func (r *Runtime) check(ctx context.Context, scope binding.Scope, input Use, expectedRevision, expectedAccessUntil int64) (binding.Family, error) {
 	p, err := r.fields(ctx, scope, input.WorkspaceID, "check")
 	if err != nil {
 		return binding.Family{}, err
 	}
-	p.ExpectedRevision, p.Activity = expectedRevision, input.Activity
+	p.ExpectedRevision, p.ExpectedAccessUntil, p.Activity = expectedRevision, expectedAccessUntil, input.Activity
 	store, _ := r.store(p, nil)
 	return store.Verify(ctx, scope, input.Handle, input.Execution)
 }
