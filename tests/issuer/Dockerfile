@@ -71,7 +71,7 @@ import { once } from "node:events";
 const bindingDiagnostic =
   /^Binding qualification failed (?:runtime error|Binding worker failed to exit cleanly|(?:ts|go) (?:worker ended or timed out at )?(?:begin|issue|verify|reserve|finish|bind|rotate|revoke)(?: result category)?)$/;
 const identityDiagnostic =
-  /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|cleanup)(?![\s\S])/;
+  /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|admissions|timeouts|cutoffs|audit|cleanup)(?![\s\S])/;
 const stages = [
   { label: "issuer", script: "tests/issuer/probe.mjs" },
   { label: "cross-SDK binding", script: "tests/bindings/probe.mjs", diagnostic: bindingDiagnostic },
@@ -83,7 +83,7 @@ function identityEvidence(output) {
   if (line.includes("\n") || line.includes("\r")) return;
   try {
     const checks = JSON.parse(line)?.identityProof?.checks;
-    if (!Number.isSafeInteger(checks) || checks < 40) return;
+    if (!Number.isSafeInteger(checks) || checks < 950) return;
     const expected = JSON.stringify({
       identityProof: {
         pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],

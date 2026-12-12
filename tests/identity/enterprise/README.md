@@ -54,8 +54,16 @@ Run the managed product lab locally after the frozen install and SDK build. Keyc
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-GOMAXPROCS=4 HEIMDALL_TEST_KEYCLOAK_HOME="$enterprise_work/keycloak-26.8.2" \
+GOMAXPROCS=4 HEIMDALL_TEST_KEYCLOAK_HOME="/path/to/verified/keycloak-26.8.2" \
   node tests/identity/enterprise/managed.mjs
+```
+
+The Linux fixture runs without an external network after the image build. It adds a temporary customer identity provider to the test image, with Java 21 and a checksum-verified distribution.
+
+```sh
+docker build --file tests/issuer/Dockerfile --tag heimdall-qualification:local .
+docker build --file tests/identity/enterprise/Dockerfile --tag heimdall-federation:local .
+docker run --rm --network none heimdall-federation:local
 ```
 
 The runner exercises TS→TS, TS→Go, Go→TS and Go→Go with independent processes. The second TypeScript process uses Effect. Each pair creates real managed workspaces and separate subjects with the same email. It checks strict target SSO against a pre-existing cross-workspace grant so missing membership cannot explain the refusal. It verifies SCIM-only enrollment through the approved activation event, direct OpenFGA membership and the persisted authorization receipt. It also checks an unmapped but valid federation account and strict SSO refusal for password, invitation enrollment and recovery.
