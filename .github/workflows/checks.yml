@@ -125,6 +125,33 @@ jobs:
       - name: Verify managed policy, resources, recovery and outbound decisions
         run: pnpm run test:policy
 
+  developer-stack:
+    name: Developer stack (${{ matrix.stack }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [compose, helm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Kind
+        if: matrix.stack == 'helm'
+        run: go install sigs.k8s.io/kind@v0.31.0
+      - name: Check a clean developer deployment and repeat the upgrade
+        run: bash tests/adoption/stack.sh ${{ matrix.stack }}
+
   customer-federation:
     runs-on: ubuntu-latest
     timeout-minutes: 25
