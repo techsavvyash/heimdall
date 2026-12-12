@@ -2,6 +2,7 @@
 import { productRequest } from "./policy-product.mjs";
 import { policyCommand, policyOptions } from "./policy-worker.mjs";
 import { authorityCommand, authorityOptions } from "./authority-worker.mjs";
+import { lifecycleWorker } from "./operations-lifecycle.mjs";
 import { createInterface } from "node:readline";
 import { createHeimdall, HeimdallError } from "@techsavvyash/heimdall-sdk";
 import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
@@ -27,6 +28,7 @@ let app;
 let service;
 let config;
 let fixedWorkspace;
+let lifecycle;
 let claims = 0;
 let settings;
 const fail = () => {
@@ -116,6 +118,8 @@ async function command(q, call) {
   if (q.op === "ready" || q.op === "init") {
     const s = q.options;
     const options = makeOptions(s, q.legacy);
+    lifecycle = s.lifecycle && lifecycleWorker(s, pool, () => settings.lifecycle);
+    if (lifecycle) Object.assign(options, lifecycle.options);
     if (s.config.productId === "support") delete options.membershipDirectory;
     fixedWorkspace = s.fixedWorkspace;
     if (q.op === "ready") {
@@ -139,6 +143,7 @@ async function command(q, call) {
   }
   const run = (action) => (service ? service.runPromise(action, { signal: call.signal }) : action);
   const actor = principals.get(q.actor);
+  if (q.op.startsWith("lifecycle.")) return lifecycle.dispatch(q, app, actor, run, call);
   if (q.op.startsWith("product."))
     return productRequest(q, pool, config.productId, fixedWorkspace, app, actor, run, call);
   if (q.op.startsWith("policy."))

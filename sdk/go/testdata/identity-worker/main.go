@@ -19,6 +19,7 @@ import (
 )
 
 type options struct {
+	Lifecycle                                                                                             *lifecycleConfig
 	FixedWorkspace                                                                                        string
 	PolicyStack                                                                                           *policyConfig
 	Authority                                                                                             *authorityConfig
@@ -34,6 +35,7 @@ type options struct {
 }
 
 type controls struct {
+	Lifecycle lifecycleHost
 	authorityHost
 	policyHost
 	PolicyDown, DirectoryDown, EnrichmentDown bool
@@ -57,6 +59,7 @@ type request struct {
 	Page                                                     h.MemberQuery
 }
 type worker struct {
+	lifecycle                    *lifecycleWorker
 	fixedWorkspace               string
 	app                          *h.Client
 	db                           *sql.DB
@@ -184,6 +187,7 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 			return nil, err
 		}
 	}
+	w.lifecycle = configureLifecycle(&opt, s, cfg.ProductID, cfg.Environment, cfg.Issuer)
 	w.product, w.environment, w.issuer = cfg.ProductID, cfg.Environment, cfg.Issuer
 	w.app, err = h.New(ctx, s.Config, s.Manifest, opt)
 	return record{"ready": true}, err
@@ -191,6 +195,9 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 
 func (w *worker) command(ctx context.Context, q request) (any, error) {
 	actor := w.actors[q.Actor]
+	if strings.HasPrefix(q.Op, "lifecycle.") {
+		return w.lifecycleCommand(ctx, q, actor)
+	}
 	if strings.HasPrefix(q.Op, "product.") {
 		return w.productRequest(ctx, q, actor)
 	}
