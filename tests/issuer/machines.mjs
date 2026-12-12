@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { awaitCreatedKey } from "./provisioning.mjs";
 import { audienceScope, expectOAuthFailure } from "./provider.mjs";
 
 const b64json = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -23,6 +24,13 @@ export function machineCredentials({ api, grant, organizationId, project }, issu
       publicKey: Buffer.from(publicKey.export({ type: "spki", format: "pem" })).toString("base64"),
     });
     assert(keyId, "Expected a registered signing key");
+    await awaitCreatedKey(
+      () =>
+        api("POST", "/v2/users/keys/search", {
+          filters: [{ keyIdFilter: { id: keyId } }],
+        }),
+      { id: keyId, userId: subject, organizationId },
+    );
     return { subject, keyId, privateKey };
   }
 

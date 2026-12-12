@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { awaitCreatedHuman } from "./provisioning.mjs";
+import { awaitCreatedHuman, awaitCreatedKey } from "./provisioning.mjs";
 const missing = { status: 404, body: { code: 5 } };
 test("only an unprojected new user can delay the first session", async () => {
   let reads = 0;
@@ -27,4 +27,41 @@ test("only an unprojected new user can delay the first session", async () => {
     );
     assert.equal(calls, 1);
   }
+});
+
+test("fixture key setup waits only for the exact registered projection before the first grant", async () => {
+  const expected = { id: "k", userId: "subject", organizationId: "org" };
+  let reads = 0;
+  await awaitCreatedKey(
+    async () => (++reads === 1 ? { result: [] } : { result: [expected] }),
+    expected,
+  );
+  assert.equal(reads, 2);
+  await assert.rejects(
+    awaitCreatedKey(async () => ({ result: [] }), expected, 0),
+    /never visible/,
+  );
+  for (const item of [
+    {},
+    { result: "unexpected" },
+    { result: [expected, expected] },
+    { result: [{ ...expected, id: "other" }] },
+    { result: [{ ...expected, userId: "other" }] },
+    { result: [{ ...expected, organizationId: "other" }] },
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      awaitCreatedKey(async () => {
+        calls++;
+        return item;
+      }, expected),
+    );
+    assert.equal(calls, 1);
+  }
+  await assert.rejects(
+    awaitCreatedKey(async () => {
+      throw new Error("unavailable");
+    }, expected),
+    /unavailable/,
+  );
 });

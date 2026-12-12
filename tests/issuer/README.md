@@ -62,7 +62,11 @@ Within either issuer stack callback, call `createBindingFixture(stack)` from
 Pass a handle from `human(label)` into `login(handle, clientId)` and retain the
 result in memory for `refresh(login)` or `retireSession(login)`. Each
 `machine(label)` handle represents its own subject and one signing key. Use
-`mint(handle)` and `deleteKey(handle)` with that handle.
+`mint(handle)` and `deleteKey(handle)` with that handle. During setup the
+fixture waits up to five seconds for the new key to appear in the issuer's
+key search and checks its user and organization. A different registration,
+malformed result or failed request stops setup immediately. Grant requests
+and revocation checks run independently of this setup wait.
 
 Login, refresh and mint results include evidence verified against the signed
 token and provider introspection. The fixture derives the proof ID from the
