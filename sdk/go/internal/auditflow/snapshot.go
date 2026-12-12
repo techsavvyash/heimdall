@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"slices"
-	"time"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
@@ -29,7 +27,7 @@ type SnapshotSource struct {
 }
 
 func (a *Authentication) Snapshot(ctx context.Context, p *identity.Principal, tenant string, source SnapshotSource, requested []string, list bool) ([]PermissionDecision, error) {
-	if source.BatchSize < 1 || source.BatchSize > 50 || len(requested) > 256 {
+	if source.BatchSize < 1 || source.BatchSize > 50 || len(requested) > contract.MaxAuditSnapshotChildren {
 		return nil, contract.ErrInvalidArgument
 	}
 	action := "permissions.check"
@@ -38,6 +36,9 @@ func (a *Authentication) Snapshot(ctx context.Context, p *identity.Principal, te
 		action = "permissions.list"
 		actions = slices.Clone(source.Actions)
 		slices.Sort(actions)
+	}
+	if len(actions) > contract.MaxAuditSnapshotChildren {
+		return nil, contract.ErrInvalidArgument
 	}
 	seen := make(map[string]bool, len(actions))
 	for _, name := range actions {
@@ -69,47 +70,43 @@ func (a *Authentication) Snapshot(ctx context.Context, p *identity.Principal, te
 			item["requestId"] = hex.EncodeToString(request[:])
 			item["eventId"] = hex.EncodeToString(id[:16])
 			item["decisionId"] = hex.EncodeToString(id[16:])
-			if failure = a.writer.commit(item); failure != nil {
-				break
+			if a.writer.appendBatch == nil {
+				if failure = a.writer.commit(item); failure != nil {
+					break
+				}
 			}
 			requests = append(requests, item)
+		}
+		if a.writer.appendBatch != nil {
+			if failure != nil {
+				return false, failure
+			}
+			// Requests that reach storage need their receipts even if the caller
+			// cancels. Keep the original operation deadline for this commit.
+			deadline, _ := op.Deadline()
+			appendContext, cancel := context.WithDeadline(context.WithoutCancel(op), deadline)
+			err := a.writer.commitSnapshotBatch(appendContext, requests)
+			cancel()
+			if err != nil {
+				return false, err
+			}
+		}
+		if failure == nil {
+			failure = contract.CheckCancellation(op)
 		}
 		if failure == nil {
 			failure = a.snapshotAnswers(op, p, tenant, source, actions, answers, before)
 		}
-		results := make([]PermissionDecision, 0, len(actions))
-		// Bound finalization for the entire batch including work after cancellation.
-		finalize := time.Now().Add(5 * time.Second)
-		receiptFailure := false
-		for _, item := range requests {
-			if !time.Now().Before(finalize) {
-				receiptFailure = true
-				break
-			}
-			name := item["permission"].(string)
-			allowed, completed := answers[name]
-			var cause error
-			if !completed {
-				if failure == nil {
-					failure = contract.ErrUnavailable
-				}
-				cause = failure
-			}
-			if e := a.writer.finish(item, allowed, cause); errors.Is(e, contract.ErrAuditUnavailable) {
-				receiptFailure = true
-			}
-			results = append(results, PermissionDecision{Permission: name, Allowed: allowed})
-		}
-		if receiptFailure {
-			return false, contract.ErrAuditUnavailable
-		}
-		if failure != nil {
-			return false, failure
+		if err := a.writer.finishSnapshot(op, requests, answers, failure); err != nil {
+			return false, err
 		}
 		if e := contract.CheckCancellation(op); e != nil {
 			return false, e
 		}
-		out = results
+		out = make([]PermissionDecision, 0, len(actions))
+		for _, name := range actions {
+			out = append(out, PermissionDecision{Permission: name, Allowed: answers[name]})
+		}
 		return true, nil
 	}, identity.BusinessTarget{})
 	if err != nil {

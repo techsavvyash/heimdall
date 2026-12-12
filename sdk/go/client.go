@@ -42,12 +42,16 @@ var (
 type RuntimeStorage struct {
 	ProductID, Environment string
 	// Ready validates durable store readiness and scope, without migrations.
-	Ready         func(context.Context) error
-	Identity      IdentityGate
-	AppendAudit   func(context.Context, map[string]any) (AuditReceipt, error)
-	Browser       *BrowserStorage
-	BoundSessions *postgres.BoundSessionStore
-	Managed       *ManagedStorage
+	Ready       func(context.Context) error
+	Identity    IdentityGate
+	AppendAudit func(context.Context, map[string]any) (AuditReceipt, error)
+	// AppendAuditBatch atomically appends up to 256 requested or completed
+	// workspace snapshot children and returns durable receipts in input order.
+	// When omitted, the SDK commits each child with AppendAudit.
+	AppendAuditBatch func(context.Context, []map[string]any) ([]AuditReceipt, error)
+	Browser          *BrowserStorage
+	BoundSessions    *postgres.BoundSessionStore
+	Managed          *ManagedStorage
 }
 type Credentials struct {
 	ClientSecret, OpenFGAKey func(context.Context) (string, error)
@@ -308,6 +312,11 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	authentication, err := auditflow.NewAuthentication(identity.StatusConfig{Config: identity.Config{Issuer: cfg.Issuer, Audience: cfg.Audience, JWKSURI: metadata.JWKSURI, Profile: profile}, ProductID: cfg.ProductID, Environment: cfg.Environment, PolicyVersion: options.PolicyVersion, ClientID: cfg.ClientID, FreshnessMs: &freshness}, options.Credentials.ClientSecret, gate, storage.AppendAudit, nil, options.TenantSSOPolicy)
 	if err != nil {
 		return nil, err
+	}
+	if storage.AppendAuditBatch != nil {
+		if err := authentication.EnableAuditBatch(storage.AppendAuditBatch); err != nil {
+			return nil, err
+		}
 	}
 	var managed *ManagedStorage
 	if storage.Managed != nil {
