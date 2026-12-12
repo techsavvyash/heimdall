@@ -61,20 +61,27 @@ export type OperationTarget = Readonly<{
   operationId: string;
   agentSubject?: string;
   credentialId?: string;
+  providerSubject?: string;
+  keyId?: string;
 }>;
 export type AuthorizeAgentManagement = (
   actor: string,
   permission: AgentPermission,
   target: OperationTarget,
   signal: AbortSignal,
+  actorEvidence: unknown,
 ) => Promise<void>;
 
-export type ManagementInput = Readonly<{ actor: string; operationId: string }>;
+export type ManagementInput = Readonly<{
+  actor: string;
+  operationId: string;
+  actorEvidence?: unknown;
+}>;
 export type AgentTarget = ManagementInput & Readonly<{ agentSubject: string }>;
 export type CredentialTarget = AgentTarget & Readonly<{ credentialId: string }>;
 export type CredentialRegistration = AgentTarget &
   Readonly<{ providerSubject: string; keyId: string; workloadEvidence: unknown }>;
-export type AgentReceipt = OperationTarget &
+export type AgentReceipt = Pick<OperationTarget, "operationId" | "credentialId"> &
   Readonly<{
     agentSubject: string;
     action: AgentOperation;

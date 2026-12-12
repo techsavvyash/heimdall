@@ -2613,5 +2613,219 @@
     },
     "valid": false,
     "origin": "sdk"
+  },
+  {
+    "name": "agent login uses hashed challenge association",
+    "event": {
+      "schemaVersion": 1,
+      "eventId": "agent-login-event",
+      "eventType": "heimdall.agent_login.completed",
+      "eventVersion": 1,
+      "occurredAt": 1000,
+      "recordedAt": 1001,
+      "productId": "ledger",
+      "environment": "production",
+      "tenantId": null,
+      "actor": {
+        "kind": "unknown"
+      },
+      "target": {
+        "type": "agent_login",
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "action": "agents.issue",
+      "outcome": "succeeded",
+      "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "sdk",
+      "sdkVersion": "0.0.0",
+      "attributes": {},
+      "policyVersion": "policy-1"
+    },
+    "valid": true,
+    "origin": "sdk"
+  },
+  {
+    "name": "agent login refuses mismatched hashed correlation",
+    "event": {
+      "schemaVersion": 1,
+      "eventId": "agent-login-event",
+      "eventType": "heimdall.agent_login.completed",
+      "eventVersion": 1,
+      "occurredAt": 1000,
+      "recordedAt": 1001,
+      "productId": "ledger",
+      "environment": "production",
+      "tenantId": null,
+      "actor": {
+        "kind": "unknown"
+      },
+      "target": {
+        "type": "agent_login",
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "action": "agents.issue",
+      "outcome": "succeeded",
+      "requestId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "source": "sdk",
+      "sdkVersion": "0.0.0",
+      "attributes": {},
+      "policyVersion": "policy-1"
+    },
+    "valid": false,
+    "origin": "sdk"
+  },
+  {
+    "name": "agent operation outcome preserves its authorization correlation",
+    "event": {
+      "schemaVersion": 1,
+      "eventId": "agent-operation-event",
+      "eventType": "heimdall.policy.completed",
+      "eventVersion": 1,
+      "occurredAt": 1000,
+      "recordedAt": 1001,
+      "productId": "ledger",
+      "environment": "production",
+      "tenantId": null,
+      "actor": {
+        "kind": "user",
+        "issuer": "https://id.example.com",
+        "subject": "operator",
+        "clientId": "operator-client"
+      },
+      "target": {
+        "type": "agent_operation",
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "action": "agents.rotate_credential",
+      "outcome": "failed",
+      "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "sdk",
+      "sdkVersion": "0.0.0",
+      "attributes": {},
+      "policyVersion": "policy-1",
+      "operationId": "agent-operation",
+      "decisionId": "agent-decision",
+      "permission": "agents.rotate_credential",
+      "modelId": "model-1",
+      "manifestVersion": 1,
+      "reasonCode": "outcome_unknown"
+    },
+    "valid": true,
+    "origin": "sdk"
+  },
+  {
+    "name": "agent operation outcome refuses raw credential selectors",
+    "event": {
+      "schemaVersion": 1,
+      "eventId": "agent-operation-event",
+      "eventType": "heimdall.policy.completed",
+      "eventVersion": 1,
+      "occurredAt": 1000,
+      "recordedAt": 1001,
+      "productId": "ledger",
+      "environment": "production",
+      "tenantId": null,
+      "actor": {
+        "kind": "user",
+        "issuer": "https://id.example.com",
+        "subject": "operator",
+        "clientId": "operator-client"
+      },
+      "target": {
+        "type": "agent_operation",
+        "id": "credential-selector"
+      },
+      "action": "agents.rotate_credential",
+      "outcome": "failed",
+      "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "sdk",
+      "sdkVersion": "0.0.0",
+      "attributes": {},
+      "policyVersion": "policy-1",
+      "operationId": "agent-operation",
+      "decisionId": "agent-decision",
+      "permission": "agents.rotate_credential",
+      "modelId": "model-1",
+      "manifestVersion": 1,
+      "reasonCode": "outcome_unknown"
+    },
+    "valid": false,
+    "origin": "sdk"
+  },
+  {
+    "name": "product-scoped agent decision binds the exact target",
+    "event": {
+      "schemaVersion": 1,
+      "eventId": "agent-decision-event",
+      "eventType": "heimdall.authorization.completed",
+      "eventVersion": 1,
+      "occurredAt": 1000,
+      "recordedAt": 1001,
+      "productId": "ledger",
+      "environment": "production",
+      "tenantId": null,
+      "actor": {
+        "kind": "user",
+        "issuer": "https://id.example.com",
+        "subject": "operator",
+        "clientId": "operator-client"
+      },
+      "target": {
+        "type": "agent_operation",
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "action": "agents.rotate_credential",
+      "outcome": "allow",
+      "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "sdk",
+      "sdkVersion": "0.0.0",
+      "attributes": {},
+      "policyVersion": "policy-1",
+      "operationId": "agent-operation",
+      "decisionId": "agent-decision",
+      "permission": "agents.rotate_credential",
+      "modelId": "model-1",
+      "manifestVersion": 1
+    },
+    "valid": true,
+    "origin": "sdk"
+  },
+  {
+    "name": "product-scoped agent decision refuses a broad target",
+    "event": {
+      "schemaVersion": 1,
+      "eventId": "agent-decision-event",
+      "eventType": "heimdall.authorization.completed",
+      "eventVersion": 1,
+      "occurredAt": 1000,
+      "recordedAt": 1001,
+      "productId": "ledger",
+      "environment": "production",
+      "tenantId": null,
+      "actor": {
+        "kind": "user",
+        "issuer": "https://id.example.com",
+        "subject": "operator",
+        "clientId": "operator-client"
+      },
+      "target": {
+        "type": "product",
+        "id": "ledger"
+      },
+      "action": "agents.rotate_credential",
+      "outcome": "allow",
+      "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "sdk",
+      "sdkVersion": "0.0.0",
+      "attributes": {},
+      "policyVersion": "policy-1",
+      "operationId": "agent-operation",
+      "decisionId": "agent-decision",
+      "permission": "agents.rotate_credential",
+      "modelId": "model-1",
+      "manifestVersion": 1
+    },
+    "valid": false,
+    "origin": "sdk"
   }
 ]

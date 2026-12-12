@@ -20,6 +20,7 @@ export const auditTypes: Readonly<Record<string, readonly string[]>> = {
   "heimdall.ownership.intent": ["requested"],
   "heimdall.ownership.attempt": ["attempted"],
   "heimdall.ownership.completed": ["succeeded", "failed", "outcome_unknown"],
+  "heimdall.agent_login.completed": ["succeeded"],
   "heimdall.authentication.completed": ["succeeded", "deny", "invalid", "unavailable", "cancelled"],
   "heimdall.recovery.completed": ["succeeded", "failed", "outcome_unknown"],
   "heimdall.policy.completed": ["succeeded", "failed"],
@@ -35,6 +36,7 @@ type AuditEvent = {
   actor: {
     kind: "user" | "agent" | "unknown" | "system";
     subject?: string;
+    clientId?: string;
     execution?: ExecutionAudit;
   };
   tenantId: string | null;
@@ -45,6 +47,7 @@ type AuditEvent = {
   attributes: Record<string, unknown>;
   decisionId?: string;
   operationId?: string;
+  requestId?: string;
   permission?: string;
   modelId?: string;
   manifestVersion?: number;
@@ -212,10 +215,67 @@ export function validateAuditEvent(
       !event.policyVersion)
   )
     invalid();
-  if (event.eventType === "heimdall.policy.completed" && !event.policyVersion) invalid();
+  if (
+    event.eventType === "heimdall.agent_login.completed" &&
+    (event.source !== "sdk" ||
+      event.tenantId !== null ||
+      event.actor.kind !== "unknown" ||
+      (event.action !== "agents.begin" && event.action !== "agents.issue") ||
+      event.target?.type !== "agent_login" ||
+      !sha256Reference(event.target.id) ||
+      event.requestId !== event.target.id ||
+      event.decisionId ||
+      event.operationId ||
+      event.permission ||
+      !event.policyVersion)
+  )
+    invalid();
+  if (
+    event.eventType === "heimdall.policy.completed" &&
+    (!event.policyVersion ||
+      (agentAdministration.has(event.action ?? "") &&
+        (event.source !== "sdk" ||
+          event.tenantId !== null ||
+          event.actor.kind !== "user" ||
+          event.actor.execution ||
+          !event.actor.clientId ||
+          !event.operationId ||
+          !event.decisionId ||
+          !event.modelId ||
+          !event.manifestVersion ||
+          event.permission !== event.action ||
+          event.target?.type !== "agent_operation" ||
+          !sha256Reference(event.target.id) ||
+          !sha256Reference(event.requestId))))
+  )
+    invalid();
 }
 
+const agentAdministration = new Set([
+  "agents.register",
+  "agents.add_credential",
+  "agents.rotate_credential",
+  "agents.revoke_credential",
+  "agents.disable",
+  "agents.status",
+  "agents.retry_cleanup",
+]);
+const sha256Reference = (value: unknown) =>
+  typeof value === "string" && /^[a-f0-9]{64}(?![\s\S])/.test(value);
+
 function productAuthorizationScope(event: AuditEvent): boolean {
+  if (agentAdministration.has(event.action ?? "")) {
+    return (
+      event.tenantId === null &&
+      event.source === "sdk" &&
+      event.actor.kind === "user" &&
+      !event.actor.execution &&
+      !!event.actor.clientId &&
+      event.permission === event.action &&
+      event.target?.type === "agent_operation" &&
+      sha256Reference(event.target.id)
+    );
+  }
   return (
     event.tenantId === null &&
     event.source === "sdk" &&
@@ -225,13 +285,6 @@ function productAuthorizationScope(event: AuditEvent): boolean {
       "workspace.create",
       "workspace.operation.read",
       "workspace.operation.resume",
-      "agents.register",
-      "agents.add_credential",
-      "agents.rotate_credential",
-      "agents.revoke_credential",
-      "agents.disable",
-      "agents.status",
-      "agents.retry_cleanup",
       "sessions.list",
       "sessions.revoke",
       "sessions.revoke_all",
