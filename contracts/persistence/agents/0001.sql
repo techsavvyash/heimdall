@@ -14,6 +14,7 @@ CREATE TABLE heimdall_agents.credentials (
     credential_id text NOT NULL,
     agent_subject text NOT NULL,
     provider_issuer text NOT NULL,
+    provider_organization text NOT NULL,
     provider_subject text NOT NULL,
     workload_id text NOT NULL,
     spiffe_id text,
@@ -141,7 +142,8 @@ BEGIN
                     IF NOT FOUND THEN RETURN missing; END IF;
                     SELECT * INTO STRICT slot FROM heimdall_bindings.slots s
                     WHERE s.scope=ns AND s.slot_id=credential.credential_id;
-                    IF action='rotateCredential' AND (client_ref IS DISTINCT FROM slot.client_id
+                    IF action='rotateCredential' AND (credential.provider_organization IS DISTINCT FROM (r->>'providerOrganization')
+                        OR client_ref IS DISTINCT FROM slot.client_id
                         OR audience_ref IS DISTINCT FROM slot.audience
                         OR workload_ref IS DISTINCT FROM credential.workload_id
                         OR spiffe_ref IS DISTINCT FROM credential.spiffe_id) THEN RETURN conflict; END IF;
@@ -155,8 +157,8 @@ BEGIN
                         'operationId',request_operation,'machine',r->>'machineDigest','keyId',intent->>'keyId'));
                     IF proof ? 'code' THEN RETURN proof; END IF;
                     INSERT INTO heimdall_agents.credentials(
-                        scope,credential_id,agent_subject,provider_issuer,provider_subject,workload_id,spiffe_id)
-                    VALUES(ns,slot_ref,subject_ref,r->>'issuer',intent->>'providerSubject',workload_ref,spiffe_ref);
+                        scope,credential_id,agent_subject,provider_issuer,provider_organization,provider_subject,workload_id,spiffe_id)
+                    VALUES(ns,slot_ref,subject_ref,r->>'issuer',r->>'providerOrganization',intent->>'providerSubject',workload_ref,spiffe_ref);
                 ELSE
                     proof := heimdall_bindings.apply(binding_scope || jsonb_build_object(
                         'op','revoke','clientId',coalesce(slot.client_id, r->>'managementClientId'),
@@ -200,12 +202,14 @@ BEGIN
                     SELECT c.credential_id AS "credentialId",c.provider_subject AS "providerSubject",c.cleanup AS outcome
                     FROM heimdall_agents.cleanup_targets t JOIN heimdall_agents.credentials c USING (scope,credential_id)
                     WHERE t.scope=ns AND t.operation_id=request_operation AND c.cleanup<>'confirmed'
+                      AND c.provider_organization=r->>'providerOrganization'
                     ORDER BY c.cleanup='unknown', c.credential_id LIMIT 16
                 ) target),'[]'::jsonb));
         ELSIF op IN ('claimCleanup','confirmCleanup') THEN
             UPDATE heimdall_agents.credentials c SET cleanup=CASE WHEN op='claimCleanup' THEN 'unknown' ELSE 'confirmed' END
             FROM heimdall_agents.cleanup_targets t WHERE t.scope=ns AND t.operation_id=request_operation
               AND t.credential_id=slot_ref AND c.scope=t.scope AND c.credential_id=t.credential_id
+              AND c.provider_organization=r->>'providerOrganization'
               AND c.cleanup IN ('pending',CASE WHEN op='claimCleanup' THEN 'pending' ELSE 'unknown' END);
             RETURN jsonb_build_object('updated',FOUND);
         END IF;
@@ -223,6 +227,7 @@ BEGIN
         JOIN heimdall_agents.agents a ON a.scope=c.scope AND a.subject=c.agent_subject
         JOIN heimdall_bindings.slots s ON s.scope=c.scope AND s.slot_id=c.credential_id
         WHERE c.scope=ns AND c.credential_id=slot_ref AND NOT a.disabled AND c.cleanup IS NULL AND NOT s.retired
+            AND c.provider_organization=r->>'providerOrganization'
             AND s.client_id=client_ref AND s.audience=audience_ref AND c.workload_id=workload_ref
             AND c.spiffe_id IS NOT DISTINCT FROM spiffe_ref;
     IF NOT FOUND OR (r->>'executionUntil')::bigint<=now_ms THEN RETURN denied; END IF;

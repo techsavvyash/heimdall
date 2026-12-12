@@ -86,6 +86,7 @@ export type ZitadelOptions = Readonly<{
   transportProfile?: "production" | "loopback";
   audience: string;
   organizationId: string;
+  requireKeyExpiry?: boolean;
   managementCredential(signal: AbortSignal): Promise<string>;
   introspection: Readonly<{ clientId: string; clientSecret: string }>;
 }>;

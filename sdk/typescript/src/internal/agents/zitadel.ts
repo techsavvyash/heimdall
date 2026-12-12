@@ -62,6 +62,7 @@ export class ZitadelAgentProvider {
       typeof issuer !== "string" ||
       !identifier(options.audience) ||
       !identifier(options.organizationId) ||
+      (options.requireKeyExpiry !== undefined && typeof options.requireKeyExpiry !== "boolean") ||
       typeof options.managementCredential !== "function" ||
       !validClientId(options.introspection?.clientId) ||
       !ascii(options.introspection.clientSecret, 4096)
@@ -143,7 +144,7 @@ export class ZitadelAgentProvider {
 
   async #machineState(subject: string, signal: AbortSignal) {
     const { status, body } = await this.#management("/v2/users/" + subject, signal, [200, 404]);
-    if (status === 404 && body.code === 5) return "missing";
+    if (status === 404 && body.code === 5) return { state: "missing", assertionOnly: false };
     const user = record(body.user);
     if (
       user?.userId !== subject ||
@@ -152,17 +153,21 @@ export class ZitadelAgentProvider {
       throw new HeimdallError("unauthenticated");
     }
     const machine = record(user.machine);
-    if (user.human !== undefined || machine?.accessTokenType !== "ACCESS_TOKEN_TYPE_JWT")
-      throw new HeimdallError("unauthenticated");
-    if (user.state === "USER_STATE_ACTIVE") return "active";
+    if (user.human !== undefined || !machine) throw new HeimdallError("unauthenticated");
+    if (user.state === "USER_STATE_ACTIVE") {
+      const assertionOnly =
+        machine.accessTokenType === "ACCESS_TOKEN_TYPE_JWT" &&
+        (machine.hasSecret === undefined || machine.hasSecret === false);
+      return { state: "active", assertionOnly };
+    }
     if (user.state === "USER_STATE_INACTIVE" || user.state === "USER_STATE_DELETED")
-      return "disabled";
+      return { state: "disabled", assertionOnly: false };
     throw new HeimdallError("unauthenticated");
   }
 
   async checkRegistration(subject: string, expectedKey: string, signal: AbortSignal) {
-    if ((await this.#machineState(subject, signal)) !== "active")
-      throw new HeimdallError("unauthenticated");
+    const { state, assertionOnly } = await this.#machineState(subject, signal);
+    if (state !== "active" || !assertionOnly) throw new HeimdallError("unauthenticated");
     const { body } = await this.#management("/v2/users/keys/search", signal, [200], {
       pagination: { limit: 2 },
       filters: [{ userIdFilter: { id: subject } }],
@@ -174,12 +179,15 @@ export class ZitadelAgentProvider {
       (count !== 1 && count !== "1") ||
       only?.id !== expectedKey ||
       only.userId !== subject ||
-      only.organizationId !== this.options.organizationId ||
-      typeof only.expirationDate !== "string" ||
-      !(Date.parse(only.expirationDate) > Date.now())
+      only.organizationId !== this.options.organizationId
     ) {
       throw new HeimdallError("unauthenticated");
     }
+    if (only.expirationDate === undefined && !this.options.requireKeyExpiry) return undefined;
+    if (typeof only.expirationDate !== "string") throw new HeimdallError("unauthenticated");
+    const expiresAt = Date.parse(only.expirationDate);
+    if (!(expiresAt > Date.now())) throw new HeimdallError("unauthenticated");
+    return expiresAt;
   }
 
   async exchange(
@@ -260,7 +268,7 @@ export class ZitadelAgentProvider {
   }
 
   async isDisabled(subject: string, signal: AbortSignal) {
-    const state = await this.#machineState(subject, signal);
+    const { state } = await this.#machineState(subject, signal);
     return state === "disabled" || state === "missing";
   }
 

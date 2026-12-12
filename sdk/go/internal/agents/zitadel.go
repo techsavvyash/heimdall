@@ -144,50 +144,56 @@ const (
 	machineMissing  machineState = "missing"
 )
 
-func (p *zitadelProvider) machineState(ctx context.Context, subject string) (machineState, error) {
+func (p *zitadelProvider) machineState(ctx context.Context, subject string) (machineState, bool, error) {
 	var result struct {
 		Code int `json:"code"`
 		User struct {
 			UserID, State string
 			Details       struct{ ResourceOwner string }
 			Human         json.RawMessage
-			Machine       *struct{ AccessTokenType string }
+			Machine       *struct {
+				AccessTokenType string
+				HasSecret       json.RawMessage
+			}
 		}
 	}
 	status, err := p.management(ctx, "/v2/users/"+subject, nil, &result, 200, 404)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if status == 404 && result.Code == 5 {
-		return machineMissing, nil
+		return machineMissing, false, nil
 	}
 	user := result.User
 	if user.UserID != subject || user.Details.ResourceOwner != p.options.OrganizationID ||
-		user.Human != nil || user.Machine == nil || user.Machine.AccessTokenType != "ACCESS_TOKEN_TYPE_JWT" {
-		return "", contract.ErrUnauthenticated
+		user.Human != nil || user.Machine == nil {
+		return "", false, contract.ErrUnauthenticated
 	}
 	switch user.State {
 	case "USER_STATE_ACTIVE":
-		return machineActive, nil
+		assertionOnly := user.Machine.AccessTokenType == "ACCESS_TOKEN_TYPE_JWT" &&
+			(user.Machine.HasSecret == nil || string(user.Machine.HasSecret) == "false")
+		return machineActive, assertionOnly, nil
 	case "USER_STATE_INACTIVE", "USER_STATE_DELETED":
-		return machineDisabled, nil
+		return machineDisabled, false, nil
 	default:
-		return "", contract.ErrUnauthenticated
+		return "", false, contract.ErrUnauthenticated
 	}
 }
 
-func (p *zitadelProvider) checkRegistration(ctx context.Context, subject, keyID string) error {
-	state, err := p.machineState(ctx, subject)
+func (p *zitadelProvider) checkRegistration(ctx context.Context, subject, keyID string) (int64, error) {
+	state, assertionOnly, err := p.machineState(ctx, subject)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if state != machineActive {
-		return contract.ErrUnauthenticated
+	if state != machineActive || !assertionOnly {
+		return 0, contract.ErrUnauthenticated
 	}
 	var response struct {
 		Pagination struct{ TotalResult json.RawMessage }
 		Result     []struct {
-			ID, UserID, OrganizationID, ExpirationDate string
+			ID, UserID, OrganizationID string
+			ExpirationDate             json.RawMessage
 		}
 	}
 	_, err = p.management(ctx, "/v2/users/keys/search", fields{
@@ -195,19 +201,24 @@ func (p *zitadelProvider) checkRegistration(ctx context.Context, subject, keyID 
 		"filters":    []fields{{"userIdFilter": fields{"id": subject}}},
 	}, &response, 200)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	total := string(response.Pagination.TotalResult)
 	if (total != `"1"` && total != "1") || len(response.Result) != 1 {
-		return contract.ErrUnauthenticated
+		return 0, contract.ErrUnauthenticated
 	}
 	key := response.Result[0]
-	expiration, err := time.Parse(time.RFC3339Nano, key.ExpirationDate)
-	if key.ID != keyID || key.UserID != subject || key.OrganizationID != p.options.OrganizationID ||
-		err != nil || !expiration.After(time.Now()) {
-		return contract.ErrUnauthenticated
+	if key.ID != keyID || key.UserID != subject || key.OrganizationID != p.options.OrganizationID {
+		return 0, contract.ErrUnauthenticated
 	}
-	return nil
+	if key.ExpirationDate == nil && !p.options.RequireKeyExpiry {
+		return 0, nil
+	}
+	expiration, err := time.Parse(time.RFC3339Nano, claimText(key.ExpirationDate))
+	if err != nil || !expiration.After(time.Now()) {
+		return 0, contract.ErrUnauthenticated
+	}
+	return expiration.UnixMilli(), nil
 }
 
 func (p *zitadelProvider) exchange(ctx context.Context, signed string, proof assertionProof) (binding.Evidence, error) {
@@ -278,7 +289,7 @@ func (p *zitadelProvider) exchange(ctx context.Context, signed string, proof ass
 }
 
 func (p *zitadelProvider) isDisabled(ctx context.Context, subject string) (bool, error) {
-	state, err := p.machineState(ctx, subject)
+	state, _, err := p.machineState(ctx, subject)
 	return state == machineDisabled || state == machineMissing, err
 }
 

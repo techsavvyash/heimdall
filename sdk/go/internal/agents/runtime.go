@@ -94,7 +94,7 @@ func NewRuntime(ctx context.Context, options Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &store{db: options.DB, scope: scope}
+	store := &store{db: options.DB, scope: scope, organizationID: options.Zitadel.OrganizationID}
 	ready, err := load[struct{ Ready bool }](ctx, store, fields{"op": "ready"})
 	if err != nil {
 		return nil, err
@@ -218,16 +218,21 @@ func (r *Runtime) Issue(ctx context.Context, input IssueInput) (IssueResult, err
 	if !machine.valid() {
 		return IssueResult{}, contract.ErrUnavailable
 	}
-	if err := r.provider.checkRegistration(ctx, machine.ProviderSubject, machine.KeyID); err != nil {
+	keyExpiry, err := r.provider.checkRegistration(ctx, machine.ProviderSubject, machine.KeyID)
+	if err != nil {
 		return IssueResult{}, err
 	}
 	evidence, err := r.provider.exchange(ctx, input.Assertion, proof)
 	if err != nil {
 		return IssueResult{}, err
 	}
+	expiresAt := min(a.ExpiresAt, evidence.ExpiresAt)
+	if keyExpiry > 0 {
+		expiresAt = min(expiresAt, keyExpiry)
+	}
 	port, scope, selected := r.store.bindings(a, "issue", nil)
 	family, err := port.IssueMachine(ctx, scope, binding.MachineIssue{
-		Flow: input.Flow, Evidence: evidence, ExpiresAt: min(a.ExpiresAt, evidence.ExpiresAt),
+		Flow: input.Flow, Evidence: evidence, ExpiresAt: expiresAt,
 		CredentialID: selected.CredentialID, ExecutionID: selected.ExecutionID,
 	})
 	if err != nil {
@@ -251,7 +256,7 @@ func (r *Runtime) verified(ctx context.Context, handle string, a assignment) (*V
 	if !logicalSubject(family.Principal) || family.Kind != binding.AgentFamily {
 		return nil, contract.ErrUnauthenticated
 	}
-	if err := r.provider.checkRegistration(ctx, machine.ProviderSubject, machine.KeyID); err != nil {
+	if _, err := r.provider.checkRegistration(ctx, machine.ProviderSubject, machine.KeyID); err != nil {
 		return nil, err
 	}
 	port, scope, selected = r.store.bindings(a, "verify", nil)
@@ -266,7 +271,10 @@ func (r *Runtime) verified(ctx context.Context, handle string, a assignment) (*V
 		WorkloadRegistration: a.WorkloadRegistration, Actor: Actor{Kind: "agent", Issuer: scope.Issuer, Subject: fresh.Principal},
 		WorkspaceID: a.WorkspaceID, ExecutionID: a.ExecutionID, CredentialID: a.CredentialID, Mode: a.Mode,
 		AuthorityReference: a.AuthorityReference, SenderDigest: a.senderDigest, ExpiresAt: fresh.ExpiresAt,
-		owner: r, handle: handle, executionDigest: a.executionDigest,
+		owner: r, executionDigest: a.executionDigest,
+		verifyAgain: func(ctx context.Context, assignment assignment) (*VerifiedAgent, error) {
+			return r.verified(ctx, handle, assignment)
+		},
 	}, nil
 }
 
@@ -279,7 +287,7 @@ func (r *Runtime) Verify(ctx context.Context, input VerifyInput) (*VerifiedAgent
 }
 
 func (r *Runtime) Recheck(ctx context.Context, verified *VerifiedAgent, workloadEvidence any) (*VerifiedAgent, error) {
-	if verified == nil || verified.owner != r {
+	if verified == nil || verified.owner != r || verified.verifyAgain == nil {
 		return nil, contract.ErrUnauthenticated
 	}
 	a, err := r.assignment(ctx, workloadEvidence)
@@ -289,7 +297,7 @@ func (r *Runtime) Recheck(ctx context.Context, verified *VerifiedAgent, workload
 	if a.executionDigest != verified.executionDigest {
 		return nil, contract.ErrUnauthenticated
 	}
-	return r.verified(ctx, verified.handle, a)
+	return verified.verifyAgain(ctx, a)
 }
 
 func (r *Runtime) IsActive(ctx context.Context, subject string) (bool, error) {
