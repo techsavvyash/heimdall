@@ -27,7 +27,8 @@ jobs:
           go-version-file: sdk/go/go.mod
           cache: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run check
+      - name: Run workspace quality and boundary gates
+        run: pnpm run check
 
   service-faults:
     runs-on: ubuntu-latest
