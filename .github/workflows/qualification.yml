@@ -93,21 +93,12 @@ jobs:
       - if: matrix.suite == 'browser' || matrix.suite == 'compose' || matrix.suite == 'helm'
         run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Collect fresh candidate observations
-        if: matrix.suite != 'performance'
         env:
           SUITE: ${{ matrix.suite }}
         run: |
           extra=()
           if [[ "$SUITE" = upgrade ]]; then extra+=("$RUNNER_TEMP/baseline.tgz"); fi
           node tests/release/collect.mjs "$SUITE" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/$SUITE.json" "${extra[@]}"
-      - name: Measure request costs with audit and live revocation
-        if: matrix.suite == 'performance'
-        run: |
-          node tests/release/candidate.mjs verify "$RUNNER_TEMP/candidate"
-          python3 tests/release/archive.py --compare "$RUNNER_TEMP"/candidate/*.tgz "$RUNNER_TEMP"/candidate/*.zip "$RUNNER_TEMP"/candidate/*.tar.gz
-          node tests/identity/performance.mjs | tee "$RUNNER_TEMP/performance.json"
-          node tests/release/candidate.mjs verify "$RUNNER_TEMP/candidate"
-        shell: bash
       - uses: actions/upload-artifact@v7
         with:
           name: observed-${{ github.run_attempt }}-${{ matrix.suite }}

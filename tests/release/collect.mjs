@@ -4,11 +4,15 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { json, save, toolVersion, verify } from "./candidate.mjs";
+import { checkMetrics } from "./metrics.mjs";
 import { attempt, bind, combine, jobs } from "./provenance.mjs";
 
 const [action, dir, output, input, ...extra] = process.argv.slice(2);
 assert(
-  dir && output && !extra.length && (action === "combine" ? input : jobs.includes(action)),
+  dir &&
+    output &&
+    !extra.length &&
+    (action === "combine" ? input : jobs.includes(action) || action === "performance"),
   "Use JOB CANDIDATE OUTPUT [V05_TARBALL] or combine CANDIDATE OUTPUT REPORT_DIRECTORY",
 );
 assert.equal(!!input, ["combine", "upgrade"].includes(action));
@@ -22,6 +26,8 @@ if (action === "combine") {
   const submissions = Object.fromEntries(
     jobs.map((job) => [job, json(join(input, job + ".json"))]),
   );
+  const report = json(join(root, "performance.json"));
+  assert.deepEqual(report, checkMetrics(report, before.candidate));
   const results = combine(before, runLink, submissions);
   save(output, results);
   console.log("Combined", results.records.length, "observations for", before.candidate.runId);
@@ -48,8 +54,18 @@ if (action === "combine") {
   }
   try {
     checkArtifacts();
+    let measured;
     const tools = {};
     switch (action) {
+      case "performance":
+        measured = JSON.parse(
+          execFileSync("node", ["tests/identity/performance.mjs"], {
+            timeout: 50 * 60000,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "inherit"],
+          }),
+        );
+        break;
       case "identity":
         probe("sessions/probe", "SESSIONS");
         probe("identity/probe", "HUMAN");
@@ -98,10 +114,20 @@ if (action === "combine") {
     checkArtifacts();
     const after = verify(root);
     assert.deepEqual(before, after, "Candidate changed during execution");
-    Object.assign(after.observed.services, tools);
-    const results = bind(action, after, runLink, paths.map(json));
-    save(output, results);
-    console.log(action, results.records.length, "observations for", after.candidate.runId);
+    if (action === "performance") {
+      const report = checkMetrics(measured, after.candidate);
+      save(output, report);
+      console.log(
+        report.performanceBaseline.results.length,
+        "measurements for",
+        after.candidate.runId,
+      );
+    } else {
+      Object.assign(after.observed.services, tools);
+      const results = bind(action, after, runLink, paths.map(json));
+      save(output, results);
+      console.log(action, results.records.length, "observations for", after.candidate.runId);
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
   }
