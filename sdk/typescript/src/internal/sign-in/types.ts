@@ -109,6 +109,7 @@ export type ObservedAccess = Readonly<
   AccessEvidence & { organizationId: string; verifiedEmail?: string }
 >;
 export type Completion = Readonly<{
+  policyStamp: string;
   scope: PolicyScope;
   flow: string;
   evidence: AccessEvidence & { source: "authorization_code"; flowDigest: string; proofId: string };

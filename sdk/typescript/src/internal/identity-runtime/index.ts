@@ -1,0 +1,236 @@
+import { randomUUID } from "node:crypto";
+import { bounded } from "../cancellation.js";
+import { encodeIdentity } from "../identity-encoding.js";
+import { checkCancellation, HeimdallError } from "../errors.js";
+import type { SessionRuntime } from "../sessions-v06/runtime.js";
+import { normalizePolicy } from "../sign-in/enrollment.js";
+import { SignIn } from "../sign-in/flow.js";
+import { PostgresSignInStore } from "../sign-in/postgres.js";
+import type { Completion } from "../sign-in/types.js";
+import { createZitadelSignInProvider } from "../sign-in/zitadel.js";
+import { auditEligibility, currentPolicy } from "./policy.js";
+import { configureSessions, controls, requestSignal } from "./sessions.js";
+import type {
+  BoundIdentity,
+  IdentityOptions,
+  IssuedSession,
+  Ports,
+  SignInClient,
+  SessionIdentity,
+} from "./types.js";
+
+const bad = () => new HeimdallError("invalid_argument");
+const refused = () => new HeimdallError("forbidden");
+
+// Capture application ports and registration values before any asynchronous setup.
+export function captureIdentity(options: IdentityOptions): IdentityOptions {
+  if (
+    !options ||
+    !Array.isArray(options.clients) ||
+    options.clients.length < 1 ||
+    options.clients.length > 128 ||
+    typeof options.loginCredential !== "function" ||
+    typeof options.policy !== "function" ||
+    [
+      options.verifyInvitation,
+      options.readDirectory,
+      options.claimEnrollment,
+      options.authorizeManagement,
+    ].some((port) => port !== undefined && typeof port !== "function")
+  )
+    throw bad();
+  const clients = options.clients.map((c: SignInClient) => {
+    if (!c || (!c.limits && c.profile !== "browser")) throw bad();
+    return Object.freeze({ ...c, ...(c.limits ? { limits: Object.freeze({ ...c.limits }) } : {}) });
+  });
+  const workspace = options.workspace;
+  if (workspace !== undefined && (!workspace || typeof workspace.resolve !== "function"))
+    throw bad();
+  return Object.freeze({
+    ...options,
+    clients: Object.freeze(clients),
+    ...(options.registration ? { registration: Object.freeze({ ...options.registration }) } : {}),
+    ...(options.recovery ? { recovery: Object.freeze({ ...options.recovery }) } : {}),
+    ...(workspace
+      ? {
+          workspace: Object.freeze({
+            resolve: workspace.resolve.bind(workspace),
+            ...(workspace.authenticationAge
+              ? { authenticationAge: Object.freeze({ ...workspace.authenticationAge }) }
+              : {}),
+            ...(workspace.idle ? { idle: Object.freeze({ ...workspace.idle }) } : {}),
+          }),
+        }
+      : {}),
+    loginCredential: options.loginCredential.bind(options),
+    policy: options.policy.bind(options),
+    ...(options.authorizeManagement
+      ? { authorizeManagement: options.authorizeManagement.bind(options) }
+      : {}),
+    ...(options.verifyInvitation
+      ? { verifyInvitation: options.verifyInvitation.bind(options) }
+      : {}),
+    ...(options.readDirectory ? { readDirectory: options.readDirectory.bind(options) } : {}),
+    ...(options.claimEnrollment ? { claimEnrollment: options.claimEnrollment.bind(options) } : {}),
+  });
+}
+
+async function complete(
+  ports: Ports,
+  options: IdentityOptions,
+  runtime: SessionRuntime,
+  api: Pick<BoundIdentity, "authenticate">,
+  input: Completion,
+  signal: AbortSignal,
+): Promise<IssuedSession> {
+  const { clientId, workspaceId } = input.scope;
+  const { issuer, subject } = input.evidence;
+  const recipient = Object.freeze({ issuer, subject });
+  const grant = input.admission?.kind === "public" ? undefined : input.admission;
+  let sponsor: SessionIdentity | null = null;
+  if (grant) {
+    if (
+      !options.claimEnrollment ||
+      !workspaceId ||
+      workspaceId !== grant.workspaceId ||
+      !ports.tenant(workspaceId).memberships
+    )
+      throw refused();
+    const claim = Object.freeze({
+      scope: Object.freeze({ ...input.scope }),
+      recipient,
+      admission: Object.freeze({ ...grant, roles: Object.freeze([...grant.roles]) }),
+    });
+    sponsor = await bounded((s) => options.claimEnrollment!(claim, s), signal);
+    if (!sponsor || sponsor.issuer !== issuer || sponsor.subject === subject) throw refused();
+    sponsor = Object.freeze({ issuer: sponsor.issuer, subject: sponsor.subject });
+    encodeIdentity(sponsor.issuer, sponsor.subject);
+    const policy = await currentPolicy(ports, options, input.scope, signal);
+    if (
+      policy.revision !== grant.policyRevision ||
+      policy.enrollment.kind !== grant.kind ||
+      normalizePolicy(policy, workspaceId).stamp !== input.policyStamp
+    )
+      throw refused();
+  }
+  const issued = await runtime.issue(
+    clientId,
+    {
+      flow: input.flow,
+      evidence: input.evidence,
+      authenticatedAt: input.authenticatedAt,
+      tokens: { accessToken: input.accessToken, refreshToken: input.refreshToken },
+      enterpriseEvidence: input.enterpriseEvidence,
+      ...(workspaceId ? { workspaceId } : {}),
+    },
+    signal,
+  );
+  const session = {
+    clientId,
+    sessionId: issued.familyId,
+    handle: issued.handle,
+    expiresAt: issued.expiresAt,
+  };
+  try {
+    const actor = await api.authenticate(session, { signal });
+    if (grant && sponsor) {
+      // Managed admission checks the sponsor's current authority, the recipient's
+      // workspace SSO and the journal. A retry cannot resurrect a removed grant.
+      const result = await ports
+        .tenant(grant.workspaceId)
+        .memberships!.acceptInvitation(
+          actor,
+          sponsor,
+          { target: recipient, roles: [...grant.roles], idempotencyKey: grant.idempotencyKey },
+          { signal },
+        );
+      if (result.status !== "confirmed")
+        throw new HeimdallError("outcome_unknown", result.operationId);
+    }
+    checkCancellation(signal);
+    return Object.freeze(session);
+  } catch (error) {
+    // No handle escapes a failed admission. Permanently invalidate its family.
+    try {
+      await runtime.revoke(
+        { principal: issued.principal },
+        issued.familyId,
+        randomUUID(),
+        AbortSignal.timeout(5000),
+      );
+    } catch (cleanupError) {
+      if (!(error instanceof HeimdallError && error.code === "outcome_unknown")) throw cleanupError;
+    }
+    throw error;
+  }
+}
+
+export async function createBoundIdentity(
+  ports: Ports,
+  options: IdentityOptions,
+  signal: AbortSignal,
+): Promise<BoundIdentity> {
+  const { storage, scope } = ports;
+  const [clientSecret, loginCredential] = await Promise.all([
+    bounded(ports.clientSecret, signal),
+    bounded(options.loginCredential, signal),
+  ]);
+  const clients = options.clients.map((c) =>
+    c.profile === "browser" && c.clientId === ports.clientId && c.clientSecret === undefined
+      ? { ...c, clientSecret }
+      : c,
+  );
+  const provider = await createZitadelSignInProvider(
+    {
+      issuer: scope.issuer,
+      audience: scope.audience,
+      clients,
+      loginCredential,
+      transportProfile: ports.profile,
+      zitadelAPIAudience: options.zitadelAPIAudience,
+      introspection: { clientId: ports.clientId, clientSecret },
+      ...(options.registration ? { registration: options.registration } : {}),
+      ...(options.recovery ? { recovery: options.recovery } : {}),
+      ...(options.federationCallbackUri
+        ? { federationCallbackUri: options.federationCallbackUri }
+        : {}),
+    },
+    signal,
+  );
+  const runtime = configureSessions(ports, options, clients);
+  const api = controls(ports, runtime);
+  const flow = new SignIn<IssuedSession>(
+    {
+      ...scope,
+      clients,
+      transportProfile: ports.profile,
+      flowKey: storage.cipher.signInKey(scope.productId, scope.environment),
+      ...(options.flowLifetimeMs !== undefined ? { flowLifetimeMs: options.flowLifetimeMs } : {}),
+    },
+    {
+      store: new PostgresSignInStore(storage.pool),
+      provider,
+      policy: (scope, s) => currentPolicy(ports, options, scope, s),
+      beginBinding: (scope, s) => runtime.begin(scope.clientId, s),
+      complete: (input, s) => complete(ports, options, runtime, api, input, s),
+      auditEnrollment: (event, s) => auditEligibility(ports, event, s),
+      ...(options.verifyInvitation ? { verifyInvitation: options.verifyInvitation } : {}),
+      ...(options.readDirectory ? { readDirectory: options.readDirectory } : {}),
+    },
+  );
+  const signIn: BoundIdentity["signIn"] = {
+    async begin(input, call) {
+      const s = requestSignal(call);
+      const copy = { ...input };
+      await storage.ready(s);
+      return flow.begin(copy, s);
+    },
+    async advance(input, call) {
+      const s = requestSignal(call);
+      const copy = { ...input };
+      await storage.ready(s);
+      return flow.advance(copy, s);
+    },
+  };
+  return Object.freeze({ ...api, signIn: Object.freeze(signIn) });
+}

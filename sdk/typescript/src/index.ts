@@ -1,3 +1,34 @@
+export type {
+  IdentityOptions,
+  SignInClient,
+  SessionCredential,
+  IssuedSession,
+  SessionControls,
+  SignIn,
+  BoundIdentity,
+  SessionStatus,
+  SessionIdentity,
+  EnrollmentClaim,
+} from "./internal/identity-runtime/types.js";
+export type {
+  BeginInput,
+  AdvanceInput,
+  Progress as SignInProgress,
+  SignInPolicy,
+  PolicyScope as SignInScope,
+  Enrollment,
+  Admission,
+  Invitation,
+  DirectoryObservation,
+} from "./internal/sign-in/types.js";
+export type {
+  ClientLimits as SessionLimits,
+  WorkspacePolicy as WorkspaceSessionPolicy,
+  WorkspaceRule as WorkspaceSessionRule,
+  ManagementRequest as SessionManagementRequest,
+  SessionInfo,
+  Page as SessionPage,
+} from "./internal/sessions-v06/types.js";
 export { createHeimdall } from "./runtime.js";
 export type {
   Heimdall,

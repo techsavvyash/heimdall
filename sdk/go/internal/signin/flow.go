@@ -523,7 +523,7 @@ func (f *Flow[T]) complete(ctx context.Context, t turn, in AdvanceInput) (zero R
 		return zero, err
 	}
 	completed, err := f.deps.Complete(ctx, Completion{
-		Scope: t.scope, Flow: t.state.Flow, Evidence: binding.Evidence{
+		Scope: t.scope, PolicyStamp: t.state.PolicyStamp, Flow: t.state.Flow, Evidence: binding.Evidence{
 			Issuer: access.Issuer, Subject: access.Subject, Kind: access.Kind, ClientID: access.ClientID,
 			Audience: access.Audience, Active: access.Active, ExpiresAt: access.ExpiresAt,
 			Source: binding.AuthorizationCode, FlowDigest: nonce, ProofID: digest([]byte(code)),

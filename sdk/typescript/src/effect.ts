@@ -14,6 +14,12 @@ import type {
   MemberQuery,
   MembershipDirectoryOptions,
 } from "./internal/membership-directory.js";
+import type {
+  SessionControls,
+  SessionCredential,
+  SessionStatus,
+  SignIn,
+} from "./internal/identity-runtime/types.js";
 import type { Memberships } from "./internal/managed-memberships.js";
 import type { WorkspaceOnboarding } from "./internal/managed-onboarding.js";
 import type { ReconcileOptions, ReconcileResult } from "./internal/reconcile-operations.js";
@@ -104,7 +110,30 @@ export interface EffectSessions {
   logout(request: Request): Effect.Effect<Response, HeimdallError>;
 }
 
+export type EffectSignIn = { [K in keyof SignIn]: ScopedCall<SignIn[K]> };
+type RevokeSession = (
+  actor: Principal,
+  target: string,
+  options: { idempotencyKey: string },
+) => Effect.Effect<SessionStatus, HeimdallError>;
+export interface EffectSessionControls {
+  list(
+    actor: Principal,
+    subject: string,
+    options?: Omit<Parameters<SessionControls["list"]>[2], "signal">,
+  ): Effect.Effect<Awaited<ReturnType<SessionControls["list"]>>, HeimdallError>;
+  revoke: RevokeSession;
+  revokeAll: RevokeSession;
+  revokeByClient: RevokeSession;
+  refresh: ScopedCall<SessionControls["refresh"]>;
+}
 export interface EffectHeimdall {
+  signIn?: EffectSignIn;
+  authenticate?(
+    credential: SessionCredential,
+    options?: { activity?: boolean },
+  ): Effect.Effect<Principal, HeimdallError>;
+  sessions?: EffectSessionControls;
   readonly tokens: Readonly<{
     verify(accessToken: string): Effect.Effect<Principal, HeimdallError>;
   }>;
@@ -204,7 +233,39 @@ export function makeHeimdall(
         reconcile: (options?: Omit<ReconcileOptions, "signal">) =>
           run((signal) => domainPromise(() => managedOnboarding.reconcile({ ...options, signal }))),
       });
+    const bound = runtime.bound;
+    const revoke =
+      (action: "revoke" | "revokeByClient" | "revokeAll"): RevokeSession =>
+      (actor, target, options) =>
+        run((signal) =>
+          domainPromise(() => bound!.sessions[action](actor, target, { ...options, signal })),
+        );
+    const sessions: EffectSessionControls | undefined =
+      bound &&
+      Object.freeze<EffectSessionControls>({
+        list: (actor, subject, options) =>
+          run((signal) =>
+            domainPromise(() => bound.sessions.list(actor, subject, { ...options, signal })),
+          ),
+        revoke: revoke("revoke"),
+        revokeAll: revoke("revokeAll"),
+        revokeByClient: revoke("revokeByClient"),
+        refresh: lift(bound.sessions.refresh),
+      });
     return Object.freeze({
+      ...(bound && sessions
+        ? {
+            sessions,
+            signIn: Object.freeze({
+              begin: lift(bound.signIn.begin),
+              advance: lift(bound.signIn.advance),
+            }),
+            authenticate: (credential: SessionCredential, options?: { activity?: boolean }) =>
+              run((signal) =>
+                domainPromise(() => bound.authenticate(credential, { ...options, signal })),
+              ),
+          }
+        : {}),
       ...(onboarding
         ? {
             onboarding,

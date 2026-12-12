@@ -55,6 +55,7 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
+	Identity                     *IdentityOptions
 	ResourceAccess               ResourceAccess
 	TenantSSOPolicy              TenantSSOPolicySource
 	AuthorizeManagedExport       ManagedExportPolicy
@@ -98,6 +99,7 @@ type Sessions interface {
 }
 
 type Client struct {
+	bound               *boundIdentity
 	managedExport       *managedExportRuntime
 	onboarding          *WorkspaceOnboarding
 	membership          *membershipRuntime
@@ -160,8 +162,14 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	cfg := deployment.Config()
 	storage := options.Storage
 	// A bound store must never construct a legacy reader.
-	if storage.BoundSessions != nil {
+	if (storage.BoundSessions != nil) != (options.Identity != nil) || (options.Identity != nil && (storage.Browser != nil || options.SessionStorage != nil)) {
 		return nil, ErrInvalidArgument
+	}
+	if options.Identity != nil {
+		options.Identity, err = captureIdentity(options.Identity)
+		if err != nil {
+			return nil, err
+		}
 	}
 	freshness := int64(60000)
 	if options.IdentityFreshnessMs != nil {
@@ -446,6 +454,12 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 				})
 			}
 			return browser, nil
+		}
+	}
+	if options.Identity != nil {
+		client.bound, err = newBoundIdentity(ctx, client, options, cfg, profile, metadata, deployment.Manifest())
+		if err != nil {
+			return nil, err
 		}
 	}
 	return client, nil

@@ -448,7 +448,7 @@ export class SignIn<T> {
         signal,
       );
     } catch (error) {
-      failure = error;
+      failure = error ?? new HeimdallError("unavailable");
     }
     const outcome =
       failure === undefined
@@ -556,6 +556,7 @@ export class SignIn<T> {
     const session = await this.deps.complete(
       {
         scope,
+        policyStamp: state.policyStamp,
         flow: state.flow,
         evidence: {
           issuer,

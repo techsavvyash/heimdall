@@ -165,6 +165,11 @@ func validRoles(roles []string) bool {
 	return true
 }
 
+// NormalizePolicy freezes and validates the complete policy before and after an external admission claim.
+func NormalizePolicy(p Policy, workspace string) (Policy, string, error) {
+	return normalizePolicy(p, workspace)
+}
+
 func normalizePolicy(p Policy, workspace string) (Policy, string, error) {
 	invalid := func() (Policy, string, error) { return Policy{}, "", contract.ErrUnavailable }
 	if !identifier(p.Revision, 128) || len(p.Methods) > 2 ||
