@@ -4,6 +4,12 @@ import type { Pool } from "pg";
 import { expect, it } from "vitest";
 import { validateManifestShape } from "../src/internal/configuration.js";
 import { HeimdallError } from "../src/internal/errors.js";
+import {
+  tenantRolePolicy,
+  type RolePolicy,
+  type WorkspaceRolePolicyOptions,
+} from "../src/internal/role-policy.js";
+import type { Principal } from "../src/runtime.js";
 import { postgresRolePolicyStore } from "../src/internal/rolepolicy/postgres.js";
 import { createRolePolicy } from "../src/internal/rolepolicy/service.js";
 import { membershipTuple, sameBinding } from "../src/internal/rolepolicy/tuples.js";
@@ -453,4 +459,56 @@ it("requires an initialized policy and a live database gate", async () => {
   await expect(db.ready(scope, binding, signal)).resolves.toBeUndefined();
   row.mutation_blocked = true;
   await expect(db.ready(scope, binding, signal)).rejects.toThrow("unavailable");
+});
+
+it("verifies the client actor and requires both product and current permission to grant", async () => {
+  const compiled = definition(true, true);
+  const actorPrincipal = { actor: true } as unknown as Principal;
+  const wrongClient = { actor: false } as unknown as Principal;
+  const seen: string[] = [];
+  let productCanGrant = false;
+  let actorCanGrant = false;
+  const options: WorkspaceRolePolicyOptions = {
+    authorize: async (_principal, request) => {
+      seen.push(request.action);
+      return true;
+    },
+    authorizeMaintenance: async (_principal, request) => {
+      seen.push("maintenance-" + request.action);
+      return true;
+    },
+    authorizeGrant: async () => productCanGrant,
+    verifyQuiescence: async () => false,
+  };
+  const { ports } = runtime();
+  const facade: RolePolicy = tenantRolePolicy(compiled.definition, scope, {
+    ...ports,
+    options,
+    verifyActor: async (_scope, supplied) => {
+      if (supplied !== actorPrincipal) throw new HeimdallError("unauthenticated");
+      return actor;
+    },
+    hasPermission: async () => actorCanGrant,
+    audit: async (scope, _principal, event, signal) => ports.audit(scope, event, signal),
+  });
+  await expect(
+    facade.initialize(wrongClient, { idempotencyKey: "init" }, { signal }),
+  ).rejects.toThrow("unauthenticated");
+  expect(seen).toEqual([]);
+  await facade.initialize(actorPrincipal, { idempotencyKey: "init" }, { signal });
+  const request = {
+    role: "editor",
+    permission: "document.publish",
+    enabled: true,
+    expectedRevision: 1,
+    idempotencyKey: "enable",
+  };
+  await expect(facade.set(actorPrincipal, request, { signal })).rejects.toThrow("forbidden");
+  productCanGrant = true;
+  await expect(facade.set(actorPrincipal, request, { signal })).rejects.toThrow("forbidden");
+  actorCanGrant = true;
+  await expect(facade.set(actorPrincipal, request, { signal })).resolves.toMatchObject({
+    revision: 2,
+  });
+  expect(seen).toEqual(["maintenance-initialize", "set", "set", "set"]);
 });
