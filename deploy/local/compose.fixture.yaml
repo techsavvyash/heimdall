@@ -1,0 +1,7 @@
+# Only disposable environments should configure the fixture administrator.
+services:
+  zitadel:
+    environment:
+      ZITADEL_SYSTEMAPIUSERS: '{"login-client":{"Path":"/run/secrets/login.crt","Memberships":[{"MemberType":"System","Roles":["IAM_LOGIN_CLIENT"]}]},"heimdall-fixture-admin":{"Path":"/run/secrets/fixture-admin.crt","Memberships":[{"MemberType":"System","Roles":["IAM_OWNER"]}]}}'
+    volumes:
+      - ./secrets/fixture-admin.crt:/run/secrets/fixture-admin.crt:ro

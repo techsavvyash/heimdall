@@ -1,0 +1,92 @@
+{{- $labels := include "heimdall.labels" (dict "root" . "component" "zitadel") -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-zitadel
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      {{- include "heimdall.pod.security" 0 | nindent 6 }}
+      containers:
+        - name: zitadel
+          image: {{ .Values.images.zitadel | quote }}
+          args: [start, --masterkeyFromEnv]
+          securityContext:
+            {{- include "heimdall.container.security" 1000 | nindent 12 }}
+          env:
+            {{- include "heimdall.zitadel.env" . | nindent 12 }}
+            - name: ZITADEL_SYSTEMAPIUSERS
+              value: {{ include "heimdall.zitadel.systemUsers" . | quote }}
+          ports:
+            - name: api
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /debug/ready
+              port: api
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /debug/ready
+              port: api
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /debug/healthz
+              port: api
+            periodSeconds: 10
+          volumeMounts:
+            - name: login-public-key
+              mountPath: /run/public-keys/login
+              readOnly: true
+            {{- if .Values.bootstrap.fixtureAdminSecret }}
+            - name: fixture-public-key
+              mountPath: /run/public-keys/fixture
+              readOnly: true
+            {{- end }}
+            {{- if .Values.postgres.zitadel.caSecret }}
+            {{- include "heimdall.databaseCa.mount" "zitadel-ca" | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: login-public-key
+          secret:
+            secretName: {{ required "set secrets.loginServiceKey" .Values.secrets.loginServiceKey | quote }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+        {{- if .Values.bootstrap.fixtureAdminSecret }}
+        - name: fixture-public-key
+          secret:
+            secretName: {{ .Values.bootstrap.fixtureAdminSecret | quote }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+        {{- end }}
+        {{- if .Values.postgres.zitadel.caSecret }}
+        {{- include "heimdall.databaseCa.volume" (dict "name" "zitadel-ca" "secret" .Values.postgres.zitadel.caSecret) | nindent 8 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-zitadel
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  selector:
+    {{- $labels | nindent 4 }}
+  ports:
+    - name: api
+      port: 8080
+      targetPort: api
+      appProtocol: kubernetes.io/h2c

@@ -1,0 +1,89 @@
+{{- $labels := include "heimdall.labels" (dict "root" . "component" "edge") -}}
+{{- $caddyfile := .Files.Get "files/Caddyfile" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-edge
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  Caddyfile: |
+    {{- $caddyfile | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-edge
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ $caddyfile | sha256sum }}
+    spec:
+      {{- include "heimdall.pod.security" 1000 | nindent 6 }}
+      containers:
+        - name: caddy
+          image: {{ .Values.images.edge | quote }}
+          securityContext:
+            {{- include "heimdall.container.security" 1000 | nindent 12 }}
+          env:
+            - name: ZITADEL_UPSTREAM
+              value: {{ printf "h2c://%s-zitadel:8080" .Release.Name | quote }}
+            - name: LOGIN_UPSTREAM
+              value: {{ printf "http://%s-login:3000" .Release.Name | quote }}
+            - name: ISSUER_AUTHORITY
+              value: {{ include "heimdall.issuer.authority" . | quote }}
+            - name: ISSUER_SCHEME
+              value: {{ include "heimdall.issuer.scheme" . | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /ui/v2/login/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 7
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          volumeMounts:
+            - name: caddyfile
+              mountPath: /etc/caddy
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config
+      volumes:
+        - name: caddyfile
+          configMap:
+            name: {{ .Release.Name }}-edge
+        - name: data
+          emptyDir: {}
+        - name: config
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-edge
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  selector:
+    {{- $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
