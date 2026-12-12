@@ -4,10 +4,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
-import { checkCancellation, HeimdallError } from "./errors.js";
+import { checkCancellation, HeimdallError, redactError } from "./errors.js";
 
 function failDomainOrDie(error: unknown): Effect.Effect<never, HeimdallError> {
-  return error instanceof HeimdallError ? Effect.fail(error) : Effect.die(error);
+  return error instanceof HeimdallError ? Effect.fail(redactError(error)) : Effect.die(error);
 }
 
 export function domainSync<A>(action: () => A): Effect.Effect<A, HeimdallError> {
@@ -35,12 +35,9 @@ export function providerPromise<A>(
     try {
       return await action();
     } catch (error) {
-      if (error instanceof HeimdallError && error.code === "outcome_unknown")
-        throw new HeimdallError(error.code, error.operationId);
+      if (error instanceof HeimdallError && error.code === "outcome_unknown") throw error;
       checkCancellation(signal);
-      throw error instanceof HeimdallError
-        ? new HeimdallError(error.code, error.operationId)
-        : new HeimdallError("unavailable");
+      throw error instanceof HeimdallError ? error : new HeimdallError("unavailable");
     }
   });
 }

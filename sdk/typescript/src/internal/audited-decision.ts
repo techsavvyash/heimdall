@@ -4,8 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { auditDigest, validateAuditReceipt } from "./audit-receipts.js";
 import { validateAuditEvent } from "./audit.js";
+import { bounded } from "./cancellation.js";
 import { domainPromise, domainSync, failureForAudit, providerPromise } from "./effect-runtime.js";
 import { HeimdallError, checkCancellation } from "./errors.js";
+
+export { bounded };
 
 type Event = Record<string, unknown>;
 type Receipt = Parameters<typeof validateAuditReceipt>[2];
@@ -16,34 +19,6 @@ type Requested = Event & {
   recordedAt: number;
 };
 
-export async function bounded<T>(
-  action: (signal: AbortSignal) => Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
-  checkCancellation(signal);
-  let abort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      Promise.resolve().then(() => {
-        checkCancellation(signal);
-        return action(signal);
-      }),
-      new Promise<never>((_resolve, reject) => {
-        abort = () => {
-          try {
-            checkCancellation(signal);
-          } catch (e) {
-            reject(e);
-          }
-        };
-        signal.addEventListener("abort", abort, { once: true });
-        if (signal.aborted) abort();
-      }),
-    ]);
-  } finally {
-    if (abort) signal.removeEventListener("abort", abort);
-  }
-}
 export function known(error: unknown): HeimdallError {
   return error instanceof HeimdallError
     ? new HeimdallError(error.code)
