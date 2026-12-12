@@ -43,10 +43,12 @@ func newRolePolicyRuntime(input rolePolicyRuntimeInput) (*rolePolicyRuntime, err
 	if input.ProductID == "" || input.Environment == "" || input.DB == nil || input.Graph == nil ||
 		input.Options == nil || input.VerifyActor == nil || input.HasPermission == nil || input.Audit == nil ||
 		input.Options.Authorize == nil || input.Options.AuthorizeGrant == nil || input.Options.AuthorizeMaintenance == nil ||
-		input.Options.VerifyQuiescence == nil {
+		input.Options.VerifyQuiescence == nil ||
+		(len(input.Options.PreviousDeployments) != 0 && input.ModelForBinding == nil) {
 		return nil, ErrInvalidArgument
 	}
 	capture := *input.Options
+	capture.PreviousDeployments = nil
 	input.Options = &capture
 	encoded, err := json.Marshal(input.Definition)
 	if err != nil {
@@ -69,6 +71,10 @@ func newRolePolicyRuntime(input rolePolicyRuntimeInput) (*rolePolicyRuntime, err
 			return input.Graph.CheckRole(ctx, user, scope.WorkspaceID, role)
 		},
 		Apply: runtime.apply, Matches: runtime.matches,
+		VerifyBinding: func(ctx context.Context, binding rolepolicy.Binding) error {
+			_, err := runtime.resolve(ctx, binding)
+			return err
+		},
 	}
 	if err := rolepolicy.ValidateDefinition(runtime.scope("startup"), definition); err != nil {
 		return nil, err
