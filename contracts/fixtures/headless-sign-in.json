@@ -1,0 +1,55 @@
+{
+  "flows": [
+    { "name": "browser", "profile": "browser", "outcome": "completed" },
+    { "name": "native", "profile": "native", "outcome": "completed" },
+    { "name": "cli", "profile": "cli", "outcome": "completed" },
+    { "name": "wrong-verifier", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "wrong-redirect", "profile": "cli", "outcome": "unauthenticated" },
+    { "name": "wrong-state", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "wrong-client", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "wrong-browser", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "expired", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "cancel", "profile": "cli", "outcome": "cancelled" },
+    { "name": "cancel-in-flight", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "replay", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "concurrent-replay", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "wrong-signed-client", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "provider-inactive", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "unsupported-sms", "profile": "cli", "outcome": "forbidden" },
+    { "name": "registration-disabled", "profile": "browser", "outcome": "forbidden" },
+    { "name": "recovery-disabled", "profile": "browser", "outcome": "forbidden" },
+    { "name": "strict-saml", "profile": "browser", "outcome": "completed" },
+    { "name": "strict-oidc", "profile": "native", "outcome": "completed" },
+    { "name": "strict-fallback", "profile": "browser", "outcome": "forbidden" },
+    { "name": "strict-other-directory", "profile": "cli", "outcome": "unauthenticated" },
+    { "name": "strict-invitation-bypass", "profile": "browser", "outcome": "forbidden" },
+    { "name": "policy-changed", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "late-scim-unmapped", "profile": "native", "outcome": "forbidden" }
+  ],
+  "admissions": [
+    { "name": "public", "mode": "public", "outcome": "eligible", "roles": [] },
+    { "name": "public-unverified", "mode": "public", "outcome": "forbidden", "roles": [] },
+    { "name": "invitation", "mode": "invitation-only", "outcome": "eligible", "roles": ["viewer"] },
+    {
+      "name": "invitation-wrong-workspace",
+      "mode": "invitation-only",
+      "outcome": "forbidden",
+      "roles": []
+    },
+    {
+      "name": "invitation-wrong-recipient",
+      "mode": "invitation-only",
+      "outcome": "forbidden",
+      "roles": []
+    },
+    { "name": "invitation-stale", "mode": "invitation-only", "outcome": "forbidden", "roles": [] },
+    { "name": "invitation-role", "mode": "invitation-only", "outcome": "forbidden", "roles": [] },
+    { "name": "domain", "mode": "verified-domain", "outcome": "eligible", "roles": ["viewer"] },
+    { "name": "domain-subdomain", "mode": "verified-domain", "outcome": "forbidden", "roles": [] },
+    { "name": "domain-expired", "mode": "verified-domain", "outcome": "forbidden", "roles": [] },
+    { "name": "scim", "mode": "scim-only", "outcome": "eligible", "roles": ["viewer"] },
+    { "name": "scim-other-organization", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
+    { "name": "scim-inactive", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
+    { "name": "scim-unmapped", "mode": "scim-only", "outcome": "forbidden", "roles": [] }
+  ]
+}
