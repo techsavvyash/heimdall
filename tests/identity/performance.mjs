@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { inTransaction } from "../../deploy/local/database.mjs";
 import { pairLab } from "./authority-host.mjs";
 import { activate, withIdentityLab } from "./lab.mjs";
 import { performanceFixture, performanceWorkloads } from "./performance-fixture.mjs";
@@ -13,6 +14,10 @@ const lanes = [
   { name: "go", sdk: "go", effect: false },
 ];
 const settings = { concurrency: 1, coldSamples: 6, warmSamples: 20, warmupSamples: 3 };
+// Roughly 9,200 completed decisions require two durable events and a retained
+// decision identity each. Allow room for authentication, fixture writes and
+// reservations held simultaneously by the largest snapshot.
+const auditBudget = { events: 32000, deliveries: 36000, retainedRows: 50000 };
 const categories = new Set([
   "unauthenticated",
   "forbidden",
@@ -41,10 +46,10 @@ const pins = JSON.parse(
 const round = (value) => Math.round(value * 1000) / 1000;
 
 function category(error) {
-  if (categories.has(error.actual)) return error.actual;
-  if (error.code === "ERR_ASSERTION" && error.message.includes("worker ended"))
+  if (categories.has(error?.actual)) return error.actual;
+  if (error?.code === "ERR_ASSERTION" && error.message.includes("worker ended"))
     return "worker_exit";
-  return error.code === "ERR_ASSERTION" ? "assertion" : "unexpected";
+  return error?.code === "ERR_ASSERTION" ? "assertion" : "unexpected";
 }
 
 function source(error) {
@@ -59,6 +64,56 @@ function percentiles(values) {
   const rank = (fraction) =>
     ordered.length ? round(ordered[Math.ceil(ordered.length * fraction) - 1]) : null;
   return { p50: rank(0.5), p95: rank(0.95), p99: rank(0.99) };
+}
+
+async function configureAuditBudget(lab) {
+  // Only this disposable benchmark uses these limits. Keep the upgrade
+  // receipts consistent with the runtime ledger and leave all charges intact.
+  await inTransaction(lab.sql, async (client) => {
+    const payload = await client.query(
+      `WITH revised AS (
+        UPDATE heimdall_capacity.policy
+           SET event_limit=GREATEST(event_limit,$1::bigint),
+               delivery_limit=GREATEST(delivery_limit,$2::bigint)
+         WHERE singleton RETURNING event_limit,delivery_limit
+      )
+      UPDATE heimdall_capacity.upgrade
+         SET event_limit=revised.event_limit,delivery_limit=revised.delivery_limit
+        FROM revised WHERE singleton`,
+      [auditBudget.events, auditBudget.deliveries],
+    );
+    const retention = await client.query(
+      `WITH revised AS (
+        UPDATE heimdall_retention.capacity
+           SET row_limit=GREATEST(row_limit,$1::bigint),
+               byte_limit=GREATEST(byte_limit,$1::bigint*8192)
+         WHERE singleton RETURNING row_limit,byte_limit
+      )
+      UPDATE heimdall_retention.upgrade
+         SET row_limit=revised.row_limit,byte_limit=revised.byte_limit
+        FROM revised WHERE singleton`,
+      [auditBudget.retainedRows],
+    );
+    assert.equal(payload.rowCount, 1);
+    assert.equal(retention.rowCount, 1);
+  });
+}
+
+async function auditCapacity(lab) {
+  const { rows } = await lab.sql.query(
+    `SELECT (p.used_events+p.reserved_events) AS "eventsAllocated",
+            p.event_limit AS "eventLimit",
+            (p.used_deliveries+p.reserved_deliveries) AS "deliveriesAllocated",
+            p.delivery_limit AS "deliveryLimit",
+            (p.used_bytes+p.reserved_bytes) AS "payloadBytesAllocated",
+            p.byte_limit AS "payloadByteLimit",
+            (r.used_rows+r.reserved_rows) AS "retainedRowsAllocated",
+            LEAST(r.row_limit,r.byte_limit/8192) AS "retainedRowLimit"
+     FROM heimdall_capacity.policy p JOIN heimdall_retention.capacity r USING (singleton)
+     WHERE singleton`,
+  );
+  assert.equal(rows.length, 1);
+  return Object.fromEntries(Object.entries(rows[0]).map(([key, value]) => [key, Number(value)]));
 }
 
 async function auditCounts(lab, workspace) {
@@ -197,12 +252,33 @@ async function measure(ctx, options, workload, lane, temperature, run) {
       for (let i = 0; i < count; i++) await series.sample(run, worker);
     });
   }
-  return {
-    sdk: lane.name,
-    workload: workload.name,
-    temperature,
-    ...series.report(count, before, await auditCounts(lab, workspace)),
-  };
+  const report = series.report(count, before, await auditCounts(lab, workspace));
+  const {
+    succeeded,
+    samples,
+    receiptsMatched,
+    errors,
+    warmupErrors,
+    errorLocations,
+    dependencies,
+  } = report;
+  console.error(
+    "Performance series " +
+      JSON.stringify({
+        sdk: lane.name,
+        workload: workload.name,
+        temperature,
+        passed: succeeded,
+        expected: samples,
+        receiptsMatched,
+        errors,
+        warmupErrors,
+        errorLocations,
+        dependencies,
+        auditCapacity: await auditCapacity(lab),
+      }),
+  );
+  return { sdk: lane.name, workload: workload.name, temperature, ...report };
 }
 
 let stage = "startup";
@@ -214,6 +290,8 @@ try {
     },
     async (lab) => {
       await activate(lab);
+      stage = "configure benchmark audit capacity";
+      await configureAuditBudget(lab);
       stage = "enable authority and policy storage";
       await lab.db.activateAuthority();
       await lab.db.activatePolicies();
@@ -229,7 +307,7 @@ try {
           const results = [];
           for (const [index, workload] of performanceWorkloads(ctx, delegationDepth).entries()) {
             stage = workload.name;
-            const run = workload.prepare ? await workload.prepare() : workload.run;
+            const run = await workload.prepare();
             for (const temperature of ["cold", "warm"]) {
               for (let offset = 0; offset < lanes.length; offset++) {
                 const lane = lanes[(index + offset) % lanes.length];
@@ -240,6 +318,7 @@ try {
           }
           return {
             settings,
+            auditBudget,
             fixture: {
               permissions: lab.options.manifest.permissions.length,
               members: ctx.members.size,
@@ -274,7 +353,7 @@ try {
           cold: "First measured request in a freshly initialized worker",
           warm: "Repeated requests in one worker after untimed warmup",
           timing:
-            "Authentication, SDK operation and worker IPC. Excludes setup, audit inspection and worker startup",
+            "Authentication, SDK operations, worker IPC and result checks. Excludes setup, audit inspection and worker startup",
           latency: "Nearest-rank percentiles of successful requests",
           throughput: "Successful requests or returned items divided by total measured time",
         },

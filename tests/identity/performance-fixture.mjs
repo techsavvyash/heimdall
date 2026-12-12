@@ -6,11 +6,11 @@ import { setup } from "./policy-host.mjs";
 
 export async function performanceFixture(base) {
   const ctx = await setup(base);
-  const { lab, a, b, member, user, register, attach, credential } = ctx;
+  const { lab, a, b, member, user, register, attach } = ctx;
   const { operator, reader, visitor } = lab.users;
   const readerRoles = ["admin", "viewer"];
   await member("assignRoles", reader.id, readerRoles);
-  const visitorSession = await user("visitor", ["viewer"]);
+  await user("visitor", ["viewer"]);
   const robot = await register();
   await member("add", robot.agentSubject, ["editor"]);
   const slot = await attach(robot);
@@ -45,13 +45,19 @@ export async function performanceFixture(base) {
     ]),
   );
 
-  return { ...ctx, credential, readerRoles, members, robot, slot, visitorSession };
+  return { ...ctx, readerRoles, members, robot, slot };
 }
 
 export async function deepestExecution(ctx, limit) {
   assert.equal(limit, 3, "The performance fixture must reach the configured depth");
-  const { lab, b, host, workspace, grant, handoff, bind, auth, issue, humanExecution } = ctx;
+  const { lab, a, b, host, workspace, grant, handoff, bind, auth, issue, humanExecution } = ctx;
   const { operator, reader, visitor } = lab.users;
+  await login(lab, a, b, { actor: "operator", user: operator });
+  const { credential: readerSession } = await login(lab, a, b, { actor: "reader", user: reader });
+  const { credential: visitorSession } = await login(lab, a, b, {
+    actor: "visitor",
+    user: visitor,
+  });
   const start = Date.now();
   const plan = (ref, until) => ({
     mode: "delegated",
@@ -59,21 +65,21 @@ export async function deepestExecution(ctx, limit) {
     targets: [read],
     until,
   });
-  const root = grant(human(lab, reader), { allowRedelegation: true, expiresAt: start + 285_000 });
+  const root = grant(human(lab, reader), { allowRedelegation: true, expiresAt: start + 295_000 });
   await handoff("create", "operator", root);
-  const first = humanExecution("reader", ctx.reader, plan(root, start + 265_000));
+  const first = humanExecution("reader", readerSession, plan(root, start + 290_000));
   await bind(first);
   await auth(first, "performance-depth-one");
 
-  const child = grant(ctx.slot.actor, { allowRedelegation: true, expiresAt: start + 245_000 });
+  const child = grant(ctx.slot.actor, { allowRedelegation: true, expiresAt: start + 280_000 });
   await handoff("create", "performance-depth-one", child, undefined, b);
-  const second = await issue(ctx.slot, plan(child, start + 225_000));
+  const second = await issue(ctx.slot, plan(child, start + 270_000));
   await bind(second);
   await auth(second, "performance-depth-two");
 
-  const leaf = grant(human(lab, visitor), { expiresAt: start + 205_000 });
+  const leaf = grant(human(lab, visitor), { expiresAt: start + 260_000 });
   await handoff("create", "performance-depth-two", leaf, undefined, b);
-  const execution = humanExecution("visitor", ctx.visitorSession, plan(leaf, start + 185_000));
+  const execution = humanExecution("visitor", visitorSession, plan(leaf, start + 250_000));
   await bind(execution);
   const result = await auth(execution, "performance-depth-three");
   assert.equal(result.mode, "delegated");
@@ -98,7 +104,7 @@ export async function deepestExecution(ctx, limit) {
 }
 
 export function performanceWorkloads(ctx, limit) {
-  const { lab, host, workspace, members, credential, reader, readerRoles } = ctx;
+  const { lab, a, b, host, workspace, members, readerRoles } = ctx;
   const { manifest } = lab.options;
   const { operator, visitor } = lab.users;
   const actions = manifest.permissions.toReversed();
@@ -124,27 +130,41 @@ export function performanceWorkloads(ctx, limit) {
         actual.kind === "human",
     );
   }
-  function individual(name, selected) {
+  // Reuse the same bound session across SDKs in a workload. Create it just
+  // before measuring so long-running earlier workloads cannot age it out.
+  function independent(name, user, run, depCounts) {
     return {
       name,
-      depCounts: { checks: selected.length, batches: [] },
-      async run(worker) {
-        await authenticate(worker, reader, lab.users.reader.id);
+      depCounts,
+      async prepare() {
+        const { credential } = await login(lab, a, b, { actor: "performance-login", user });
+        return async (worker) => {
+          await authenticate(worker, credential, user.id);
+          return run(worker);
+        };
+      },
+    };
+  }
+  function individual(name, selected) {
+    return independent(
+      name,
+      lab.users.reader,
+      async (worker) => {
         for (const permission of selected) {
           const result = await check(worker, permission);
           assert.equal(result.allowed, permissions.has(permission));
         }
         return { results: selected.length, decisions: selected.length };
       },
-    };
+      { checks: selected.length, batches: [] },
+    );
   }
   function batch(name, length, batches) {
     const selected = actions.slice(0, length);
-    return {
+    return independent(
       name,
-      depCounts: { checks: 0, batches },
-      async run(worker) {
-        await authenticate(worker, reader, lab.users.reader.id);
+      lab.users.reader,
+      async (worker) => {
         const reply = await worker.call(
           "policy.batch",
           { actor, workspace, input: selected },
@@ -153,54 +173,48 @@ export function performanceWorkloads(ctx, limit) {
         );
         assert.deepEqual(
           reply.decisions,
-          selected.map((permission) => ({
-            permission,
-            allowed: permissions.has(permission),
-          })),
+          selected.map((permission) => ({ permission, allowed: permissions.has(permission) })),
         );
         return { results: length, decisions: length + 1 };
       },
-    };
+      { checks: 0, batches },
+    );
   }
   let stablePages;
-  const directory = {
-    name: "enriched-directory-traversal",
-    async run(worker) {
-      await authenticate(worker, credential, operator.id);
-      const pages = [];
-      let cursor;
-      do {
-        const page = await worker.call(
-          "members",
-          {
-            actor,
-            workspace,
-            page: { limit: 2, include: ["displayName"], cursor },
-          },
-          undefined,
-          host,
-        );
-        assert(Array.isArray(page.items) && page.items.length <= 2);
-        pages.push(page.items);
-        cursor = page.nextCursor;
-        assert(pages.length <= members.size + 1, "Directory traversal did not terminate");
-      } while (cursor);
-      const rows = pages.flat();
-      assert.equal(rows.length, members.size);
-      assert.equal(new Set(rows.map(({ principal }) => principal)).size, members.size);
-      for (const { principal, kind, directRoles, status, displayName } of rows) {
-        const expected = members.get(principal);
-        assert(expected);
-        assert.equal(kind, expected.kind);
-        assert.equal(status, "active");
-        assert.deepEqual(directRoles.toSorted(), expected.roles.toSorted());
-        assert(kind === "human" ? typeof displayName === "string" : displayName === undefined);
-      }
-      if (stablePages) assert.deepEqual(pages, stablePages);
-      else stablePages = pages;
-      return { results: rows.length, decisions: pages.length };
-    },
-  };
+  const directory = independent("enriched-directory-traversal", operator, async (worker) => {
+    const pages = [];
+    let cursor;
+    do {
+      const page = await worker.call(
+        "members",
+        {
+          actor,
+          workspace,
+          page: { limit: 2, include: ["displayName"], cursor },
+        },
+        undefined,
+        host,
+      );
+      assert(Array.isArray(page.items) && page.items.length <= 2);
+      pages.push(page.items);
+      cursor = page.nextCursor;
+      assert(pages.length <= members.size + 1, "Directory traversal did not terminate");
+    } while (cursor);
+    const rows = pages.flat();
+    assert.equal(rows.length, members.size);
+    assert.equal(new Set(rows.map(({ principal }) => principal)).size, members.size);
+    for (const { principal, kind, directRoles, status, displayName } of rows) {
+      const expected = members.get(principal);
+      assert(expected);
+      assert.equal(kind, expected.kind);
+      assert.equal(status, "active");
+      assert.deepEqual(directRoles.toSorted(), expected.roles.toSorted());
+      assert(kind === "human" ? typeof displayName === "string" : displayName === undefined);
+    }
+    if (stablePages) assert.deepEqual(pages, stablePages);
+    else stablePages = pages;
+    return { results: rows.length, decisions: pages.length };
+  });
   const delegated = {
     name: "deepest-delegated-check",
     async prepare() {
