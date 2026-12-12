@@ -41,6 +41,9 @@
     "test:issuer": "node --test tests/issuer/provisioning.test.mjs tests/issuer/process-stack.test.mjs && node tests/issuer/probe.mjs",
     "check:acceptance": "node tests/acceptance/check.mjs && node --test tests/acceptance/*.test.mjs",
     "test:qualify": "node tests/acceptance/check.mjs qualify",
+    "demo:seed": "pnpm run build && node examples/ledger/documents/launcher.mjs seed",
+    "demo:ts": "node examples/ledger/documents/launcher.mjs ts",
+    "demo:go": "node examples/ledger/documents/launcher.mjs go",
     "test:functional": "node --test tests/integration/reference-readiness.test.mjs && node tests/functional/run.mjs"
   },
   "devDependencies": {

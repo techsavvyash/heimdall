@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "productId": "documents",
+  "version": 1,
+  "clients": {
+    "web": {
+      "redirectUris": ["http://127.0.0.1:18116/callback"],
+      "transportProfile": "loopback"
+    }
+  },
+  "permissions": ["document.read", "document.publish"],
+  "roles": {
+    "owner": ["document.read", "document.publish"],
+    "reader": ["document.read"],
+    "publisher": ["document.read", "document.publish"]
+  },
+  "ownerRole": "owner",
+  "delegation": { "owner": ["reader", "publisher"] }
+}
