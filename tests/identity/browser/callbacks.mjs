@@ -25,6 +25,7 @@ export async function authenticate(lab, worker, credential, user, actor = "opera
       result.kind === "human",
     "The returned session did not identify the expected principal and registered client",
   );
+  return result;
 }
 
 export async function finish(lab, worker, screen, attempt, redirect, client, settings) {
@@ -91,7 +92,16 @@ async function passwordScreen(lab, product, a, b, client, settings, user, outcom
   });
 }
 
-export async function positive(lab, product, a, b, client, settings, user = lab.users.operator) {
+export async function positive(
+  lab,
+  product,
+  a,
+  b,
+  client,
+  settings,
+  user = lab.users.operator,
+  record,
+) {
   return passwordScreen(
     lab,
     product,
@@ -111,61 +121,140 @@ export async function positive(lab, product, a, b, client, settings, user = lab.
         before,
         "Cross-client or cross-browser callback issued a session",
       );
+      record?.("I1", "wrong-callback-client", client.profile, "refused", ["no-session"], {
+        operationId: redirect.progress.ref,
+      });
       const credential = await finish(lab, a, screen, attempt, redirect, client, settings);
       await authenticate(lab, b, credential, user);
       const issued = await counts(lab);
       await b.call("advance", attempt.finish(redirect), "unauthenticated", settings);
       assert.deepEqual(await counts(lab), issued, "Callback replay changed durable state");
+      const details = { operationId: redirect.progress.ref };
+      record?.("I1", "replay-callback", client.profile, "refused", ["no-extra-session"], details);
+      if (client.profile !== "browser")
+        record?.("I8", "callback-replay", client.profile, "refused", ["no-extra-session"], details);
       return credential;
     },
   );
 }
 
-export async function negativeCallbacks(lab, product, a, b, client) {
+const wrongState = (callback) => {
+  callback.searchParams.set("state", secret());
+  return { callbackUrl: callback.href };
+};
+
+const wrongVerifier = () => ({ verifier: secret() });
+const wrongRedirect = (callback) => {
+  callback.pathname += "-wrong";
+  return { callbackUrl: callback.href };
+};
+
+async function rejectCallback(lab, product, a, b, client, modify) {
+  const before = await counts(lab);
+  return passwordScreen(
+    lab,
+    product,
+    a,
+    b,
+    client,
+    undefined,
+    lab.users.reader,
+    async (_screen, attempt, redirect) => {
+      const altered = modify(new URL(redirect.callback));
+      await a.call("advance", attempt.finish(redirect, altered), "unauthenticated");
+      assert.deepEqual(await counts(lab), before, "Rejected callback produced a durable session");
+      if (altered.verifier) {
+        // The authorization code is live. Its S256 challenge cannot itself be
+        // used as a plain verifier even by a caller bypassing the SDK.
+        const code = new URL(redirect.callback).searchParams.get("code");
+        const denied = await lab.f.exchange(
+          { code, redirectUri: client.redirectUri, verifier: attempt.input.codeChallenge },
+          lab.f[client.profile],
+        );
+        expectOAuthFailure(denied, "Issuer PKCE control");
+      }
+      return redirect.progress.ref;
+    },
+  );
+}
+
+export async function deviceRefusals(lab, product, a, b, client, record) {
+  if (client.profile === "browser") return;
+  for (const [name, modify] of [
+    ["wrong-verifier", wrongVerifier],
+    ["wrong-redirect", wrongRedirect],
+  ]) {
+    const operationId = await rejectCallback(lab, product, a, b, client, modify);
+    record?.("I8", name, client.profile, "refused", ["no-session"], { operationId });
+  }
+}
+
+export async function singleLogin(lab, product, worker, client, store, record) {
+  return passwordScreen(
+    lab,
+    product,
+    worker,
+    worker,
+    client,
+    undefined,
+    lab.users.operator,
+    async (screen, attempt, redirect) => {
+      // The callback came through the registered listener. Check the
+      // device-generated S256 challenge against its private verifier.
+      if (client.profile !== "browser") {
+        const { verifier } = attempt.finish(redirect).input;
+        assert.equal(attempt.input.codeChallenge, sha256(verifier).digest("base64url"));
+        const delivered = new URL(redirect.callback);
+        const registered = new URL(client.redirectUri);
+        assert.equal(delivered.origin, registered.origin);
+        assert.equal(delivered.pathname, registered.pathname);
+      }
+      const session = await finish(lab, worker, screen, attempt, redirect, client);
+      await authenticate(lab, worker, session, lab.users.operator);
+      const details = { operationId: redirect.progress.ref };
+      record(
+        "I1",
+        "custom-login",
+        client.profile,
+        "authenticated",
+        ["verified-principal", "verified-client"],
+        details,
+      );
+      record(
+        "I7",
+        "enabled-method-control",
+        client.profile,
+        "authenticated",
+        ["verified-principal"],
+        details,
+      );
+      if (client.profile === "native") {
+        await store.save(client.profile, session.handle);
+        assert.equal(await store.read(client.profile), session.handle);
+        await store.remove(client.profile);
+        record(
+          "I8",
+          "native-system-browser",
+          "native",
+          "authenticated",
+          ["s256", "platform-redirect", "protected-device-storage"],
+          details,
+        );
+      }
+      return session;
+    },
+  );
+}
+
+export async function negativeCallbacks(lab, product, a, b, client, record) {
+  const operationId = await rejectCallback(lab, product, a, b, client, wrongState);
+  record?.("I1", "wrong-callback-state", client.profile, "refused", ["no-session"], {
+    operationId,
+  });
+  if (!record) await deviceRefusals(lab, product, a, b, client);
+
   const before = await counts(lab);
   const user = lab.users.reader;
-  const tests = [
-    (callback) => {
-      callback.searchParams.set("state", secret());
-      return { callbackUrl: callback.href };
-    },
-  ];
-  if (client.profile !== "browser") {
-    tests.push(
-      () => ({ verifier: secret() }),
-      (callback) => {
-        callback.pathname += "-wrong";
-        return { callbackUrl: callback.href };
-      },
-    );
-  }
-  for (const modify of tests) {
-    await passwordScreen(
-      lab,
-      product,
-      a,
-      b,
-      client,
-      undefined,
-      user,
-      async (_screen, attempt, redirect) => {
-        const altered = modify(new URL(redirect.callback));
-        await a.call("advance", attempt.finish(redirect, altered), "unauthenticated");
-        assert.deepEqual(await counts(lab), before, "Rejected callback produced a durable session");
-        if (altered.verifier) {
-          // Bypass the SDK verifier check against the same real authorization code.
-          // Using the challenge itself would verify a plain challenge. S256 must reject it.
-          const code = new URL(redirect.callback).searchParams.get("code");
-          const denied = await lab.f.exchange(
-            { code, redirectUri: client.redirectUri, verifier: attempt.input.codeChallenge },
-            lab.f[client.profile],
-          );
-          expectOAuthFailure(denied, "Issuer PKCE control");
-        }
-      },
-    );
-  }
-
   // The browser's cancel action deletes the flow reference and refuses its later use.
   const attempt = signInAttempt(client, "sign-in", "password");
   const input = { input: attempt.input };
@@ -194,9 +283,12 @@ export async function negativeCallbacks(lab, product, a, b, client) {
   );
   assert.equal(rowCount, 0, "Cancelled flow was still stored");
   assert.deepEqual(await counts(lab), before, "Cancellation changed durable session state");
+  record?.("I1", "cancel-login", client.profile, "cancelled", ["no-session"], {
+    operationId: prompt.ref,
+  });
 }
 
-export async function expiry(lab, product, a, b) {
+export async function expiry(lab, product, a, b, record) {
   const before = await counts(lab);
   const pending = [];
   for (const client of lab.options.clients) {
@@ -225,6 +317,9 @@ export async function expiry(lab, product, a, b) {
       );
       assert.equal(await screen.page.locator("h1").textContent(), "Request refused");
     });
+    assert.deepEqual(await counts(lab), before, "Expired flow changed durable session state");
+    record?.("I1", "expired-login-step", client.profile, "refused", ["no-session"], {
+      operationId: prompt.ref,
+    });
   }
-  assert.deepEqual(await counts(lab), before, "Expired flow changed durable session state");
 }

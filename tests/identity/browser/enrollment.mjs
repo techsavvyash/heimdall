@@ -39,7 +39,7 @@ export async function enableRegistration(lab, origin) {
   };
 }
 
-export async function disabled(lab, product, a, b, client) {
+export async function disabled(lab, product, a, b, client, record) {
   const before = await counts(lab);
   const graph = await snapshotGraph(lab);
   const accounts = (await users(lab)).map((user) => user.userId).sort();
@@ -116,6 +116,27 @@ export async function disabled(lab, product, a, b, client) {
     graph,
     "Disabled enrollment changed the authorization graph",
   );
+  const details = { operationId: crafted.ref };
+  record?.(
+    "I7",
+    "disabled-method-enrollment",
+    client.profile,
+    "refused",
+    ["not-offered", "no-session", "no-account", "no-grant"],
+    details,
+  );
+  record?.(
+    "I7",
+    "disabled-method-recovery",
+    client.profile,
+    "refused",
+    ["not-offered", "no-session", "no-recovery-bypass"],
+    details,
+  );
+  if (client.profile === "browser")
+    record?.("I7", "sms-unavailable", "sms-disabled", "refused", ["not-offered", "no-session"], {
+      operationId: prompt.ref,
+    });
 }
 
 async function findHuman(lab, email) {
@@ -149,43 +170,39 @@ async function rejectPassword(lab, product, a, b, client, settings, identifier, 
   assert.deepEqual(await counts(lab), before, "Refused password produced a durable session");
 }
 
-// Use the disposable issuer admin's returnCode API as a private delivery control.
-// The actual product screens send and verify each new provider-generated code.
-export async function emailAccount(lab, product, a, b, workspace) {
-  const client = lab.options.clients.find(({ profile }) => profile === "browser");
-  const settings = {
-    policy: {
-      revision: "public-email",
-      methods: ["password"],
-      enrollment: { kind: "public" },
-      allowRegistration: true,
-      allowRecovery: true,
-    },
-  };
+const publicSettings = {
+  policy: {
+    revision: "public-email",
+    methods: ["password"],
+    enrollment: { kind: "public" },
+    allowRegistration: true,
+    allowRecovery: true,
+  },
+};
+
+export async function phoneEnrollment(lab, a, b, client, record) {
   const before = await counts(lab);
   const graph = await snapshotGraph(lab);
   const accounts = (await users(lab)).map((user) => user.userId).sort();
-  for (const registrationClient of lab.options.clients) {
-    const phoneOnly = signInAttempt(registrationClient, "enroll", "register");
-    const prompt = await a.call("begin", { input: phoneOnly.input }, undefined, settings);
-    assert.equal(prompt.step, "registration");
-    await b.call(
-      "advance",
-      {
-        input: {
-          ...phoneOnly.binding,
-          ref: prompt.ref,
-          step: "registration",
-          phone: "+12025550123",
-          givenName: "Ledger",
-          familyName: "Fixture",
-          password: "No-Phone-Enrollment1!" + secret(),
-        },
+  const phoneOnly = signInAttempt(client, "enroll", "register");
+  const prompt = await a.call("begin", { input: phoneOnly.input }, undefined, publicSettings);
+  assert.equal(prompt.step, "registration");
+  await b.call(
+    "advance",
+    {
+      input: {
+        ...phoneOnly.binding,
+        ref: prompt.ref,
+        step: "registration",
+        phone: "+12025550123",
+        givenName: "Ledger",
+        familyName: "Fixture",
+        password: "No-Phone-Enrollment1!" + secret(),
       },
-      "unauthenticated",
-      settings,
-    );
-  }
+    },
+    "unauthenticated",
+    publicSettings,
+  );
   assert(
     JSON.stringify((await users(lab)).map((user) => user.userId).sort()) ===
       JSON.stringify(accounts),
@@ -197,7 +214,26 @@ export async function emailAccount(lab, product, a, b, workspace) {
     graph,
     "Phone-only enrollment changed the authorization graph",
   );
+  record?.(
+    "I7",
+    "phone-only-enrollment",
+    client.profile,
+    "refused",
+    ["no-session", "no-account", "no-grant"],
+    { operationId: prompt.ref },
+  );
+}
 
+// Use the disposable issuer admin's returnCode API as a private delivery control.
+// The actual product screens send and verify each new provider-generated code.
+export async function emailAccount(lab, product, a, b, workspace, record) {
+  const client = lab.options.clients.find(({ profile }) => profile === "browser");
+  const settings = publicSettings;
+  for (const registrationClient of lab.options.clients)
+    await phoneEnrollment(lab, a, b, registrationClient);
+
+  const before = await counts(lab);
+  const graph = await snapshotGraph(lab);
   const email = "signup-" + randomUUID() + "@example.invalid";
   const password = "Signup-Test1!" + secret();
   const attempt = signInAttempt(client, "enroll", "register");
@@ -295,6 +331,18 @@ export async function emailAccount(lab, product, a, b, workspace) {
         event.outcome === "allow",
     );
   assert.equal(eligible.length, 1, "Missing durable public enrollment decision");
+  record?.(
+    "I2",
+    "public-admission",
+    "public",
+    "enrolled",
+    ["verified-identity", "no-implicit-workspace-grant"],
+    {
+      workspace,
+      operationId: start.ref,
+      receiptIds: eligible.map(({ eventId }) => eventId),
+    },
+  );
 
   const recoveryBaseline = await counts(lab);
   const recovery = signInAttempt(client, "recover", "password");
