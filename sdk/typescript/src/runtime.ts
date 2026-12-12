@@ -1035,7 +1035,10 @@ export function initializeRuntime(
           manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
           authorizeRetirement,
           directory && managed ? { policy: directory, allows: managed.allows } : undefined,
-          rolesRuntime?.requireBinding,
+          {
+            boundIdentity: boundSessions !== undefined,
+            ...(rolesRuntime ? { requireRoleBinding: rolesRuntime.requireBinding } : {}),
+          },
         );
       const setLifecycle = async (
         actor: Principal,

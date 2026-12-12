@@ -61,6 +61,7 @@ type membershipRuntime struct {
 	gate                 IdentityGate
 	model                *modelbinding.PinnedModel
 	workspace            func(context.Context, string) (*postgres.ManagedWorkspace, error)
+	boundIdentity        bool
 	requireRoleBinding   func(context.Context, string, string) error
 }
 
@@ -70,7 +71,10 @@ func (r *membershipRuntime) workspaceForMutation(ctx context.Context, workspaceI
 		return nil, err
 	}
 	if workspace.MutationBlocked != pending {
-		return nil, ErrUnavailable
+		if r.boundIdentity {
+			return nil, ErrUnavailable
+		}
+		return nil, nil
 	}
 	if workspace.Lifecycle != "active" && !(retiring && workspace.Lifecycle == "suspended") {
 		return nil, nil

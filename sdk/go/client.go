@@ -358,6 +358,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 				ownerRole: deployment.Manifest().OwnerRole, authorizeImport: options.AuthorizeMembershipImport,
 				multipleOwners: deployment.Manifest().MultipleOwners, authorizeOwnerImport: options.AuthorizeOwnerImport,
 				gate: gate, model: model, workspace: managed.Workspace, directory: directory,
+				boundIdentity: storage.BoundSessions != nil,
 			}
 			if client.rolesRuntime != nil {
 				client.membership.requireRoleBinding = client.rolesRuntime.RequireBinding
