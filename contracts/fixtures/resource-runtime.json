@@ -1,0 +1,169 @@
+{
+  "scope": {
+    "productId": "ledger",
+    "environment": "test",
+    "storeId": "store",
+    "modelId": "pinned",
+    "modelHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "manifestVersion": 1,
+    "policyRevision": "v1"
+  },
+  "resource": {
+    "workspaceId": "north",
+    "type": "expense",
+    "id": "123",
+    "incarnation": "created-1"
+  },
+  "definition": {
+    "graphType": "resource_expense",
+    "creatorRelation": "creator",
+    "relations": {
+      "creator": {
+        "kind": "user",
+        "assignment": "r_0",
+        "manage": "manage"
+      },
+      "editor": {
+        "kind": "user",
+        "assignment": "r_1",
+        "manage": "manage"
+      },
+      "reviewer": {
+        "kind": "workspace_members",
+        "assignment": "r_2",
+        "manage": "manage"
+      }
+    }
+  },
+  "creator": "user:WyJodHRwczovL2lzc3Vlci5leGFtcGxlIiwiYXV0aG9yIl0",
+  "assignee": "user:WyJodHRwczovL2lzc3Vlci5leGFtcGxlIiwicmV2aWV3ZXIiXQ",
+  "expiresAt": 100,
+  "checks": [
+    {
+      "name": "direct-before",
+      "now": 99,
+      "relation": "editor",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 1,
+      "allowed": true
+    },
+    {
+      "name": "direct-at",
+      "now": 100,
+      "relation": "editor",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 1,
+      "allowed": false
+    },
+    {
+      "name": "direct-after",
+      "now": 101,
+      "relation": "editor",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 1,
+      "allowed": false
+    },
+    {
+      "name": "inherited-before",
+      "now": 99,
+      "relation": "reviewer",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 1,
+      "allowed": true
+    },
+    {
+      "name": "inherited-at",
+      "now": 100,
+      "relation": "reviewer",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 1,
+      "allowed": false
+    },
+    {
+      "name": "inherited-after",
+      "now": 101,
+      "relation": "reviewer",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 1,
+      "allowed": false
+    },
+    {
+      "name": "creator-before",
+      "now": 99,
+      "relation": "creator",
+      "historical": false,
+      "actor": "creator",
+      "generation": 1,
+      "allowed": true
+    },
+    {
+      "name": "creator-at",
+      "now": 100,
+      "relation": "creator",
+      "historical": false,
+      "actor": "creator",
+      "generation": 1,
+      "allowed": false
+    },
+    {
+      "name": "creator-after",
+      "now": 101,
+      "relation": "creator",
+      "historical": false,
+      "actor": "creator",
+      "generation": 1,
+      "allowed": false
+    },
+    {
+      "name": "creator-exclusion-after-rejoin",
+      "now": 101,
+      "relation": "creator",
+      "historical": true,
+      "actor": "creator",
+      "generation": 2,
+      "allowed": true
+    },
+    {
+      "name": "non-creator-exclusion",
+      "now": 101,
+      "relation": "creator",
+      "historical": true,
+      "actor": "assignee",
+      "generation": 2,
+      "allowed": false
+    },
+    {
+      "name": "rejoined-creator-no-restoration",
+      "now": 99,
+      "relation": "creator",
+      "historical": false,
+      "actor": "creator",
+      "generation": 2,
+      "allowed": false
+    },
+    {
+      "name": "rejoined-assignee-no-restoration",
+      "now": 99,
+      "relation": "editor",
+      "historical": false,
+      "actor": "assignee",
+      "generation": 2,
+      "allowed": false
+    }
+  ],
+  "encodings": {
+    "operationKey": "grant 🐄 & < >",
+    "operationId": "5b449d3202f5b5ea364df8815d83a2b6a3904d4d10ad4db592e864eedf476ff7",
+    "requestDigest": "1607c8e4327cf6228263686d2b381b44f43c5d219f82655d0eccaa7dc63d9346",
+    "pin": "8fd37d0c434a682863c74eff2749c79d61a90186b0fcff6359734abea3e5dc26",
+    "object": "resource_expense:79708ed4c14e83e65b2968adc4a27206fbd6fb1be8818ca2670ca7fd9784837e",
+    "historyObject": "resource_expense:49af5775efccba054ea7bdb8db00727f95ac05b7b009881d97800611501afea9",
+    "assigneeGeneration": "user:heimdall_generation_v1_c05e136e43db18c92f770643aedbfb09a9e5048b070f4684302b1d6789d4ff1a"
+  }
+}
