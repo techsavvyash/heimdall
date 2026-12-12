@@ -7,8 +7,12 @@ import {
 import { maintenanceTargetType } from "./audit.js";
 import { validateAuditShape } from "./audit-shape.js";
 import { randomUUID } from "node:crypto";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { IdentityVerifier } from "./identity-verifier.js";
 import { AuditedDecision, bounded, commitAuditEvent, known } from "./audited-decision.js";
+import { domainPromise, domainSync, failureForAudit, providerPromise } from "./effect-runtime.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
 
 type Arguments = ConstructorParameters<typeof IdentityVerifier>;
@@ -57,13 +61,14 @@ export class AuditedAuthentication {
     private readonly append: Parameters<typeof commitAuditEvent>[1],
     private readonly now: () => number = Date.now,
     private readonly tenantSSO?: TenantSSOPolicySource,
+    lifetime?: AbortSignal,
   ) {
     if (
       ![config.productId, config.environment].every((v) => /^[A-Za-z0-9_-]{1,64}$/.test(v)) ||
       typeof append !== "function"
     )
       throw new HeimdallError("invalid_argument");
-    this.verifier = new IdentityVerifier(config, secret, gate, now);
+    this.verifier = new IdentityVerifier(config, secret, gate, now, lifetime);
     this.productId = config.productId;
     this.environment = config.environment;
     this.policyVersion = config.policyVersion;
@@ -154,7 +159,7 @@ export class AuditedAuthentication {
       throw new HeimdallError("unavailable");
     }
   }
-  async checkPermission(
+  checkPermission(
     principal: Principal,
     tenantId: string | null,
     permission: string,
@@ -166,59 +171,93 @@ export class AuditedAuthentication {
     resourceTarget?: { type: string; id: string },
     operatorImport = false,
   ) {
-    if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
-    const at = this.now();
-    const decision = new AuditedDecision(
-      this.productId,
-      this.environment,
-      this.append,
-      validateAuditShape,
-      this.now,
-    );
-    const allowed = await decision.run(
-      {
-        schemaVersion: 1,
-        eventId: "pending",
-        eventType: "heimdall.authorization.requested",
-        eventVersion: 1,
-        occurredAt: at,
-        recordedAt: at,
-        productId: this.productId,
-        environment: this.environment,
+    return Effect.runPromise(
+      this.checkPermissionEffect(
+        principal,
         tenantId,
-        actor: { kind: "user", issuer: principal.issuer, subject: principal.subject },
-        target:
-          resourceTarget ??
-          (tenantId === null
-            ? { type: "product", id: this.productId }
-            : { type: "workspace", id: tenantId }),
-        action: permission,
         permission,
-        outcome: "requested",
-        requestId: randomUUID(),
-        source: "sdk",
-        sdkVersion,
-        attributes: {},
-        decisionId: "pending",
-        ...(parentDecisionId ? { parentDecisionId } : {}),
         modelId,
         manifestVersion,
-        policyVersion: this.policyVersion,
-      },
-      async (operation, decisionId) => {
-        await this.verifier.checkCurrent(principal, operation);
-        if (
-          !operatorImport &&
-          tenantId !== null &&
-          !(await this.permitsTenant(principal, tenantId, operation))
-        )
-          return false;
-        return evaluate(operation, decisionId);
-      },
-      signal,
+        (operation, id) =>
+          providerPromise(() => bounded((s) => evaluate(s, id), operation), operation),
+        signal,
+        parentDecisionId,
+        resourceTarget,
+        operatorImport,
+      ),
     );
-    if (allowed) await this.verifier.checkCurrent(principal, signal);
-    return allowed;
+  }
+
+  checkPermissionEffect(
+    principal: Principal,
+    tenantId: string | null,
+    permission: string,
+    modelId: string,
+    manifestVersion: number,
+    evaluate: (signal: AbortSignal, decisionId: string) => Effect.Effect<boolean, HeimdallError>,
+    signal: AbortSignal,
+    parentDecisionId?: string,
+    resourceTarget?: { type: string; id: string },
+    operatorImport = false,
+  ): Effect.Effect<boolean, HeimdallError> {
+    return Effect.gen({ self: this }, function* () {
+      if (!this.owns(principal)) return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const at = this.now();
+      const decision = new AuditedDecision(
+        this.productId,
+        this.environment,
+        this.append,
+        validateAuditShape,
+        this.now,
+      );
+      const allowed = yield* decision.runEffect(
+        {
+          schemaVersion: 1,
+          eventId: "pending",
+          eventType: "heimdall.authorization.requested",
+          eventVersion: 1,
+          occurredAt: at,
+          recordedAt: at,
+          productId: this.productId,
+          environment: this.environment,
+          tenantId,
+          actor: { kind: "user", issuer: principal.issuer, subject: principal.subject },
+          target:
+            resourceTarget ??
+            (tenantId === null
+              ? { type: "product", id: this.productId }
+              : { type: "workspace", id: tenantId }),
+          action: permission,
+          permission,
+          outcome: "requested",
+          requestId: randomUUID(),
+          source: "sdk",
+          sdkVersion,
+          attributes: {},
+          decisionId: "pending",
+          ...(parentDecisionId ? { parentDecisionId } : {}),
+          modelId,
+          manifestVersion,
+          policyVersion: this.policyVersion,
+        },
+        (operation, decisionId) =>
+          Effect.gen({ self: this }, function* () {
+            yield* domainPromise(() => this.verifier.checkCurrent(principal, operation));
+            if (
+              !operatorImport &&
+              tenantId !== null &&
+              !(yield* domainPromise(() =>
+                bounded((s) => this.permitsTenant(principal, tenantId, s), operation),
+              ))
+            )
+              return false;
+            return yield* evaluate(operation, decisionId);
+          }),
+        signal,
+      );
+      if (allowed) yield* domainPromise(() => this.verifier.checkCurrent(principal, signal));
+      return allowed;
+    });
   }
 
   // Internal boundary. The deployment supplies read-only policy and the trusted port.
@@ -493,103 +532,126 @@ export class AuditedAuthentication {
   }
 
   verifyMembershipOperator(raw: string, signal: AbortSignal) {
-    return this.verifyIdentity(raw, "operator:membership_import", signal, true);
+    return Effect.runPromise(this.verifyIdentity(raw, "operator:membership_import", signal, true));
   }
 
-  async verify(
+  verify(
     raw: string,
     context: string,
     caller?: AbortSignal,
   ): Promise<Principal & { kind: "human" }> {
-    const principal = await this.verifyIdentity(raw, context, caller);
-    if (principal.kind !== "human") throw new HeimdallError("unauthenticated");
-    return principal as Principal & { kind: "human" };
+    return Effect.runPromise(this.verifyEffect(raw, context, caller));
   }
 
-  private async verifyIdentity(
+  verifyEffect(
+    raw: string,
+    context: string,
+    caller?: AbortSignal,
+  ): Effect.Effect<Principal & { kind: "human" }, HeimdallError> {
+    return Effect.flatMap(this.verifyIdentity(raw, context, caller), (principal) =>
+      principal.kind === "human"
+        ? Effect.succeed(principal as Principal & { kind: "human" })
+        : Effect.fail(new HeimdallError("unauthenticated")),
+    );
+  }
+
+  private verifyIdentity(
     raw: string,
     context: string,
     caller?: AbortSignal,
     operator = false,
-  ): Promise<Principal> {
-    const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
-    let principal: Principal | undefined;
-    let failure: HeimdallError | undefined;
-    try {
-      principal = await bounded(
-        (signal) => this.verifier.verify(raw, context, signal, operator),
-        operation,
+  ): Effect.Effect<Principal, HeimdallError> {
+    return Effect.gen({ self: this }, function* () {
+      const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
+      const verified = yield* Effect.exit(
+        domainPromise(() =>
+          bounded((signal) => this.verifier.verify(raw, context, signal, operator), operation),
+        ).pipe(Effect.tap(() => domainSync(() => checkCancellation(operation)))),
       );
-      checkCancellation(operation);
-    } catch (error) {
-      failure = known(error);
-    }
-    const outcome = failure
-      ? failure.code === "cancelled"
-        ? "cancelled"
-        : failure.code === "invalid_argument"
-          ? "invalid"
-          : ["unauthenticated", "forbidden"].includes(failure.code)
-            ? "deny"
-            : "unavailable"
-      : "succeeded";
-    const recordedAt = this.now();
-    const event = {
-      schemaVersion: 1,
-      eventId: randomUUID(),
-      eventType: "heimdall.authentication.completed",
-      eventVersion: 1,
-      occurredAt: recordedAt,
-      recordedAt,
-      productId: this.productId,
-      environment: this.environment,
-      tenantId: null,
-      actor: principal
-        ? { kind: "user", issuer: principal.issuer, subject: principal.subject }
-        : { kind: "unknown" },
-      target: { type: "product", id: this.productId },
-      action: "authenticate",
-      outcome,
-      requestId: randomUUID(),
-      source: "sdk",
-      sdkVersion,
-      policyVersion: this.policyVersion,
-      attributes: {},
-      ...(failure ? { reasonCode: failure.code } : {}),
-    };
-    await commitAuditEvent(event, this.append, validateAuditShape);
-    if (failure) throw failure;
-    try {
-      checkCancellation(operation);
-      const releasedAt = this.now();
-      if (releasedAt >= principal!.expiresAt) throw new HeimdallError("unauthenticated");
-      if (
-        releasedAt < principal!.identityValidatedAt ||
-        releasedAt - principal!.identityValidatedAt >= this.releaseWindow
-      )
-        throw new HeimdallError("unavailable");
-    } catch (error) {
-      const rejected = known(error);
-      const at = Math.max(event.recordedAt, this.now());
-      await commitAuditEvent(
-        {
-          ...event,
-          eventId: randomUUID(),
-          occurredAt: at,
-          recordedAt: at,
-          outcome:
-            rejected.code === "cancelled"
-              ? "cancelled"
-              : rejected.code === "unauthenticated"
-                ? "deny"
-                : "unavailable",
-          reasonCode: rejected.code,
-        },
-        this.append,
-        validateAuditShape,
+      const failure = Exit.isFailure(verified) ? failureForAudit(verified.cause) : undefined;
+      const principal = Exit.isSuccess(verified) ? verified.value : undefined;
+      const outcome = failure
+        ? failure.code === "cancelled"
+          ? "cancelled"
+          : failure.code === "invalid_argument"
+            ? "invalid"
+            : ["unauthenticated", "forbidden"].includes(failure.code)
+              ? "deny"
+              : "unavailable"
+        : "succeeded";
+      const recordedAt = this.now();
+      const event = {
+        schemaVersion: 1,
+        eventId: randomUUID(),
+        eventType: "heimdall.authentication.completed",
+        eventVersion: 1,
+        occurredAt: recordedAt,
+        recordedAt,
+        productId: this.productId,
+        environment: this.environment,
+        tenantId: null,
+        actor: principal
+          ? { kind: "user", issuer: principal.issuer, subject: principal.subject }
+          : { kind: "unknown" },
+        target: { type: "product", id: this.productId },
+        action: "authenticate",
+        outcome,
+        requestId: randomUUID(),
+        source: "sdk",
+        sdkVersion,
+        policyVersion: this.policyVersion,
+        attributes: {},
+        ...(failure ? { reasonCode: failure.code } : {}),
+      };
+      const committed = yield* Effect.exit(
+        domainPromise(() => commitAuditEvent(event, this.append, validateAuditShape)),
       );
-      throw rejected;
-    }
-    return principal!;
+      if (Exit.isFailure(committed) && Exit.isFailure(verified) && Cause.hasDies(verified.cause))
+        return yield* Effect.failCause(Cause.combine(verified.cause, committed.cause));
+      yield* committed;
+      const actor = yield* verified;
+      const released = yield* Effect.exit(
+        domainSync(() => {
+          checkCancellation(operation);
+          const releasedAt = this.now();
+          if (releasedAt >= actor.expiresAt) throw new HeimdallError("unauthenticated");
+          if (
+            releasedAt < actor.identityValidatedAt ||
+            releasedAt - actor.identityValidatedAt >= this.releaseWindow
+          )
+            throw new HeimdallError("unavailable");
+        }),
+      );
+      if (Exit.isFailure(released)) {
+        const rejected = failureForAudit(released.cause);
+        const at = Math.max(event.recordedAt, this.now());
+        const rejectedCommit = yield* Effect.exit(
+          domainPromise(() =>
+            commitAuditEvent(
+              {
+                ...event,
+                eventId: randomUUID(),
+                occurredAt: at,
+                recordedAt: at,
+                outcome:
+                  rejected.code === "cancelled"
+                    ? "cancelled"
+                    : rejected.code === "unauthenticated"
+                      ? "deny"
+                      : "unavailable",
+                reasonCode: rejected.code,
+              },
+              this.append,
+              validateAuditShape,
+            ),
+          ),
+        );
+        if (Exit.isFailure(rejectedCommit) && Cause.hasDies(released.cause))
+          return yield* Effect.failCause(Cause.combine(released.cause, rejectedCommit.cause));
+        yield* rejectedCommit;
+        return yield* Effect.failCause(released.cause);
+      }
+      return actor;
+    });
   }
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { Cause, Effect, Exit } from "effect";
 import { expect, it } from "vitest";
 import { AuditedDecision } from "../src/internal/audited-decision.js";
 import { auditDigest } from "../src/internal/audit-receipts.js";
@@ -58,6 +59,28 @@ it.each(cases)("durably orders $name", async (c) => {
   expect(events[0]!.decisionId).not.toBe(fixture.decisionId);
   expect(events[1]!.eventId).not.toBe(events[0]!.eventId);
   expect(JSON.stringify(events)).not.toContain("sensitive token");
+});
+it("audits a defect as unavailable even when it accompanies a typed denial", async () => {
+  const events: Record<string, unknown>[] = [];
+  const runner = new AuditedDecision(
+    "ledger",
+    "production",
+    async (event) => {
+      events.push(event);
+      return receipt(event);
+    },
+    validate,
+    () => 2000,
+  );
+  const defect = new Error("internal failure");
+  const evaluated = Effect.failCause(
+    Cause.combine(Cause.fail(new HeimdallError("forbidden")), Cause.die(defect)),
+  );
+  const result = await Effect.runPromiseExit(runner.runEffect(fixture, () => evaluated));
+  expect(Exit.isFailure(result) && Cause.hasDies(result.cause)).toBe(true);
+  expect(events.map((e) => e.outcome)).toEqual(["requested", "unavailable"]);
+  expect(events[1]?.reasonCode).toBe("unavailable");
+  expect(JSON.stringify(events)).not.toContain(defect.message);
 });
 it.each([1, 2])("blocks results when append %i fails", async (failure) => {
   let calls = 0;

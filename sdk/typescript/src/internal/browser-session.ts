@@ -1,4 +1,6 @@
+import * as Effect from "effect/Effect";
 import { bounded } from "./audited-decision.js";
+import { domainPromise, domainSync } from "./effect-runtime.js";
 import type { TenantSSOPolicySource } from "./audited-authentication.js";
 import { readEnterpriseEvidence, validateEnterpriseEvidence } from "./enterprise-evidence.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -22,7 +24,7 @@ type Options = {
 export function browserSession(
   login: Login,
   auth: Pick<AuditedAuthentication, "verify"> &
-    Partial<Pick<AuditedAuthentication, "sessionPrincipal">>,
+    Partial<Pick<AuditedAuthentication, "sessionPrincipal" | "verifyEffect">>,
   store: Pick<
     SessionRecords,
     "createSession" | "getSession" | "compareAndSwapSession" | "deleteSession"
@@ -83,6 +85,109 @@ export function browserSession(
       throw new HeimdallError("unavailable");
     });
   };
+
+  const authenticateEffect = (request: Request, caller: AbortSignal) =>
+    Effect.gen(function* () {
+      yield* domainSync(() => checkCancellation(caller));
+      if (new URL(request.url).origin !== login.scope.origin)
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const key = yield* domainSync(() => sessionKey(request));
+      if (!key) return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const existing = yield* domainPromise(() => store.getSession(key, caller));
+      if (!existing) return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      let stored = existing;
+      let payload = yield* domainSync(() => readSession(existing.value, existing.expiresAt));
+      const status = yield* domainSync(() =>
+        sessionStatus(
+          payload,
+          { ...payload, productId, environment, issuer: login.scope.issuer },
+          now(),
+          0,
+        ),
+      );
+      if (status === "refreshing") return yield* Effect.fail(new HeimdallError("unavailable"));
+      if (status === "reauth_required")
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      let refreshDeadline = Infinity;
+      let operation = caller;
+      if (status === "refresh_required") {
+        refreshDeadline = Math.min(payload.idleExpiresAt, now() + 15_000);
+        const pending = {
+          ...payload,
+          state: "refreshing",
+          refreshAttempt: { id: randomBytes(16).toString("hex"), expiresAt: refreshDeadline },
+        } as const;
+        const revision = stored.revision;
+        const claimed = yield* domainPromise(() =>
+          store.compareAndSwapSession(
+            key,
+            revision,
+            Buffer.from(JSON.stringify(pending)),
+            payload.idleExpiresAt,
+            caller,
+          ),
+        );
+        if (!claimed) return yield* Effect.fail(new HeimdallError("unavailable"));
+        stored = claimed;
+        operation = AbortSignal.any([
+          caller,
+          AbortSignal.timeout(Math.max(0, refreshDeadline - now())),
+        ]);
+        if (now() >= refreshDeadline)
+          return yield* Effect.fail(new HeimdallError("unauthenticated"));
+        const tokens = yield* domainPromise(() => login.refresh(payload.refreshToken!, operation));
+        payload = { ...payload, ...tokens, accessTokenExpiresAt: Number.MAX_SAFE_INTEGER };
+      }
+      const context = yield* domainSync(() => sessionIdentityContext(key, stored.revision));
+      const actor = yield* auth.verifyEffect
+        ? auth.verifyEffect(payload.accessToken, context, operation)
+        : domainPromise(() => auth.verify(payload.accessToken, context, operation));
+      if (
+        actor.productId !== productId ||
+        actor.environment !== environment ||
+        actor.issuer !== payload.issuer ||
+        actor.subject !== payload.subject ||
+        actor.policyVersion !== payload.policyVersion
+      )
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const at = now();
+      const expires = Math.min(payload.absoluteExpiresAt, at + idleLifetimeMs);
+      const accessExpires = Math.min(payload.accessTokenExpiresAt, actor.expiresAt);
+      if (
+        at >= Math.min(payload.idleExpiresAt, accessExpires, refreshDeadline) ||
+        at < Math.max(payload.lastActivityAt, actor.identityValidatedAt)
+      )
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const revision = stored.revision;
+      const updated = yield* domainPromise(() =>
+        store.compareAndSwapSession(
+          key,
+          revision,
+          Buffer.from(
+            JSON.stringify({
+              ...payload,
+              lastActivityAt: at,
+              idleExpiresAt: expires,
+              accessTokenExpiresAt: accessExpires,
+              identityValidatedAt: actor.identityValidatedAt,
+            }),
+          ),
+          expires,
+          operation,
+        ),
+      );
+      yield* domainSync(() => checkCancellation(caller));
+      if (!updated) {
+        if (yield* domainPromise(() => store.getSession(key, caller)))
+          return yield* Effect.fail(new HeimdallError("unavailable"));
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      }
+      if (now() >= Math.min(expires, accessExpires, refreshDeadline))
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      return payload.enterpriseEvidence && auth.sessionPrincipal
+        ? yield* domainSync(() => auth.sessionPrincipal!(actor, payload.enterpriseEvidence!))
+        : actor;
+    });
 
   return {
     start: login.start,
@@ -210,95 +315,9 @@ export function browserSession(
       );
       return new Response(null, { status: 303, headers });
     },
-    async authenticate(request: Request) {
-      checkCancellation(request.signal);
-      if (new URL(request.url).origin !== login.scope.origin)
-        throw new HeimdallError("unauthenticated");
-      const key = sessionKey(request);
-      if (!key) throw new HeimdallError("unauthenticated");
-      let stored = await store.getSession(key, request.signal);
-      if (!stored) throw new HeimdallError("unauthenticated");
-      let payload = readSession(stored.value, stored.expiresAt);
-      const status = sessionStatus(
-        payload,
-        { ...payload, productId, environment, issuer: login.scope.issuer },
-        now(),
-        0,
-      );
-      if (status === "refreshing") throw new HeimdallError("unavailable");
-      if (status === "reauth_required") throw new HeimdallError("unauthenticated");
-      let refreshDeadline = Infinity;
-      let operation = request.signal;
-      if (status === "refresh_required") {
-        refreshDeadline = Math.min(payload.idleExpiresAt, now() + 15_000);
-        const pending = {
-          ...payload,
-          state: "refreshing",
-          refreshAttempt: { id: randomBytes(16).toString("hex"), expiresAt: refreshDeadline },
-        } as const;
-        const claimed = await store.compareAndSwapSession(
-          key,
-          stored.revision,
-          Buffer.from(JSON.stringify(pending)),
-          payload.idleExpiresAt,
-          request.signal,
-        );
-        if (!claimed) throw new HeimdallError("unavailable");
-        stored = claimed;
-        operation = AbortSignal.any([
-          request.signal,
-          AbortSignal.timeout(Math.max(0, refreshDeadline - now())),
-        ]);
-        if (now() >= refreshDeadline) throw new HeimdallError("unauthenticated");
-        const tokens = await login.refresh(payload.refreshToken!, operation);
-        payload = { ...payload, ...tokens, accessTokenExpiresAt: Number.MAX_SAFE_INTEGER };
-      }
-      const actor = await auth.verify(
-        payload.accessToken,
-        sessionIdentityContext(key, stored.revision),
-        operation,
-      );
-      if (
-        actor.productId !== productId ||
-        actor.environment !== environment ||
-        actor.issuer !== payload.issuer ||
-        actor.subject !== payload.subject ||
-        actor.policyVersion !== payload.policyVersion
-      )
-        throw new HeimdallError("unauthenticated");
-      const at = now();
-      const expires = Math.min(payload.absoluteExpiresAt, at + idleLifetimeMs);
-      const accessExpires = Math.min(payload.accessTokenExpiresAt, actor.expiresAt);
-      if (
-        at >= Math.min(payload.idleExpiresAt, accessExpires, refreshDeadline) ||
-        at < Math.max(payload.lastActivityAt, actor.identityValidatedAt)
-      )
-        throw new HeimdallError("unauthenticated");
-      const updated = await store.compareAndSwapSession(
-        key,
-        stored.revision,
-        Buffer.from(
-          JSON.stringify({
-            ...payload,
-            lastActivityAt: at,
-            idleExpiresAt: expires,
-            accessTokenExpiresAt: accessExpires,
-            identityValidatedAt: actor.identityValidatedAt,
-          }),
-        ),
-        expires,
-        operation,
-      );
-      checkCancellation(request.signal);
-      if (!updated) {
-        if (await store.getSession(key, request.signal)) throw new HeimdallError("unavailable");
-        throw new HeimdallError("unauthenticated");
-      }
-      if (now() >= Math.min(expires, accessExpires, refreshDeadline))
-        throw new HeimdallError("unauthenticated");
-      return payload.enterpriseEvidence && auth.sessionPrincipal
-        ? auth.sessionPrincipal(actor, payload.enterpriseEvidence)
-        : actor;
+    authenticateEffect,
+    authenticate(request: Request) {
+      return Effect.runPromise(authenticateEffect(request, request.signal));
     },
 
     async logout(request: Request): Promise<Response> {

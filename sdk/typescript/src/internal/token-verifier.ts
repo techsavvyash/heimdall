@@ -33,6 +33,7 @@ export class TokenVerifier {
   constructor(
     config: Config,
     private readonly now: () => number = Date.now,
+    private readonly lifetime?: AbortSignal,
   ) {
     validateEndpoint(config.issuer, config.profile);
     validateEndpoint(config.jwksUri, config.profile);
@@ -51,10 +52,13 @@ export class TokenVerifier {
   }
   private async refresh() {
     this.attemptedAt = this.now();
+    const timeout = AbortSignal.timeout(5000);
+    const signal = this.lifetime ? AbortSignal.any([timeout, this.lifetime]) : timeout;
     try {
+      checkCancellation(signal);
       const response = await fetch(this.config.jwksUri, {
         redirect: "error",
-        signal: AbortSignal.timeout(5000),
+        signal,
         headers: { accept: "application/json" },
       });
       if (response.status !== 200 || !response.body) {
@@ -119,6 +123,7 @@ export class TokenVerifier {
           throw new Error();
         kids.add(key.kid);
       }
+      checkCancellation(signal);
       this.keys = createLocalJWKSet(jwks);
       this.kids = kids;
       this.fetchedAt = this.attemptedAt;

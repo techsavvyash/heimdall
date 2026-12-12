@@ -6,6 +6,17 @@ import { basename, join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 const work = mkdtempSync(join(tmpdir(), "heimdall-consumer-"));
 const run = (command, args, cwd = work) => execFileSync(command, args, { cwd, stdio: "pipe" });
+const supplyChainPolicy = "minimumReleaseAge: 43200\nminimumReleaseAgeStrict: true\n";
+const compilerOptions = {
+  target: "ES2023",
+  module: "NodeNext",
+  moduleResolution: "NodeNext",
+  strict: true,
+  noEmit: true,
+  types: [],
+  lib: ["ES2024", "DOM"],
+};
+const tsc = join(root, "node_modules", ".bin", "tsc");
 try {
   const archivePath = process.argv[2];
   let tarPath;
@@ -42,23 +53,12 @@ try {
       dependencies: { "@techsavvyash/heimdall-sdk": "file:" + tarPath },
     }),
   );
-  writeFileSync(
-    join(work, "pnpm-workspace.yaml"),
-    "minimumReleaseAge: 43200\nminimumReleaseAgeStrict: true\n",
-  );
+  writeFileSync(join(work, "pnpm-workspace.yaml"), supplyChainPolicy);
   run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"]);
   writeFileSync(
     join(work, "tsconfig.json"),
     JSON.stringify({
-      compilerOptions: {
-        target: "ES2023",
-        module: "NodeNext",
-        moduleResolution: "NodeNext",
-        strict: true,
-        noEmit: true,
-        types: [],
-        lib: ["ES2024", "DOM"],
-      },
+      compilerOptions,
       files: ["consumer.ts"],
     }),
   );
@@ -110,10 +110,148 @@ try {
 }
 `,
   );
-  run(join(root, "node_modules", ".bin", "tsc"), ["-p", join(work, "tsconfig.json")]);
+  run(tsc, ["-p", join(work, "tsconfig.json")]);
   run(process.execPath, [join(work, "probe.mjs")]);
+
+  const consumer = join(work, "effect-consumer");
+  mkdirSync(consumer);
+  writeFileSync(
+    join(consumer, "package.json"),
+    JSON.stringify({
+      type: "module",
+      dependencies: { [metadata.name]: "file:" + tarPath, effect: metadata.dependencies.effect },
+    }),
+  );
+  writeFileSync(join(consumer, "pnpm-workspace.yaml"), supplyChainPolicy);
+  run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"], consumer);
+  writeFileSync(
+    join(consumer, "tsconfig.json"),
+    JSON.stringify({ compilerOptions, files: ["consumer.ts"] }),
+  );
+  writeFileSync(
+    join(consumer, "consumer.ts"),
+    `import { Effect, type Scope } from 'effect';
+import { Heimdall, HeimdallError, makeHeimdall, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
+import { type Principal as PromisePrincipal, type RuntimeOptions } from '@techsavvyash/heimdall-sdk';
+declare const config: string, manifest: string, options: RuntimeOptions;
+declare const promisePrincipal: PromisePrincipal;
+declare const otherBrand: unique symbol;
+declare const incompatible: Omit<Principal, symbol> & { readonly [otherBrand]: true };
+const make: Effect.Effect<EffectHeimdall, HeimdallError, Scope.Scope> =
+  makeHeimdall(config, manifest, options);
+const program = Effect.gen(function* () {
+  const service = yield* Heimdall;
+  const verify: Effect.Effect<Principal, HeimdallError> = service.tokens.verify('access-token');
+  const checked: PromisePrincipal = yield* verify;
+  const tenant = yield* service.tenant('acme');
+  yield* tenant.can(checked, 'invoice.approve');
+  yield* tenant.require(promisePrincipal, 'invoice.approve');
+  // @ts-expect-error A different principal's provenance is incompatible.
+  yield* tenant.can(incompatible, 'invoice.approve');
+  // @ts-expect-error Unverified fields cannot stand in for SDK provenance.
+  yield* tenant.resource('invoice', 'invoice-42').can({issuer:'x',subject:'x',kind:'human',productId:'x',environment:'x',policyVersion:'x',identityValidatedAt:0,expiresAt:1}, 'approve');
+  // @ts-expect-error The verification failure channel cannot be erased.
+  const infallible: Effect.Effect<Principal> = verify;
+  void infallible;
+});
+void make;
+void Effect.provide(program, Heimdall.layer(config, manifest, options));
+`,
+  );
+  run(tsc, ["-p", join(consumer, "tsconfig.json")], consumer);
+  const fixture = (name) =>
+    JSON.parse(readFileSync(join(root, "contracts", "fixtures", name), "utf8"));
+  writeFileSync(
+    join(consumer, "fixtures.json"),
+    JSON.stringify({
+      base: fixture("configuration-v1.json"),
+      identity: fixture("identity-status.json")[0],
+      model: fixture("tenant-model-v1.json")[0].expected.model,
+      oidc: fixture("oidc-discovery.json"),
+      token: fixture("token-verification.json"),
+    }),
+  );
+  writeFileSync(
+    join(consumer, "probe.mjs"),
+    `import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { Effect } from 'effect';
+import fixtures from './fixtures.json' with { type: 'json' };
+const local = process.argv[2];
+const sdk = '@techsavvyash/heimdall-sdk';
+const effectEntry = local ? pathToFileURL(join(local, 'effect.js')).href : import.meta.resolve(sdk + '/effect');
+const rootEntry = local ? pathToFileURL(join(local, 'index.js')).href : sdk;
+const { Heimdall, HeimdallError, makeHeimdall } = await import(effectEntry);
+const { HeimdallError: PromiseError, auditEventDigest } = await import(rootEntry);
+assert.equal(HeimdallError, PromiseError);
+if (!local) {
+  const from = createRequire(effectEntry);
+  assert.equal(realpathSync(from.resolve('effect')), realpathSync(createRequire(import.meta.url).resolve('effect')));
+}
+const failure = await Effect.runPromise(Effect.scoped(
+  makeHeimdall('{}', '{}', {}).pipe(Effect.catch((error) => Effect.succeed(error))),
+));
+assert(failure instanceof HeimdallError);
+assert.equal(failure.code, 'invalid_argument');
+
+const { base, identity, model, oidc, token } = fixtures;
+const config = { ...base.config, issuer: token.issuer, audience: token.audience };
+const metadata = JSON.parse(JSON.stringify(oidc.metadata).replaceAll(oidc.issuer, token.issuer));
+const order = [];
+Date.now = () => token.now;
+globalThis.fetch = async (input) => {
+  const url = String(input);
+  if (url.endsWith('openid-configuration')) return Response.json(metadata);
+  if (url === metadata.jwks_uri) return Response.json(token.jwks);
+  if (url === metadata.introspection_endpoint) return Response.json(identity.introspection);
+  if (url.includes('/v2/users/')) return Response.json(identity.user);
+  if (url.includes('/authorization-models/'))
+    return Response.json({ authorization_model: { ...model, id: config.openfga.modelId } });
+  if (url.endsWith('/check')) {
+    order.push('provider decision');
+    return Response.json({ allowed: true });
+  }
+  return new Response(null, { status: 404 });
+};
+const options = {
+  policyVersion: 'p1',
+  credentials: { clientSecret: async () => 'fixture', openfgaKey: async () => 'fixture' },
+  storage: {
+    productId: config.productId, environment: config.environment,
+    ready: async () => { order.push('ready'); },
+    identity: { check: async () => false, invalidate: async () => {} },
+    appendAudit: async (event) => {
+      order.push(event.outcome);
+      const { productId, environment, eventId, recordedAt } = event;
+      return { productId, environment, eventId, recordedAt, payloadDigest: auditEventDigest(event) };
+    },
+  },
+};
+const layer = Heimdall.layer(JSON.stringify(config), JSON.stringify(base.manifest), options);
+const program = Effect.gen(function* () {
+  const runtime = yield* Heimdall;
+  const principal = yield* runtime.tokens.verify(token.vectors.find(({ name }) => name === 'valid').token);
+  const workspace = yield* runtime.tenant('acme');
+  yield* workspace.require(principal, 'invoice.approve');
+  return principal.subject;
+}).pipe(Effect.provide(layer));
+assert.deepEqual(order, []);
+assert.equal(await Effect.runPromise(program), token.subject);
+assert.deepEqual(order, ['ready', 'succeeded', 'requested', 'provider decision', 'allow']);
+`,
+  );
+  if (!archivePath)
+    run(
+      process.execPath,
+      [join(consumer, "probe.mjs"), join(root, "sdk/typescript/dist")],
+      consumer,
+    );
+  run(process.execPath, [join(consumer, "probe.mjs")], consumer);
   console.log(
-    "Packed runtime: fresh dependency install, core/PostgreSQL imports, declarations and principal type boundary passed",
+    "Runtime package: independent Promise and Effect installs, declarations, principal provenance and audited enforcement passed",
   );
 } finally {
   rmSync(work, { recursive: true, force: true });

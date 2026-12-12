@@ -4,6 +4,7 @@ import type {
   TenantSSOPolicySource,
 } from "./internal/audited-authentication.js";
 import { randomUUID } from "node:crypto";
+import * as Effect from "effect/Effect";
 import {
   managedMemberships,
   type Memberships,
@@ -36,7 +37,8 @@ import { parseDeployment } from "./internal/configuration.js";
 import { discoverOIDC } from "./internal/oidc-discovery.js";
 import { PinnedModel } from "./internal/model-binding.js";
 import { AuditedAuthentication } from "./internal/audited-authentication.js";
-import { bounded, known } from "./internal/audited-decision.js";
+import { bounded } from "./internal/audited-decision.js";
+import { domainPromise, domainSync, providerPromise } from "./internal/effect-runtime.js";
 import { HeimdallError, checkCancellation } from "./internal/errors.js";
 import type { TenantSSOPolicy } from "./internal/enterprise-evidence.js";
 
@@ -199,8 +201,34 @@ export async function createHeimdall(
   options: RuntimeOptions,
   request: { signal: AbortSignal },
 ): Promise<Heimdall> {
-  if (!(request?.signal instanceof AbortSignal)) throw new HeimdallError("invalid_argument");
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
+  return runRequest(request, (signal) =>
+    initializeRuntime(configJSON, manifestJSON, options, signal).pipe(
+      Effect.map((runtime) => runtime.promise),
+    ),
+  );
+}
+
+function runRequest<A>(
+  request: { signal: AbortSignal },
+  make: (signal: AbortSignal) => Effect.Effect<A, HeimdallError>,
+): Promise<A> {
+  if (!(request?.signal instanceof AbortSignal))
+    return Promise.reject(new HeimdallError("invalid_argument"));
+  return Effect.runPromise(make(request.signal));
+}
+
+function requireAllowed(decision: Effect.Effect<boolean, HeimdallError>) {
+  return Effect.flatMap(decision, (allowed) =>
+    allowed ? Effect.void : Effect.fail(new HeimdallError("forbidden")),
+  );
+}
+
+function configureRuntime(
+  configJSON: string,
+  manifestJSON: string,
+  options: RuntimeOptions,
+  signal: AbortSignal,
+) {
   checkCancellation(signal);
   const deployment = parseDeployment(configJSON, manifestJSON);
   const { config, manifest, artifact } = deployment;
@@ -221,8 +249,7 @@ export async function createHeimdall(
     typeof storage?.identity?.check !== "function" ||
     typeof storage?.identity?.invalidate !== "function" ||
     typeof options.credentials?.clientSecret !== "function" ||
-    typeof options.credentials?.openfgaKey !== "function" ||
-    !(request?.signal instanceof AbortSignal)
+    typeof options.credentials?.openfgaKey !== "function"
   )
     throw new HeimdallError("invalid_argument");
   // Capture all ports before the first await; caller mutation cannot redirect this runtime.
@@ -325,35 +352,108 @@ export async function createHeimdall(
   const snapshotExport = exportReader?.withSnapshot.bind(exportReader);
   const freshnessMs = options.identityFreshnessMs ?? 60000;
   const profile = config.transportProfile ?? "production";
-  try {
-    await bounded(ready, signal);
-    const metadata = await discoverOIDC(config.issuer, profile, signal);
+  return {
+    config,
+    manifest,
+    artifact,
+    resourceAccess,
+    ready,
+    append,
+    gate,
+    managed,
+    workspace,
+    browser,
+    secret,
+    key,
+    policyVersion,
+    tenantSSOPolicy,
+    authorize,
+    authorizeLifecycle,
+    authorizeRetirement,
+    authorizeImport,
+    authorizeOwnerImport,
+    operations,
+    authorizeExport,
+    scanExport,
+    snapshotExport,
+    freshnessMs,
+    profile,
+  };
+}
+
+export function initializeRuntime(
+  configJSON: string,
+  manifestJSON: string,
+  options: RuntimeOptions,
+  caller: AbortSignal,
+  lifetime?: AbortSignal,
+) {
+  return Effect.gen(function* () {
+    const signal = AbortSignal.any([caller, AbortSignal.timeout(5000)]);
+    const {
+      config,
+      manifest,
+      artifact,
+      resourceAccess,
+      ready,
+      append,
+      gate,
+      managed,
+      workspace,
+      browser,
+      secret,
+      key,
+      policyVersion,
+      tenantSSOPolicy,
+      authorize,
+      authorizeLifecycle,
+      authorizeRetirement,
+      authorizeImport,
+      authorizeOwnerImport,
+      operations,
+      authorizeExport,
+      scanExport,
+      snapshotExport,
+      freshnessMs,
+      profile,
+    } = yield* domainSync(() => configureRuntime(configJSON, manifestJSON, options, signal));
+    yield* providerPromise(() => bounded(ready, signal), signal);
+    const metadata = yield* providerPromise(
+      () => bounded((s) => discoverOIDC(config.issuer, profile, s), signal),
+      signal,
+    );
     // The identity-status implementation uses the pinned ZITADEL introspection route.
     if (
       metadata.introspection_endpoint !==
       config.issuer.replace(/\/$/, "") + "/oauth/v2/introspect"
     )
-      throw new HeimdallError("unavailable");
-    const model = new PinnedModel({ ...config.openfga, profile }, manifest, config, artifact, key);
-    await model.verify(signal);
-    checkCancellation(signal);
-    const authentication = new AuditedAuthentication(
-      {
-        issuer: config.issuer,
-        audience: config.audience,
-        jwksUri: metadata.jwks_uri,
-        profile,
-        productId: config.productId,
-        environment: config.environment,
-        clientId: config.clientId,
-        policyVersion,
-        freshnessMs,
-      },
-      secret,
-      gate,
-      append,
-      Date.now,
-      tenantSSOPolicy,
+      return yield* Effect.fail(new HeimdallError("unavailable"));
+    const model = yield* domainSync(
+      () => new PinnedModel({ ...config.openfga, profile }, manifest, config, artifact, key),
+    );
+    yield* providerPromise(() => bounded((s) => model.verify(s), signal), signal);
+    yield* domainSync(() => checkCancellation(signal));
+    const authentication = yield* domainSync(
+      () =>
+        new AuditedAuthentication(
+          {
+            issuer: config.issuer,
+            audience: config.audience,
+            jwksUri: metadata.jwks_uri,
+            profile,
+            productId: config.productId,
+            environment: config.environment,
+            clientId: config.clientId,
+            policyVersion,
+            freshnessMs,
+          },
+          secret,
+          gate,
+          append,
+          Date.now,
+          tenantSSOPolicy,
+          lifetime,
+        ),
     );
     const onboarding =
       operations &&
@@ -394,7 +494,341 @@ export async function createHeimdall(
         call.signal,
       );
     };
-    return Object.freeze({
+    function tenant(id: string) {
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(id))
+        throw new HeimdallError("invalid_argument");
+      const isActive = (signal: AbortSignal) =>
+        managed
+          ? providerPromise(() => bounded((s) => managed.allows(id, s), signal), signal)
+          : Effect.succeed(true);
+      const can = (actor: Principal, permission: string, signal: AbortSignal) => {
+        if (typeof permission !== "string" || !Object.hasOwn(artifact.permissions, permission))
+          return Effect.fail(new HeimdallError("invalid_argument"));
+        return authentication.checkPermissionEffect(
+          actor,
+          id,
+          permission,
+          config.openfga.modelId,
+          config.manifestVersion,
+          (operation) =>
+            Effect.gen(function* () {
+              if (!(yield* isActive(operation))) return false;
+              const user = yield* domainSync(() => encodeIdentity(actor.issuer, actor.subject));
+              return yield* providerPromise(
+                () => bounded((s) => model.check(user, id, permission, s), operation),
+                operation,
+              );
+            }),
+          signal,
+        );
+      };
+      const knownResource = (type: string, permission: string) =>
+        typeof type === "string" &&
+        artifact.resources &&
+        Object.hasOwn(artifact.resources, type) &&
+        typeof permission === "string" &&
+        Object.hasOwn(artifact.resources[type]!.permissions, permission);
+      const checkResource = (
+        actor: Principal,
+        type: string,
+        resourceId: string,
+        permission: string,
+        signal: AbortSignal,
+        parent?: string,
+      ) => {
+        if (
+          !resourceAccess ||
+          !knownResource(type, permission) ||
+          typeof resourceId !== "string" ||
+          !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(resourceId)
+        )
+          return Effect.fail(new HeimdallError("invalid_argument"));
+        const ref = Object.freeze({ workspaceId: id, type, id: resourceId });
+        return authentication.checkPermissionEffect(
+          actor,
+          id,
+          `${type}.${permission}`,
+          config.openfga.modelId,
+          config.manifestVersion,
+          (signal) =>
+            Effect.gen(function* () {
+              if (!(yield* isActive(signal))) return false;
+              const active = yield* providerPromise(
+                () => bounded((s) => resourceAccess(ref, s), signal),
+                signal,
+              );
+              if (typeof active !== "boolean")
+                return yield* Effect.fail(new HeimdallError("unavailable"));
+              if (!active) return false;
+              const user = yield* domainSync(() => encodeIdentity(actor.issuer, actor.subject));
+              return yield* providerPromise(
+                () =>
+                  bounded(
+                    (s) => model.checkResource(user, id, type, resourceId, permission, s),
+                    signal,
+                  ),
+                signal,
+              );
+            }),
+          signal,
+          parent,
+          { type: `resource_${type}`, id: resourceId },
+        );
+      };
+      const resource = (type: string, resourceId: string) => {
+        const can = (actor: Principal, permission: string, signal: AbortSignal) =>
+          checkResource(actor, type, resourceId, permission, signal);
+        const require = (actor: Principal, permission: string, signal: AbortSignal) =>
+          requireAllowed(can(actor, permission, signal));
+        return { can, require };
+      };
+      const roles = (actor: Principal, signal: AbortSignal) =>
+        Effect.gen(function* () {
+          const result: string[] = [];
+          yield* authentication.checkPermissionEffect(
+            actor,
+            id,
+            "roles.list",
+            config.openfga.modelId,
+            config.manifestVersion,
+            (operation, parent) =>
+              Effect.gen(function* () {
+                if (!(yield* isActive(operation))) return false;
+                const user = yield* domainSync(() => encodeIdentity(actor.issuer, actor.subject));
+                for (const role of Object.keys(artifact.roles).sort()) {
+                  const allowed = yield* authentication.checkPermissionEffect(
+                    actor,
+                    id,
+                    "role." + role,
+                    config.openfga.modelId,
+                    config.manifestVersion,
+                    (signal) =>
+                      Effect.gen(function* () {
+                        if (!(yield* isActive(signal))) return false;
+                        return yield* providerPromise(
+                          () => bounded((s) => model.checkRole(user, id, role, s), signal),
+                          signal,
+                        );
+                      }),
+                    operation,
+                    parent,
+                  );
+                  if (allowed) result.push(role);
+                }
+                if (managed && result.length && !(yield* isActive(operation))) result.length = 0;
+                return result.length > 0;
+              }),
+            signal,
+          );
+          return result;
+        });
+      const require = (actor: Principal, permission: string, signal: AbortSignal) =>
+        requireAllowed(can(actor, permission, signal));
+      const administration =
+        operations &&
+        workspace &&
+        managedMemberships(
+          id,
+          config,
+          manifest.ownerRole,
+          policyVersion,
+          operations,
+          { get: workspace },
+          authentication,
+          model,
+          gate,
+          authorizeImport,
+          manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
+          authorizeRetirement,
+        );
+      const setLifecycle = async (
+        actor: Principal,
+        action: "suspend" | "resume",
+        call: { signal: AbortSignal },
+      ) => {
+        if (!operations || !workspace || !(call?.signal instanceof AbortSignal))
+          throw new HeimdallError("invalid_argument");
+        const signal = AbortSignal.any([call.signal, AbortSignal.timeout(30_000)]);
+        checkCancellation(signal);
+        const observed: { workspace?: ManagedWorkspace | null } = {};
+        const allowed = await authentication.checkPermission(
+          actor,
+          id,
+          "workspace." + action,
+          config.openfga.modelId,
+          config.manifestVersion,
+          async (operation) => {
+            if (!authorizeLifecycle) return false;
+            observed.workspace = await workspace(id, operation);
+            return (
+              (await bounded((s) => authorizeLifecycle(actor, id, action, s), operation)) === true
+            );
+          },
+          signal,
+        );
+        if (!allowed) throw new HeimdallError("forbidden");
+        const record = observed.workspace;
+        if (!record) throw new HeimdallError("not_found");
+        if (
+          !["active", "suspended"].includes(record.lifecycle) ||
+          (action === "resume" && record.mutationBlocked)
+        )
+          throw new HeimdallError("conflict");
+        await operations.setWorkspaceLifecycle(
+          record,
+          action === "suspend" ? "suspended" : "active",
+          actor,
+          {
+            eventId: randomUUID(),
+            requestId: randomUUID(),
+            policyVersion,
+            recordedAt: Math.max(Date.now(), record.updatedAt),
+          },
+          signal,
+        );
+      };
+      const promise: Tenant = Object.freeze({
+        ...(administration
+          ? {
+              ...administration,
+              suspend: (actor: Principal, call: { signal: AbortSignal }) =>
+                setLifecycle(actor, "suspend", call),
+              resume: (actor: Principal, call: { signal: AbortSignal }) =>
+                setLifecycle(actor, "resume", call),
+            }
+          : {}),
+        roles: (actor: Principal, call: { signal: AbortSignal }) =>
+          runRequest(call, (signal) => roles(actor, signal)),
+        resource(type: string, resourceId: string): Resource {
+          const access = resource(type, resourceId);
+          return Object.freeze({
+            can: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+              runRequest(call, (signal) => access.can(actor, permission, signal)),
+            require: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+              runRequest(call, (signal) => access.require(actor, permission, signal)),
+          });
+        },
+        createResourceDiscovery(
+          type: string,
+          permission: string,
+          options: ResourceDiscoveryOptions,
+        ) {
+          const query = options?.queryKey;
+          if (
+            !resourceAccess ||
+            !knownResource(type, permission) ||
+            typeof options?.source?.scan !== "function" ||
+            typeof query !== "string" ||
+            !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(query)
+          )
+            throw new HeimdallError("invalid_argument");
+          const scan = options.source.scan.bind(options.source);
+          return workspaceDiscovery(
+            {
+              ...options,
+              source: {
+                async scan(input, call) {
+                  const page = await scan(input, call);
+                  if (!Array.isArray(page?.items) || page.items.length > input.limit)
+                    throw new HeimdallError("unavailable");
+                  return {
+                    exhausted: page.exhausted,
+                    items: page.items.map((item) => ({
+                      workspace: item?.resource,
+                      position: item?.position,
+                    })),
+                  };
+                },
+              },
+            },
+            {
+              productId: config.productId,
+              environment: config.environment,
+              modelId: config.openfga.modelId,
+              manifestVersion: config.manifestVersion,
+            },
+            authentication,
+            model,
+            undefined,
+            {
+              workspaceId: id,
+              scope: [id, type, permission, query, config.manifestVersion].join(":"),
+              before: async (user, signal) =>
+                (!managed || (await managed.allows(id, signal))) &&
+                model.checkMembership(user, id, signal),
+              check: (actor, resourceId, signal, parent) =>
+                Effect.runPromise(
+                  checkResource(actor, type, resourceId, permission, signal, parent),
+                ),
+            },
+          );
+        },
+        can: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+          runRequest(call, (signal) => can(actor, permission, signal)),
+        require: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+          runRequest(call, (signal) => require(actor, permission, signal)),
+      });
+      return { promise, can, require, roles, resource };
+    }
+    function createSessions(options: SessionOptions, caller: AbortSignal) {
+      return Effect.gen(function* () {
+        if (
+          !browser ||
+          !manifest.clients[config.clientKey]?.redirectUris.includes(options?.callbackUrl) ||
+          !options.zitadelAPIAudience
+        )
+          return yield* Effect.fail(new HeimdallError("invalid_argument"));
+        const operation = AbortSignal.any([caller, AbortSignal.timeout(5000)]);
+        const { callbackUrl, zitadelAPIAudience, ...sessionOptions } = options;
+        const clientSecret = yield* providerPromise(() => bounded(secret, operation), operation);
+        const login = yield* domainPromise(() =>
+          bounded(
+            (s) =>
+              createBrowserLoginHTTP(
+                {
+                  issuer: config.issuer,
+                  audience: config.audience,
+                  clientId: config.clientId,
+                  profile,
+                  productId: config.productId,
+                  environment: config.environment,
+                  returnToKey: "default",
+                  clientSecret,
+                  redirectUri: callbackUrl,
+                  zitadelAPIAudience,
+                },
+                browser.login,
+                s,
+              ),
+            operation,
+          ),
+        );
+        const { authenticateEffect, ...routes } = yield* domainSync(() =>
+          browserSession(
+            login,
+            authentication,
+            browser.sessions,
+            sessionOptions,
+            Date.now,
+            tenantSSOPolicy,
+          ),
+        );
+        return {
+          promise: Object.freeze({
+            ...routes,
+            authenticate: async (request: Request) =>
+              (await routes.authenticate(request)) as Principal,
+          }),
+          authenticate: (request: Request, signal: AbortSignal) =>
+            authenticateEffect(request, signal).pipe(Effect.map((actor) => actor as Principal)),
+        };
+      });
+    }
+    const verify = (raw: string, signal: AbortSignal) =>
+      authentication
+        .verifyEffect(raw, "bearer", signal)
+        .pipe(Effect.map((actor) => actor as Principal));
+    const promise: Heimdall = Object.freeze({
       ...(onboarding
         ? {
             onboarding,
@@ -444,309 +878,16 @@ export async function createHeimdall(
           managed,
         );
       },
-      tenant(id: string) {
-        if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(id))
-          throw new HeimdallError("invalid_argument");
-        const can: Tenant["can"] = async (actor, permission, options) => {
-          if (
-            !(options?.signal instanceof AbortSignal) ||
-            typeof permission !== "string" ||
-            !Object.hasOwn(artifact.permissions, permission)
-          )
-            throw new HeimdallError("invalid_argument");
-          return authentication.checkPermission(
-            actor,
-            id,
-            permission,
-            config.openfga.modelId,
-            config.manifestVersion,
-            async (signal) =>
-              (!managed || (await managed.allows(id, signal))) &&
-              model.check(encodeIdentity(actor.issuer, actor.subject), id, permission, signal),
-            options.signal,
-          );
-        };
-        const knownResource = (type: string, permission: string) =>
-          typeof type === "string" &&
-          artifact.resources &&
-          Object.hasOwn(artifact.resources, type) &&
-          typeof permission === "string" &&
-          Object.hasOwn(artifact.resources[type]!.permissions, permission);
-        const checkResource = (
-          actor: Principal,
-          type: string,
-          resourceId: string,
-          permission: string,
-          signal: AbortSignal,
-          parent?: string,
-        ) => {
-          if (
-            !resourceAccess ||
-            !knownResource(type, permission) ||
-            typeof resourceId !== "string" ||
-            !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(resourceId)
-          )
-            return Promise.reject(new HeimdallError("invalid_argument"));
-          const ref = Object.freeze({ workspaceId: id, type, id: resourceId });
-          return authentication.checkPermission(
-            actor,
-            id,
-            `${type}.${permission}`,
-            config.openfga.modelId,
-            config.manifestVersion,
-            async (signal) => {
-              if (managed && !(await managed.allows(id, signal))) return false;
-              const active = await resourceAccess(ref, signal);
-              if (typeof active !== "boolean") throw new HeimdallError("unavailable");
-              if (!active) return false;
-              return model.checkResource(
-                encodeIdentity(actor.issuer, actor.subject),
-                id,
-                type,
-                resourceId,
-                permission,
-                signal,
-              );
-            },
-            signal,
-            parent,
-            { type: `resource_${type}`, id: resourceId },
-          );
-        };
-        const administration =
-          operations &&
-          workspace &&
-          managedMemberships(
-            id,
-            config,
-            manifest.ownerRole,
-            policyVersion,
-            operations,
-            { get: workspace },
-            authentication,
-            model,
-            gate,
-            authorizeImport,
-            manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
-            authorizeRetirement,
-          );
-        const setLifecycle = async (
-          actor: Principal,
-          action: "suspend" | "resume",
-          call: { signal: AbortSignal },
-        ) => {
-          if (!operations || !workspace || !(call?.signal instanceof AbortSignal))
-            throw new HeimdallError("invalid_argument");
-          const signal = AbortSignal.any([call.signal, AbortSignal.timeout(30_000)]);
-          checkCancellation(signal);
-          const observed: { workspace?: ManagedWorkspace | null } = {};
-          const allowed = await authentication.checkPermission(
-            actor,
-            id,
-            "workspace." + action,
-            config.openfga.modelId,
-            config.manifestVersion,
-            async (operation) => {
-              if (!authorizeLifecycle) return false;
-              observed.workspace = await workspace(id, operation);
-              return (
-                (await bounded((s) => authorizeLifecycle(actor, id, action, s), operation)) === true
-              );
-            },
-            signal,
-          );
-          if (!allowed) throw new HeimdallError("forbidden");
-          const record = observed.workspace;
-          if (!record) throw new HeimdallError("not_found");
-          if (
-            !["active", "suspended"].includes(record.lifecycle) ||
-            (action === "resume" && record.mutationBlocked)
-          )
-            throw new HeimdallError("conflict");
-          await operations.setWorkspaceLifecycle(
-            record,
-            action === "suspend" ? "suspended" : "active",
-            actor,
-            {
-              eventId: randomUUID(),
-              requestId: randomUUID(),
-              policyVersion,
-              recordedAt: Math.max(Date.now(), record.updatedAt),
-            },
-            signal,
-          );
-        };
-        return Object.freeze({
-          ...(administration
-            ? {
-                ...administration,
-                suspend: (actor: Principal, call: { signal: AbortSignal }) =>
-                  setLifecycle(actor, "suspend", call),
-                resume: (actor: Principal, call: { signal: AbortSignal }) =>
-                  setLifecycle(actor, "resume", call),
-              }
-            : {}),
-          async roles(actor: Principal, options: { signal: AbortSignal }) {
-            if (!(options?.signal instanceof AbortSignal))
-              throw new HeimdallError("invalid_argument");
-            const result: string[] = [];
-            await authentication.checkPermission(
-              actor,
-              id,
-              "roles.list",
-              config.openfga.modelId,
-              config.manifestVersion,
-              async (operation, parent) => {
-                if (managed && !(await managed.allows(id, operation))) return false;
-                const user = encodeIdentity(actor.issuer, actor.subject);
-                for (const role of Object.keys(artifact.roles).sort()) {
-                  const allowed = await authentication.checkPermission(
-                    actor,
-                    id,
-                    "role." + role,
-                    config.openfga.modelId,
-                    config.manifestVersion,
-                    async (signal) =>
-                      (!managed || (await managed.allows(id, signal))) &&
-                      model.checkRole(user, id, role, signal),
-                    operation,
-                    parent,
-                  );
-                  if (allowed) result.push(role);
-                }
-                if (managed && result.length && !(await managed.allows(id, operation)))
-                  result.length = 0;
-                return result.length > 0;
-              },
-              options.signal,
-            );
-            return result;
-          },
-          resource(type: string, resourceId: string): Resource {
-            const can: Resource["can"] = (actor, permission, call) => {
-              if (!(call?.signal instanceof AbortSignal))
-                return Promise.reject(new HeimdallError("invalid_argument"));
-              return checkResource(actor, type, resourceId, permission, call.signal);
-            };
-            return Object.freeze({
-              can,
-              async require(actor: Principal, permission: string, call: { signal: AbortSignal }) {
-                if (!(await can(actor, permission, call))) throw new HeimdallError("forbidden");
-              },
-            });
-          },
-          createResourceDiscovery(
-            type: string,
-            permission: string,
-            options: ResourceDiscoveryOptions,
-          ) {
-            const query = options?.queryKey;
-            if (
-              !resourceAccess ||
-              !knownResource(type, permission) ||
-              typeof options?.source?.scan !== "function" ||
-              typeof query !== "string" ||
-              !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(query)
-            )
-              throw new HeimdallError("invalid_argument");
-            const scan = options.source.scan.bind(options.source);
-            return workspaceDiscovery(
-              {
-                ...options,
-                source: {
-                  async scan(input, call) {
-                    const page = await scan(input, call);
-                    if (!Array.isArray(page?.items) || page.items.length > input.limit)
-                      throw new HeimdallError("unavailable");
-                    return {
-                      exhausted: page.exhausted,
-                      items: page.items.map((item) => ({
-                        workspace: item?.resource,
-                        position: item?.position,
-                      })),
-                    };
-                  },
-                },
-              },
-              {
-                productId: config.productId,
-                environment: config.environment,
-                modelId: config.openfga.modelId,
-                manifestVersion: config.manifestVersion,
-              },
-              authentication,
-              model,
-              undefined,
-              {
-                workspaceId: id,
-                scope: [id, type, permission, query, config.manifestVersion].join(":"),
-                before: async (user, signal) =>
-                  (!managed || (await managed.allows(id, signal))) &&
-                  model.checkMembership(user, id, signal),
-                check: (actor, resourceId, signal, parent) =>
-                  checkResource(actor, type, resourceId, permission, signal, parent),
-              },
-            );
-          },
-          can,
-          async require(actor: Principal, permission: string, options: { signal: AbortSignal }) {
-            if (!(await can(actor, permission, options))) throw new HeimdallError("forbidden");
-          },
-        });
-      },
-      async createSessions(options: SessionOptions, request: { signal: AbortSignal }) {
-        if (
-          !browser ||
-          !(request?.signal instanceof AbortSignal) ||
-          !manifest.clients[config.clientKey]?.redirectUris.includes(options?.callbackUrl) ||
-          !options.zitadelAPIAudience
-        )
-          throw new HeimdallError("invalid_argument");
-        const operation = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
-        const { callbackUrl, zitadelAPIAudience, ...sessionOptions } = options;
-        const clientSecret = await bounded(secret, operation).catch((error: unknown) => {
-          checkCancellation(operation);
-          throw known(error);
-        });
-        const login = await createBrowserLoginHTTP(
-          {
-            issuer: config.issuer,
-            audience: config.audience,
-            clientId: config.clientId,
-            profile,
-            productId: config.productId,
-            environment: config.environment,
-            returnToKey: "default",
-            clientSecret,
-            redirectUri: callbackUrl,
-            zitadelAPIAudience,
-          },
-          browser.login,
-          operation,
-        );
-        const sessions = browserSession(
-          login,
-          authentication,
-          browser.sessions,
-          sessionOptions,
-          Date.now,
-          tenantSSOPolicy,
-        );
-        return Object.freeze({
-          ...sessions,
-          authenticate: async (request: Request) =>
-            (await sessions.authenticate(request)) as Principal,
-        });
-      },
+      tenant: (id: string) => tenant(id).promise,
+      createSessions: (options: SessionOptions, call: { signal: AbortSignal }) =>
+        runRequest(call, (signal) =>
+          createSessions(options, signal).pipe(Effect.map(({ promise }) => promise)),
+        ),
       tokens: Object.freeze({
-        verify: async (raw: string, call: { signal: AbortSignal }) => {
-          if (!(call?.signal instanceof AbortSignal)) throw new HeimdallError("invalid_argument");
-          return (await authentication.verify(raw, "bearer", call.signal)) as Principal;
-        },
+        verify: (raw: string, call: { signal: AbortSignal }) =>
+          runRequest(call, (signal) => verify(raw, signal)),
       }),
     });
-  } catch (error) {
-    checkCancellation(signal);
-    throw known(error);
-  }
+    return { promise, tenant, verify, createSessions };
+  });
 }
