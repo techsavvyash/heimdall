@@ -4,7 +4,7 @@
 }
 
 :8080 {
-	@debug path /debug /debug/*
+	@debug path /debug /debug/* /api/debug /api/debug/*
 	@login path /ui/v2/login /ui/v2/login/*
 	route {
 		respond /healthz 200
