@@ -22,6 +22,7 @@ async function identity(
   const current = await engine.verifyExecution(scope, evidence, signal);
   const result: ExecutionIdentity = {
     actor: a.actor,
+    executionId: evidence.executionId,
     authority: current.authority,
     ...(current.initiator ? { initiator: current.initiator } : {}),
     expiresAt: Math.min(current.expiresAt, a.expiresAt),

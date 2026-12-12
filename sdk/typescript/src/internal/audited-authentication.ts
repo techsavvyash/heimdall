@@ -40,9 +40,11 @@ type BoundResolver = (
   principal: Principal;
   check: Parameters<IdentityVerifier["bindSession"]>[1];
   enterprise?: EnterpriseEvidence;
+  authenticatedAt?: number;
 }>;
 type BusinessTarget = Readonly<{ permission: string; resourceType?: string; resourceId?: string }>;
 export type ExecutionIdentity = Readonly<{
+  executionId?: string;
   actor: Person;
   authority: Person;
   initiator?: Person;
@@ -80,6 +82,7 @@ export class AuditedAuthentication {
   private readonly verifier: IdentityVerifier;
   private resolveBinding?: BoundResolver;
   private clients?: ClientRegistry;
+  private readonly authTimes = new WeakMap<Principal, number>();
   private readonly tasks = new WeakMap<Principal, ExecutionIdentity>();
   private readonly productId: string;
   private readonly environment: string;
@@ -193,7 +196,7 @@ export class AuditedAuthentication {
     signal: AbortSignal,
   ) {
     if (!this.resolveBinding) throw new HeimdallError("unauthenticated");
-    const { principal, check, enterprise } = await this.resolveBinding(
+    const { principal, check, enterprise, authenticatedAt } = await this.resolveBinding(
       raw,
       clientId,
       activity,
@@ -206,14 +209,66 @@ export class AuditedAuthentication {
       throw new HeimdallError("unauthenticated");
     const copy = this.verifier.bindSession(principal, check);
     if (enterprise) this.enterprise.set(copy, Object.freeze({ ...enterprise }));
+    if (authenticatedAt) this.authTimes.set(copy, authenticatedAt);
     return copy;
   }
   sessionPrincipal<P extends Principal>(actor: P, evidence: EnterpriseEvidence): P {
     const copy = this.verifier.sessionPrincipal(actor);
     this.enterprise.set(copy, evidence);
+    const time = this.authTimes.get(actor);
+    if (time) this.authTimes.set(copy, time);
     return copy;
   }
 
+  // Called only inside a fresh, audited composite decision. The user cannot
+  // provide the client, the execution mode, or the verified authentication time.
+  verifiedActors(principal: Principal) {
+    if (!this.owns(principal) || principal.kind === "machine")
+      throw new HeimdallError("unauthenticated");
+    const task = this.tasks.get(principal);
+    const actor = { kind: principal.kind, issuer: principal.issuer, subject: principal.subject };
+    if (task) {
+      if (!task.executionId) throw new HeimdallError("unauthenticated");
+      return {
+        identity: {
+          actor: task.actor,
+          authority: task.authority,
+          mode: task.audit.mode,
+          executionId: task.executionId,
+          ...(task.initiator ? { initiator: task.initiator } : {}),
+        },
+      };
+    }
+    const authenticatedAt = this.authTimes.get(principal);
+    return {
+      identity: { actor, authority: actor, mode: "independent" as const },
+      ...(authenticatedAt ? { authenticatedAt } : {}),
+    };
+  }
+  // A guard prerequisite is an internal part of the one verified instruction.
+  // It is always checked against the executor's own rights and client limit.
+  async admitTarget(
+    principal: Principal,
+    target: BusinessTarget,
+    signal: AbortSignal,
+    guardPrerequisite = false,
+  ) {
+    if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
+    const task = this.tasks.get(principal);
+    if (
+      this.clients &&
+      (!principal.clientId ||
+        !this.clients.rule(
+          principal.clientId,
+          target.permission,
+          target.resourceType,
+          task ? undefined : principal.grantedScopes,
+        ))
+    )
+      return false;
+    if (!task || (guardPrerequisite && task.audit.mode === "instructed")) return true;
+    return bounded((s) => task.allows(target, s), signal);
+  }
   async verifyEnterpriseProviderTest(
     actor: Principal,
     tenantId: string,

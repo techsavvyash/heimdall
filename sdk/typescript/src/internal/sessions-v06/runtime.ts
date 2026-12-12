@@ -295,6 +295,11 @@ export class SessionRuntime {
     const checked = await this.#check(scope, input, signal, family.revision, live.expiresAt);
     return {
       family: checked,
+      // Sign-in verified the ID token auth_time against this exact session's
+      // verifiedAt at second precision. Refresh preserves the original proof.
+      ...(this.#options.checkSession && stored.providerVerifiedAt && family.kind === "human"
+        ? { authenticatedAt: Math.floor(stored.providerVerifiedAt / 1000) * 1000 }
+        : {}),
       live,
       enterpriseEvidence: stored.enterpriseEvidence,
     };

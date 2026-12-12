@@ -284,7 +284,13 @@ func (r *Runtime) Use(ctx context.Context, clientID string, input Use) (Used, er
 	if err != nil {
 		return Used{}, err
 	}
-	return Used{Family: checked, Live: live, EnterpriseEvidence: evidence}, nil
+	// Sign-in matched auth_time at second precision. The sealed origin is
+	// preserved across refresh, so a new access token cannot reset the age.
+	var at int64
+	if kind == binding.HumanEvidence && r.options.CheckSession != nil {
+		at = tokens.ProviderVerifiedAt / 1000 * 1000
+	}
+	return Used{Family: checked, Live: live, EnterpriseEvidence: evidence, AuthenticatedAt: at}, nil
 }
 
 func (r *Runtime) Check(ctx context.Context, clientID string, input Use) (binding.Family, error) {

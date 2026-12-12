@@ -96,6 +96,7 @@ type Use struct {
 }
 
 type Used struct {
+	AuthenticatedAt    int64
 	Family             binding.Family
 	Live               LiveAccess
 	EnterpriseEvidence *contract.EnterpriseEvidence

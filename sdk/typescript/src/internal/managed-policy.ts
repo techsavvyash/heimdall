@@ -161,7 +161,7 @@ function captureSubjects(input: Subjects, issuer: string) {
   };
 }
 
-function captureAttributes(attributes: Readonly<Record<string, unknown>> | undefined) {
+export function captureAttributes(attributes: Readonly<Record<string, unknown>> | undefined) {
   if (attributes === undefined) return {};
   return Object.fromEntries(
     Object.entries(record(attributes)).map(([key, value]) => [

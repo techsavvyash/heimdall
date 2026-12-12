@@ -1,3 +1,27 @@
+export type { ResourceConditions } from "./internal/managed-resource-access.js";
+export type { ResourcePolicyOptions } from "./internal/resource-policy.js";
+export type {
+  ResourceManagementOptions,
+  ResourceInitializeInput,
+  ResourceRetireInput,
+  ResourceGrantInput,
+  ResourceRevokeInput,
+  ResourceRecoveryInput,
+  ResourceMutationStatus,
+} from "./resource-administration.js";
+export type {
+  GuardActor,
+  GuardIdentity,
+  GuardScope,
+  GuardEffect,
+  GuardResource,
+  GuardCheck,
+  GuardEvidence,
+  GuardedOperation,
+  GuardResolution,
+  GuardRequest,
+  Operation,
+} from "./guard.js";
 export type { RolePolicy, WorkspaceRolePolicyOptions } from "./internal/role-policy.js";
 export type { PermissionDecision } from "./internal/permission-snapshot.js";
 export type { AuthorityOptions } from "./internal/execution/authority.js";

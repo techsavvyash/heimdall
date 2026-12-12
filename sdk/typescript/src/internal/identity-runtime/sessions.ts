@@ -110,7 +110,11 @@ export function configureSessions(
   });
   auth.enableBoundSessions(async (handle, clientId, activity, signal) => {
     if (!secretBytes(handle) || !endpoints.has(clientId)) return denied();
-    const { live, family, enterpriseEvidence } = await runtime.use(clientId, { handle }, signal);
+    const { live, family, enterpriseEvidence, authenticatedAt } = await runtime.use(
+      clientId,
+      { handle },
+      signal,
+    );
     const principal = live.principal;
     if (
       !principal ||
@@ -122,6 +126,7 @@ export function configureSessions(
     return {
       principal,
       ...(enterpriseEvidence ? { enterprise: enterpriseEvidence } : {}),
+      ...(authenticatedAt ? { authenticatedAt } : {}),
       async check(workspaceId, authorized, operation) {
         const use = { handle, ...(workspaceId === null ? {} : { workspaceId }) };
         // Never renew idle clocks for background work, failures or attempts.
