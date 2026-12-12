@@ -296,3 +296,20 @@ func (p *Postgres) Finish(ctx context.Context, scope Scope, operation Operation,
 	}
 	return receipt, nil
 }
+
+// CheckReadiness verifies the independent role policy schema and gate guard.
+func (p *Postgres) CheckReadiness(ctx context.Context) error {
+	if ctx == nil {
+		return contract.ErrInvalidArgument
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var ready bool
+	if err := p.db.QueryRowContext(ctx, "SELECT "+readiness).Scan(&ready); err != nil {
+		return dbFailure(ctx, err)
+	}
+	if !ready {
+		return contract.ErrUnavailable
+	}
+	return nil
+}
