@@ -1,3 +1,4 @@
+import { awaitCreatedHuman } from "./provisioning.mjs";
 import assert from "node:assert/strict";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 
@@ -130,6 +131,12 @@ export async function createFixture({ issuer, adminToken, loginToken }) {
       },
     });
     assert(id, "Expected a human subject");
+    await awaitCreatedHuman(async () => {
+      const response = await send(sameIssuer(`/v2/users/${id}`), {
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      return { status: response.status, body: await responseJSON(response) };
+    });
     return { id, password };
   }
 

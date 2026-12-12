@@ -1,3 +1,4 @@
+import { awaitCreatedHuman } from "../issuer/provisioning.mjs";
 import { coordinateSCIMDisable, verifyReferenceProduct } from "./reference-products.mjs";
 import assert from "node:assert/strict";
 import { verifyMixedSDKBuilds } from "./mixed-sdk-rollout.mjs";
@@ -419,6 +420,7 @@ try {
     },
   });
   assert(user.id);
+  await awaitCreatedHuman(() => req("GET", `/v2/users/${user.id}`));
   const clients = [];
   for (const product of ["ledger", "support"]) {
     const redirectUri = railwayReference
@@ -633,6 +635,7 @@ try {
     sessions.push(result.sessionId);
     return result;
   }
+  if (!scimBrowser) await awaitCreatedHuman(() => req("GET", `/v2/users/${otherUser.id}`));
   let otherSession = await createOtherSession(otherUser.id);
   const tokens = [];
   const statusCases = [];
