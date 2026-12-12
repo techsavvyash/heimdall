@@ -106,7 +106,7 @@ function makeOptions(s, legacy) {
         return subject === s.directoryAgent ? "agent" : "human";
       },
       zitadel: {
-        displayNamePermission: "members.manage",
+        displayNamePermission: s.directoryDisplayPermission ?? "members.manage",
         token: async () => {
           if (settings.enrichmentDown) fail();
           return s.adminToken;

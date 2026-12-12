@@ -27,7 +27,7 @@ type options struct {
 	Clients                                                                                               []h.SignInClient
 	ClientSecret, OpenFGAKey, LoginToken, AdminToken, ZitadelAPIAudience, Operator, FederationCallbackURI string
 	Key, CursorKey                                                                                        []byte
-	DirectoryAgent                                                                                        string
+	DirectoryAgent, DirectoryDisplayPermission                                                            string
 	IdentityFreshnessMS                                                                                   int64
 	FlowLifetimeMS                                                                                        int64
 	Registration                                                                                          *h.SignInRegistration
@@ -104,6 +104,10 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 	if q.Op == "ready" {
 		return record{"ready": true}, storage.Ready(ctx)
 	}
+	displayPermission := s.DirectoryDisplayPermission
+	if displayPermission == "" {
+		displayPermission = "members.manage"
+	}
 	opt := h.Options{
 		Storage: storage, PolicyVersion: "identity-v1", IdentityFreshnessMs: &s.IdentityFreshnessMS,
 		Credentials: h.Credentials{
@@ -123,7 +127,7 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 				}
 				return "human", nil
 			},
-			Zitadel: &h.ZitadelMemberDirectoryOptions{DisplayNamePermission: "members.manage", Token: func(ctx context.Context, _ h.MembershipDirectoryScope) (string, error) {
+			Zitadel: &h.ZitadelMemberDirectoryOptions{DisplayNamePermission: displayPermission, Token: func(ctx context.Context, _ h.MembershipDirectoryScope) (string, error) {
 				if settings(ctx).EnrichmentDown {
 					return "", h.ErrUnavailable
 				}

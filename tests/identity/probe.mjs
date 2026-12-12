@@ -6,6 +6,8 @@ import { activate, withIdentityLab, openPair, login, clients, matrix } from "./l
 import { admissions } from "./admissions.mjs";
 import { timeouts } from "./timeout.mjs";
 import { cutoffs } from "./cutoffs.mjs";
+import { evidence } from "../acceptance/evidence.mjs";
+import { identityObserver } from "./evidence.mjs";
 
 async function audit({ sql, users, options }) {
   const { rows } = await sql.query(`SELECT e.event,d.event_id AS queued FROM heimdall.audit_events e
@@ -82,6 +84,8 @@ async function upstreamCutoff(lab, a, b) {
 }
 
 const processMode = process.argv[2] === "--process";
+const evidencePath = !processMode && process.env.HEIMDALL_HUMAN_EVIDENCE;
+const observations = evidencePath ? evidence() : undefined;
 const identityProof = { pairs: [], profiles: clients, checks: 0 };
 let stage = "setup";
 const report = (mark) => {
@@ -96,39 +100,47 @@ try {
       await activate(lab);
       report("identity");
       for (const pair of matrix) {
-        await openPair(lab, pair, async (a, b) => {
-          await a.call("verify", { raw: lab.raw }, "unauthenticated");
-          await upstreamCutoff(lab, a, b);
-          for (const profile of clients) {
-            const { credential, finish } = await login(lab, a, b, { profile });
-            await b.call("advance", finish, "unauthenticated");
-            await b.call("authenticate", { actor: "operator", credential });
-            const page = await b.call("list", {
-              actor: "operator",
-              target: lab.users.operator.id,
-              page: { limit: 100 },
-            });
-            assert(page.sessions.some((s) => s.sessionId === credential.sessionId));
-            const refreshed = await a.call("refresh", { credential });
-            assert(refreshed.sessionId === credential.sessionId);
-            await b.call("authenticate", { actor: "operator", credential: refreshed });
-            const rev = await b.call("revoke", {
-              actor: "operator",
-              target: credential.sessionId,
-              key: randomUUID(),
-            });
-            assert.equal(rev.status, "confirmed");
-            await a.call("authenticate", { actor: "old", credential }, "unauthenticated");
-            await a.call("refresh", { credential }, "unauthenticated");
-          }
-          report("admissions");
-          const subjects = await admissions(lab, a, b);
-          report("timeouts");
-          const cli = await timeouts(lab, a, b, subjects);
-          report("cutoffs");
-          await cutoffs(lab, a, b, { ...subjects, cli });
-          report("identity");
-        });
+        await openPair(
+          lab,
+          pair,
+          async (a, b) => {
+            const record = identityObserver(observations, lab, a, b);
+            await a.call("verify", { raw: lab.raw }, "unauthenticated");
+            await upstreamCutoff(lab, a, b);
+            for (const profile of clients) {
+              const { credential, finish } = await login(lab, a, b, { profile });
+              await b.call("advance", finish, "unauthenticated");
+              await b.call("authenticate", { actor: "operator", credential });
+              const page = await b.call("list", {
+                actor: "operator",
+                target: lab.users.operator.id,
+                page: { limit: 100 },
+              });
+              assert(page.sessions.some((s) => s.sessionId === credential.sessionId));
+              const refreshed = await a.call("refresh", { credential });
+              assert(refreshed.sessionId === credential.sessionId);
+              await b.call("authenticate", { actor: "operator", credential: refreshed });
+              const rev = await b.call("revoke", {
+                actor: "operator",
+                target: credential.sessionId,
+                key: randomUUID(),
+              });
+              assert.equal(rev.status, "confirmed");
+              await a.call("authenticate", { actor: "old", credential }, "unauthenticated");
+              await a.call("refresh", { credential }, "unauthenticated");
+            }
+            report("admissions");
+            const subjects = await admissions(lab, a, b, record);
+            report("timeouts");
+            const cli = await timeouts(lab, a, b, subjects);
+            report("cutoffs");
+            await cutoffs(lab, a, b, { ...subjects, cli });
+            report("identity");
+          },
+          observations
+            ? { ...lab.options, directoryDisplayPermission: "invoice.approve" }
+            : lab.options,
+        );
         identityProof.pairs.push(pair.join("-"));
       }
       report("audit");
