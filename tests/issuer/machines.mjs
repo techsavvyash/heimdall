@@ -5,10 +5,7 @@ import { audienceScope, expectOAuthFailure } from "./provider.mjs";
 
 const b64json = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
-export async function probeMachines(
-  { api, grant, introspect, organizationId, project, unrelated, verifiedJWT },
-  issuer,
-) {
+export function machineCredentials({ api, grant, organizationId, project }, issuer) {
   async function machine(name) {
     const { id } = await api("POST", "/v2/users/new", {
       organizationId,
@@ -29,7 +26,10 @@ export async function probeMachines(
     return { subject, keyId, privateKey };
   }
 
-  function signedAssertion(key, { subject = key.subject, kid = key.keyId } = {}) {
+  function signedAssertion(
+    key,
+    { subject = key.subject, kid = key.keyId, jti = randomUUID() } = {},
+  ) {
     const now = Math.floor(Date.now() / 1000);
     const header = b64json({ alg: "RS256", typ: "JWT", kid });
     const payload = b64json({
@@ -38,7 +38,7 @@ export async function probeMachines(
       aud: [issuer],
       iat: now,
       exp: now + 60,
-      jti: randomUUID(),
+      jti,
     });
     const input = `${header}.${payload}`;
     return `${input}.${sign("RSA-SHA256", Buffer.from(input), key.privateKey).toString("base64url")}`;
@@ -51,6 +51,14 @@ export async function probeMachines(
       scope: `openid ${audienceScope(project)}`,
     });
 
+  const deleteKey = ({ subject, keyId }) => api("DELETE", `/v2/users/${subject}/keys/${keyId}`);
+
+  return { machine, addKey, signedAssertion, mint, deleteKey };
+}
+
+export async function probeMachines(fixture, issuer) {
+  const { api, introspect, project, unrelated, verifiedJWT } = fixture;
+  const { machine, addKey, signedAssertion, mint, deleteKey } = machineCredentials(fixture, issuer);
   const primary = await machine("primary-machine");
   const sibling = await machine("sibling-machine");
   assert(primary !== sibling, "Expected independent machine subjects");
@@ -99,7 +107,7 @@ export async function probeMachines(
   const replay = await activeToken(keyA, assertion);
   assert(first.token !== replay.token, "Expected a new access token for the repeated assertion");
 
-  await api("DELETE", `/v2/users/${primary}/keys/${keyA.keyId}`);
+  await deleteKey(keyA);
   let removedKeyGrant = await mint(signedAssertion(keyA));
   const firstGrantAfterKeyRemoval = removedKeyGrant.status;
   const primaryTokens = [first.token, second.token, replay.token];

@@ -164,9 +164,8 @@ export async function createFixture({ issuer, adminToken, loginToken }) {
     return new URL(response.headers.get("location"), issuer);
   }
 
-  async function authorize(client, session) {
+  async function authorize(client, session, nonce = randomUUID()) {
     const verifier = randomBytes(32).toString("base64url");
-    const nonce = randomUUID();
     const state = randomUUID();
     const query = new URLSearchParams({
       client_id: client.clientId,
