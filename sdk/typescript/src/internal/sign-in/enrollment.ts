@@ -239,6 +239,7 @@ export async function evaluateEnrollment(
         ...result,
         kind: enrollment.kind,
         invitationId: invite.invitationId,
+        validUntil: invite.expiresAt,
         roles: [...invite.roles].sort(),
         idempotencyKey: key(invite.invitationId),
       };
@@ -252,6 +253,7 @@ export async function evaluateEnrollment(
         ...result,
         kind: enrollment.kind,
         ruleId: match.ruleId,
+        validUntil: match.verifiedUntil,
         roles: [match.role],
         idempotencyKey: key(match.ruleId),
       };
@@ -274,13 +276,19 @@ export async function evaluateEnrollment(
       )
         throw deny();
       if (scope.intent !== "enroll") return;
+      if (!id(directory.activationId)) throw deny();
+      const externalIdDigest = digest(directory.externalId);
       return {
         ...result,
         kind: enrollment.kind,
         organizationId,
         ruleId,
         roles: mappedRoles,
-        idempotencyKey: key(ruleId),
+        activationId: directory.activationId,
+        externalIdDigest,
+        idempotencyKey: key(
+          [organizationId, ruleId, directory.activationId, externalIdDigest].join("\0"),
+        ),
       };
     }
   }

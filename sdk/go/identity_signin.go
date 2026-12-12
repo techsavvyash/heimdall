@@ -3,6 +3,7 @@ package heimdall
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -47,7 +48,39 @@ func (s *SignIn) Advance(ctx context.Context, input SignInAdvance) (SignInResult
 	return s.b.flow.Advance(ctx, input)
 }
 
+func enrollmentDeadline(in signin.Completion) int64 {
+	end := min(in.FlowExpiresAt, in.Evidence.ExpiresAt)
+	if grant := in.Admission; grant != nil && (grant.Kind == "verified-domain" || grant.Kind == "invitation-only") {
+		end = min(end, grant.ValidUntil)
+	}
+	return end
+}
+func (b *boundIdentity) currentGrant(ctx context.Context, in signin.Completion) (bool, error) {
+	if grant := in.Admission; grant != nil && grant.Kind == "scim-only" {
+		entry, err := b.readDirectory(ctx, in.Scope, grant.OrganizationID, in.Evidence.Subject)
+		if err != nil {
+			return false, err
+		}
+		digest := sha256.Sum256([]byte(entry.ExternalID))
+		if entry.State != "active" || entry.OrganizationID != grant.OrganizationID || entry.Issuer != in.Evidence.Issuer || entry.Subject != in.Evidence.Subject || entry.ActivationID != grant.ActivationID || entry.ExternalID == "" || hex.EncodeToString(digest[:]) != grant.ExternalIDDigest {
+			return false, nil
+		}
+	}
+	policy, err := b.policy(ctx, in.Scope)
+	if err != nil {
+		return false, err
+	}
+	_, stamp, err := signin.NormalizePolicy(policy, in.Scope.WorkspaceID)
+	if err != nil {
+		return false, err
+	}
+	return stamp == in.PolicyStamp && time.Now().UnixMilli() < enrollmentDeadline(in), nil
+}
+
 func (b *boundIdentity) claim(ctx context.Context, in signin.Completion, recipient Identity) (*Identity, error) {
+	if time.Now().UnixMilli() >= enrollmentDeadline(in) {
+		return nil, ErrForbidden
+	}
 	grant := in.Admission
 	if grant == nil || grant.Kind == "public" {
 		return nil, nil
@@ -68,15 +101,9 @@ func (b *boundIdentity) claim(ctx context.Context, in signin.Completion, recipie
 	if _, err := contract.EncodeIdentity(sponsor.Issuer, sponsor.Subject); err != nil {
 		return nil, err
 	}
-	policy, err := b.policy(ctx, in.Scope)
-	if err != nil {
+	if ok, err := b.currentGrant(ctx, in); err != nil {
 		return nil, err
-	}
-	_, stamp, err := signin.NormalizePolicy(policy, in.Scope.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if stamp != in.PolicyStamp || policy.Revision != grant.PolicyRevision || policy.Enrollment.Kind != grant.Kind {
+	} else if !ok {
 		return nil, ErrForbidden
 	}
 	return sponsor, nil
@@ -115,7 +142,10 @@ func (b *boundIdentity) complete(ctx context.Context, in signin.Completion) (res
 	}
 	if sponsor != nil {
 		grant := in.Admission
-		status, err := b.client.Tenant(grant.WorkspaceID).Memberships().AcceptInvitation(ctx, actor, *sponsor, MembershipRolesInput{
+		members := b.client.Tenant(grant.WorkspaceID).Memberships()
+		members.validUntil = enrollmentDeadline(in)
+		members.eligibility = func(ctx context.Context) (bool, error) { return b.currentGrant(ctx, in) }
+		status, err := members.AcceptInvitation(ctx, actor, *sponsor, MembershipRolesInput{
 			MembershipInput: MembershipInput{Target: recipient, IdempotencyKey: grant.IdempotencyKey}, Roles: slices.Clone(grant.Roles),
 		})
 		if err != nil {

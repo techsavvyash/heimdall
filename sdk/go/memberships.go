@@ -47,6 +47,9 @@ type MembershipStatus struct {
 
 type Memberships struct {
 	tenant *Tenant
+	// Only internal enrollment supplies a further restriction on the managed invitation grant.
+	eligibility func(context.Context) (bool, error)
+	validUntil  int64
 }
 
 type membershipRuntime struct {
@@ -248,6 +251,9 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 			return false, err
 		}
 		if existing != nil && existing.State != "pending" {
+			if m.eligibility != nil {
+				return m.eligibility(operation)
+			}
 			return true, nil
 		}
 		workspace, err := port.workspace(operation, workspaceID)
@@ -290,6 +296,9 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 		} else {
 			apply, err = port.model.PlanMembership(operation, port.ownerRole, plan, expected)
 		}
+		if err == nil && m.eligibility != nil {
+			return m.eligibility(operation)
+		}
 		return err == nil, err
 	}
 	var allowed bool
@@ -308,6 +317,9 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 	}
 	if authorizeOnly {
 		return empty, nil
+	}
+	if m.eligibility != nil && time.Now().UnixMilli() >= m.validUntil {
+		return empty, ErrForbidden
 	}
 	op := existing
 	requestID := onboardingID()

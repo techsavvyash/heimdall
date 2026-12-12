@@ -100,10 +100,14 @@ type Invitation struct {
 }
 
 type DirectoryObservation struct {
+	// ActivationID identifies the approved directory activation used for enrollment.
+	ActivationID                                       string
 	Issuer, OrganizationID, Subject, State, ExternalID string
 }
 
 type Admission struct {
+	ActivationID, ExternalIDDigest                                                          string
+	ValidUntil                                                                              int64
 	Kind, WorkspaceID, IdempotencyKey, PolicyRevision, InvitationID, RuleID, OrganizationID string
 	Roles                                                                                   []string
 }
@@ -124,6 +128,7 @@ type ObservedAccess struct {
 }
 
 type Completion struct {
+	FlowExpiresAt             int64
 	PolicyStamp               string
 	Scope                     PolicyScope
 	Flow                      string

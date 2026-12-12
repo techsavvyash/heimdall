@@ -557,6 +557,7 @@ export class SignIn<T> {
       {
         scope,
         policyStamp: state.policyStamp,
+        flowExpiresAt: turn.expiresAt,
         flow: state.flow,
         evidence: {
           issuer,

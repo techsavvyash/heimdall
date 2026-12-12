@@ -50,6 +50,7 @@
     { "name": "scim", "mode": "scim-only", "outcome": "eligible", "roles": ["viewer"] },
     { "name": "scim-other-organization", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
     { "name": "scim-inactive", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
+    { "name": "scim-missing-activation", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
     { "name": "scim-unmapped", "mode": "scim-only", "outcome": "forbidden", "roles": [] }
   ],
   "passwordEmail": [

@@ -79,6 +79,8 @@ export type DirectoryObservation = Readonly<{
   subject: string;
   state: "active" | "inactive" | "initial" | "missing";
   externalId?: string;
+  /** Opaque source revision for this approved activation. Required for enrollment. */
+  activationId?: string;
 }>;
 type Grant = {
   workspaceId: string;
@@ -88,9 +90,17 @@ type Grant = {
 };
 export type Admission =
   | Readonly<{ kind: "public" }>
-  | Readonly<Grant & { kind: "invitation-only"; invitationId: string }>
-  | Readonly<Grant & { kind: "verified-domain"; ruleId: string }>
-  | Readonly<Grant & { kind: "scim-only"; ruleId: string; organizationId: string }>;
+  | Readonly<Grant & { kind: "invitation-only"; invitationId: string; validUntil: number }>
+  | Readonly<Grant & { kind: "verified-domain"; ruleId: string; validUntil: number }>
+  | Readonly<
+      Grant & {
+        kind: "scim-only";
+        ruleId: string;
+        organizationId: string;
+        activationId: string;
+        externalIdDigest: string;
+      }
+    >;
 export type EnrollmentAudit = Readonly<{
   scope: PolicyScope;
   identity: VerifiedIdentity;
@@ -110,6 +120,7 @@ export type ObservedAccess = Readonly<
 >;
 export type Completion = Readonly<{
   policyStamp: string;
+  flowExpiresAt: number;
   scope: PolicyScope;
   flow: string;
   evidence: AccessEvidence & { source: "authorization_code"; flowDigest: string; proofId: string };

@@ -46,6 +46,16 @@ export type MembershipImportPolicy = (
   signal: AbortSignal,
 ) => Promise<boolean>;
 type Call = { signal: AbortSignal };
+
+// Only the internal sign-in path adds this further restriction to the existing
+// managed grant. Public invitation calls still require a product-owned claim.
+export class EnrollmentOperation {
+  constructor(
+    readonly signal: AbortSignal,
+    readonly validUntil: number,
+    readonly current: (signal: AbortSignal) => Promise<boolean>,
+  ) {}
+}
 export type MembershipStatus = Readonly<{
   operationId: string;
   workspaceId: string;
@@ -192,6 +202,7 @@ export function managedMemberships(
       throw new HeimdallError("forbidden");
     const sponsor = inviter && { ...inviter };
     if (sponsor) encodeIdentity(sponsor.issuer, sponsor.subject);
+    const eligibility = sponsor && call instanceof EnrollmentOperation ? call : null;
     const key = input.idempotencyKey;
     intentDigests(intent, key, importing);
     let existing: ManagedOperation | null = null;
@@ -236,7 +247,8 @@ export function managedMemberships(
         )
           return false;
         if (!authorizeOnly) existing = await records.findIntent(intent, key, operation, importing);
-        if (existing && existing.state !== "pending") return true;
+        if (existing && existing.state !== "pending")
+          return eligibility ? eligibility.current(operation) : true;
         const workspace = await workspaces.get(workspaceId, operation);
         if (
           !workspace ||
@@ -276,7 +288,7 @@ export function managedMemberships(
                   !importing,
                   expected,
                 );
-        return true;
+        return eligibility ? eligibility.current(operation) : true;
       },
       signal,
       undefined,
@@ -285,6 +297,7 @@ export function managedMemberships(
     );
     if (!allowed) throw new HeimdallError("forbidden");
     if (authorizeOnly) return;
+    if (eligibility && Date.now() >= eligibility.validUntil) throw new HeimdallError("forbidden");
     const requestId = randomUUID();
     function metadata(floor = 0) {
       const now = Math.max(Date.now(), floor);
