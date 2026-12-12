@@ -1,5 +1,6 @@
 // Disposable product host for the real policy stack. Only application-owned
 // callbacks access the records, employee limits and maintenance receipts.
+import { policyContract } from "./policy-contract.mjs";
 import { guard, discover } from "./policy-connectors.mjs";
 import { HeimdallError, parsePolicyJSON } from "@techsavvyash/heimdall-sdk";
 
@@ -46,6 +47,7 @@ export function policyOptions(s, settings) {
   };
 }
 export async function policyCommand(q, app, actor, run, call, effect, settings) {
+  if (q.op === "policy.contract") return policyContract(q);
   const tenant = await run(app.tenant(q.workspace));
   const [, kind, action] = q.op.split(".");
   if (kind === "guard") return guard(q, tenant, actor, run, call, settings.connection);
