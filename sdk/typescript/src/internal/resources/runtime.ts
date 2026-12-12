@@ -225,6 +225,8 @@ export function createResourceRuntime(options: Options) {
 
     const consult: Consult = Object.freeze({
       resource,
+      nowMillis: instant,
+      ...(def.creatorRelation === undefined ? {} : { creatorRelation: def.creatorRelation }),
       async relation(relation: string, user: string, lifetime: number, historical = false) {
         if (!canonicalUser(user) || !Object.hasOwn(def.relations, relation))
           throw new HeimdallError("invalid_argument");

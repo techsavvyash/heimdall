@@ -77,6 +77,8 @@ export type RecoveryContext = Readonly<{
 }>;
 export type Consult = {
   resource: Incarnation;
+  nowMillis: number;
+  creatorRelation?: string;
   relation(name: string, user: string, generation: number, historical?: boolean): Promise<boolean>;
 };
 

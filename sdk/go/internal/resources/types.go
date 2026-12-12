@@ -84,8 +84,10 @@ type RecoveryContext struct {
 }
 
 type Consult struct {
-	Resource Incarnation
-	Relation func(name, user string, generation int64, historical bool) (bool, error)
+	Resource        Incarnation
+	NowMillis       int64
+	CreatorRelation string
+	Relation        func(name, user string, generation int64, historical bool) (bool, error)
 }
 
 type gate struct {

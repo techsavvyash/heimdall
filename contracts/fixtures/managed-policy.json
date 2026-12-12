@@ -1,0 +1,303 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "productId": "ledger",
+    "version": 1,
+    "clients": {
+      "web": {
+        "redirectUris": ["https://ledger.example/callback"]
+      }
+    },
+    "permissions": ["doc.read", "doc.edit", "doc.edit_any", "doc.review"],
+    "roles": {
+      "owner": ["doc.read", "doc.edit_any"],
+      "reviewer": ["doc.review"]
+    },
+    "ownerRole": "owner",
+    "delegation": {},
+    "resources": {
+      "document": {
+        "relations": {
+          "creator": {
+            "kind": "user",
+            "manage": "edit"
+          },
+          "editor": {
+            "kind": "user",
+            "manage": "edit"
+          }
+        },
+        "permissions": {
+          "read": [["workspace:doc.read"]],
+          "edit": [["workspace:doc.edit_any"], ["workspace:doc.edit", "relation:editor"]],
+          "review": [["workspace:doc.review"]]
+        }
+      },
+      "note": {
+        "relations": {},
+        "permissions": {
+          "read": [["workspace:doc.read"]]
+        }
+      }
+    }
+  },
+  "overrideSource": "{\"schemaVersion\":1,\"attributes\":{\"resource.amount\":{\"type\":\"integer\",\"source\":\"perCall\"},\"resource.labels\":{\"type\":{\"setOf\":\"string\"},\"source\":\"perCall\"},\"actor.limit\":{\"type\":\"integer\",\"source\":\"resolver\"}},\"permissions\":{\"read\":{\"workspace\":{\"name\":\"doc.read\",\"subject\":\"authority\"}},\"edit\":{\"workspace\":{\"name\":\"doc.edit\",\"subject\":\"authority\"}},\"review\":{\"allOf\":[{\"workspace\":{\"name\":\"doc.review\",\"subject\":\"authority\"}},{\"role\":{\"name\":\"reviewer\",\"subject\":\"actor\"}},{\"not\":{\"relation\":{\"name\":\"creator\",\"subject\":\"actor\"}}},{\"not\":{\"relation\":{\"name\":\"editor\",\"subject\":\"actor\"}}},{\"lessThanOrEqual\":[{\"attribute\":\"resource.amount\"},{\"attribute\":\"actor.limit\"}]},{\"in\":[{\"literal\":{\"type\":\"string\",\"value\":\"ready\"}},{\"attribute\":\"resource.labels\"}]},{\"unexpired\":{\"literal\":{\"type\":\"timestamp\",\"value\":\"2026-12-12T00:00:01.000Z\"}}}]}}}",
+  "scope": {
+    "productId": "ledger",
+    "environment": "test",
+    "issuer": "https://identity.example"
+  },
+  "workspaceId": "west",
+  "kind": "document",
+  "id": "doc_1",
+  "incarnation": "inc_2",
+  "subjects": {
+    "actor": {
+      "kind": "agent",
+      "id": "heimdall_agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "authority": {
+      "kind": "human",
+      "id": "authority_owner"
+    },
+    "initiator": {
+      "kind": "human",
+      "id": "initiator_1"
+    }
+  },
+  "nowMillis": 1797033600999,
+  "defaultDigest": "c122c1f81fb66635c9d0c48aeecc00af4e6b2762736f8abccc429554005c25e4",
+  "typedDigest": "059d0fe4ab4294712570a18d3770c3d91910c4111af471164794732d6c6516b8",
+  "defaultCombined": "cf8c1ec47031b16fcf3fd84269c47135a63254b0aea3e086615f9605fd3ee174",
+  "typedCombined": "10f3c56a81ff9e069555344354e891d0dc73bc7aa5f69dbfa87590cea9f67cf7",
+  "runs": [
+    {
+      "name": "default-workspace-alternative",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "allow": true,
+      "bindingDigest": "42aa0e32e47ad83b4ff690c2742f2d3ab91edda53c8df0b3febe7a33d4b0b712"
+    },
+    {
+      "name": "default-relation-and-workspace",
+      "action": "edit",
+      "workspace": ["doc.edit"],
+      "authorityEditor": true,
+      "allow": true
+    },
+    {
+      "name": "default-workspace-lacks-relationship",
+      "action": "edit",
+      "workspace": ["doc.edit"]
+    },
+    {
+      "name": "default-read-denied",
+      "action": "read"
+    },
+    {
+      "name": "default-alternative-error-blocks",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "relationError": true,
+      "error": "deadline_exceeded"
+    },
+    {
+      "name": "typed-override-approved",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "allow": true,
+      "bindingDigest": "54703e9c1b1167a19f3e9fd735c093073be2d796d3053bed505c3f1e8788ffa9"
+    },
+    {
+      "name": "typed-uses-only-authority-workspace",
+      "action": "review",
+      "typed": true,
+      "workspace": []
+    },
+    {
+      "name": "typed-history-denies-rejoined-executor",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "actorCreator": true
+    },
+    {
+      "name": "typed-current-noncreator-exclusion",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "actorEditor": true
+    },
+    {
+      "name": "typed-authority-editor-does-not-substitute",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "authorityEditor": true,
+      "allow": true
+    },
+    {
+      "name": "typed-old-generation-editor-is-inactive",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "oldActorEditor": true,
+      "allow": true
+    },
+    {
+      "name": "typed-nongeneration-history-only-for-configured-relation",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "noCreatorConfig": true,
+      "actorCreator": true,
+      "allow": true
+    },
+    {
+      "name": "typed-clock-exact-deadline",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "clockOffset": 1
+    },
+    {
+      "name": "typed-per-call-limit-denial",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "amount": 10001
+    },
+    {
+      "name": "typed-resolver-limit-denial",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "limit": 3000
+    },
+    {
+      "name": "typed-resolver-failure-refuses-v1-fallback",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "resolverError": true,
+      "error": "unavailable"
+    },
+    {
+      "name": "typed-captures-per-call-collections",
+      "action": "review",
+      "typed": true,
+      "workspace": ["doc.review"],
+      "mutateAttrs": true,
+      "allow": true
+    },
+    {
+      "name": "actor-membership-required",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "missingGeneration": "actor",
+      "consults": 0
+    },
+    {
+      "name": "authority-membership-required",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "missingGraph": "authority",
+      "consults": 0
+    },
+    {
+      "name": "initiator-membership-required",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "missingGeneration": "initiator",
+      "consults": 0
+    },
+    {
+      "name": "optional-initiator-absent",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "noInitiator": true,
+      "allow": true
+    },
+    {
+      "name": "mid-decision-generation-change-blocks-release",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "generationChanges": true
+    },
+    {
+      "name": "inactive-workspace",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "inactive": true,
+      "consults": 0
+    },
+    {
+      "name": "blocked-workspace",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "blocked": true,
+      "consults": 0,
+      "error": "unavailable"
+    },
+    {
+      "name": "task-resolves-current-incarnation",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "target": "incarnation",
+      "resolves": 1,
+      "allow": true
+    },
+    {
+      "name": "task-resolved-incarnation-changes",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "target": "incarnation",
+      "changedIncarnation": true,
+      "resolves": 1
+    },
+    {
+      "name": "task-incarnation-missing",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "target": "incarnation",
+      "missingResource": true,
+      "resolves": 1,
+      "consults": 0
+    },
+    {
+      "name": "business-id-plus-wrong-incarnation",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "target": "wrong"
+    },
+    {
+      "name": "resource-replaced-after-allow",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "changedAfterConsult": true
+    },
+    {
+      "name": "changed-generation-still-allowed",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "generationOffset": 1,
+      "allow": true
+    },
+    {
+      "name": "unknown-action",
+      "action": "unknown",
+      "workspace": ["doc.edit_any"],
+      "consults": 0,
+      "error": "invalid_argument"
+    },
+    {
+      "name": "cancelled-before-model-or-database",
+      "action": "edit",
+      "workspace": ["doc.edit_any"],
+      "cancelled": true,
+      "consults": 0,
+      "error": "cancelled"
+    }
+  ]
+}
