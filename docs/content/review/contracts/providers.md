@@ -12,6 +12,8 @@ aliases:
 
 ## Evidence and scope
 
+The [[evidence/v06-foundation|Phase 1 provider proof]] verifies the internal binding store with real ZITADEL assertions, authorization codes, token refresh and PostgreSQL. Both SDKs refused late refresh results and credentials retired during rotation. The next gates apply those controls at public ingress for each enabled human and agent profile. The machine access token alone supplies no independent proof of the caller's application or running task.
+
 Reviewed December 12, 2026. Repository pins are ZITADEL API and Login 4.19.4, OpenFGA 1.22.0 and PostgreSQL 17.11. The existing Keycloak 26.8.2 fixture is an upstream enterprise test IdP only. Provider documentation can describe other versions. The public discovery response describes the configured verification issuer and does not attest its running image digest.
 
 **Tested** means a specific exercise passed. **Advertised** means public discovery metadata. **Source** means a tagged implementation was found. **Gap** means we lack evidence sufficient to enable the relevant guarantee. Absence from discovery cannot establish that every version is incapable of a flow.

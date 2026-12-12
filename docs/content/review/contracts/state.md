@@ -48,6 +48,18 @@ Each key below includes product and environment. Tenant-owned rows also include 
 
 Product data, invitation state, usage counters and integration credentials remain outside these records. Runtime session settings can come from a trusted product resolver. No second table of user profiles is required.
 
+## Binding a verified login to a live session
+
+The [[evidence/v06-foundation|paired provider proof]] uses a short-lived login flow and a separate family handle. Only the trusted authentication adapter can submit verified evidence. The binding store persists digests. The encrypted session store owns provider tokens.
+
+1. Begin on the primary before contacting the provider. Save the product, environment, issuer, client, audience and current revocation epoch. A machine flow also fixes the credential and execution IDs.
+2. Verify the provider exchange and bind it to the attempt. Check the digest of the one-time flow against the signed identity token nonce or the signed machine assertion identifier. Compare the actual assertion key with its registered slot.
+3. Consume the attempt and compare its initial epoch with applicable cutoffs. Serialize this write with revocations. A post-cutoff attempt cannot redeem evidence from a previous one.
+4. Read current cutoffs from the primary for each verification. Reserve refresh against one family, then match the old refresh fingerprint, attempt, subject and scope before saving the successor. Keep the absolute deadline.
+5. Commit the cutoff and command receipt together. A replay of the same command returns the same revision. A cancelled execution ID stays cancelled. A new independent task receives a new ID.
+
+An active family is authentication evidence. Workspace access still depends on current policy, membership, lifecycle and the authorization audit. This internal port has no product-facing endpoint. The [[review/identity/sessions|session contract]] defines the public controls.
+
 ## Portable record format
 
 [The v0.6 record schema](https://github.com/techsavvyash/heimdall/blob/codex/heimdall-v06/contracts/v06-record.schema.json) defines six record kinds. Each record has `formatVersion: 1`, a `kind`, a scope, an opaque ASCII ID and a positive revision. The format version belongs to this record family. PostgreSQL reader and writer protocol versions are separate.
