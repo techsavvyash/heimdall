@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -42,9 +43,12 @@ type controls struct {
 	Policy, ChangeOnClaim                     *h.SignInPolicy
 	Policies                                  map[string]*h.SignInPolicy
 	Rules                                     map[string]*h.WorkspaceSessionRule
+	ClientRules                               map[string]map[string]*h.WorkspaceSessionRule
 	InvitationRef, Sponsor, ExpectedRecipient string
 	Invitation                                *h.VerifiedInvitation
 	Directory                                 h.DirectoryObservation
+	RefreshGate, WriteGate                    string
+	refreshIssuer                             string
 }
 type request struct {
 	Execution                                                h.ExecutionCredential
@@ -146,10 +150,13 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 			Policy:          scope,
 			Workspace: &h.WorkspaceSessionPolicy{
 				AuthenticationAge: &h.SessionLimitRange{MinMs: 100, MaxMs: 28800000}, Idle: &h.SessionLimitRange{MinMs: 100, MaxMs: 28800000},
-				Resolve: func(ctx context.Context, _ h.SessionScope, workspace string) (*h.WorkspaceSessionRule, error) {
+				Resolve: func(ctx context.Context, scope h.SessionScope, workspace string) (*h.WorkspaceSessionRule, error) {
 					s := settings(ctx)
 					if s.PolicyDown {
 						return nil, h.ErrUnavailable
+					}
+					if rule := s.ClientRules[scope.ClientID][workspace]; rule != nil {
+						return rule, nil
 					}
 					return s.Rules[workspace], nil
 				}},
@@ -269,6 +276,9 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 		w.actors[q.Actor] = p
 		return record{"issuer": p.Identity().Issuer, "subject": p.Identity().Subject, "kind": p.Kind(), "clientId": p.ClientID()}, nil
 	case "refresh":
+		if c := settings(ctx); c.RefreshGate != "" {
+			c.refreshIssuer = w.issuer
+		}
 		return w.app.Sessions().Refresh(ctx, q.Credential)
 	case "list":
 		return w.app.Sessions().List(ctx, actor, q.Target, h.SessionPageQuery{Limit: q.Page.Limit, Cursor: q.Page.Cursor})
@@ -356,6 +366,7 @@ func (w *worker) directory(ctx context.Context, q request, actor *h.Principal) (
 }
 
 func main() {
+	http.DefaultTransport = refreshGateTransport{base: http.DefaultTransport}
 	db, err := sql.Open("postgres", os.Getenv("HEIMDALL_BINDING_DATABASE_URL"))
 	if err != nil {
 		os.Exit(2)

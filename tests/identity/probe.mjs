@@ -4,8 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { activate, withIdentityLab, openPair, login, clients, matrix } from "./lab.mjs";
 
 import { admissions } from "./admissions.mjs";
-import { timeouts } from "./timeout.mjs";
+import { qualifyTimeouts, timeouts } from "./timeout.mjs";
 import { cutoffs } from "./cutoffs.mjs";
+import { qualifyImmediateCutoffs, qualifyScopedCutoffs } from "./cutoff-evidence.mjs";
 import { evidence } from "../acceptance/evidence.mjs";
 import { identityObserver } from "./evidence.mjs";
 
@@ -98,6 +99,7 @@ try {
     report,
     async (lab) => {
       await activate(lab);
+      if (observations) await lab.db.installProduct();
       report("identity");
       for (const pair of matrix) {
         await openPair(
@@ -132,9 +134,16 @@ try {
             report("admissions");
             const subjects = await admissions(lab, a, b, record);
             report("timeouts");
-            const cli = await timeouts(lab, a, b, subjects);
+            const cli = record
+              ? await qualifyTimeouts(lab, a, b, subjects, record)
+              : await timeouts(lab, a, b, subjects);
             report("cutoffs");
-            await cutoffs(lab, a, b, { ...subjects, cli });
+            if (record) {
+              await qualifyScopedCutoffs(lab, a, b, subjects.credential, record);
+              await qualifyImmediateCutoffs(lab, a, b, subjects, record);
+            } else {
+              await cutoffs(lab, a, b, { ...subjects, cli });
+            }
             report("identity");
           },
           observations
@@ -149,6 +158,7 @@ try {
     },
     { signal: AbortSignal.timeout(900000) },
   );
+  if (observations) identityProof.observations = observations.finish(evidencePath, 228);
   console.log(JSON.stringify({ identityProof }));
 } catch (error) {
   console.error("Identity qualification failed at " + stage);
