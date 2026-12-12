@@ -2,7 +2,13 @@
 import { createInterface } from "node:readline";
 import { createHeimdall, HeimdallError } from "@techsavvyash/heimdall-sdk";
 import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
-import { createManagedPostgresStorage } from "@techsavvyash/heimdall-sdk/postgres";
+import {
+  createDirectoryCleanup,
+  createDirectoryDeactivation,
+  createDirectoryReactivation,
+  createDirectoryReactivationRelease,
+  createManagedPostgresStorage,
+} from "@techsavvyash/heimdall-sdk/postgres";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import pg from "pg";
 
@@ -16,7 +22,8 @@ pool.on("error", () => {});
 const principals = new Map();
 let app;
 let service;
-let authority;
+let config;
+let claims = 0;
 let settings;
 const fail = () => {
   throw new HeimdallError("unavailable");
@@ -66,6 +73,7 @@ function makeOptions(s, legacy) {
         !admission.idempotencyKey
       )
         return null;
+      claims++;
       if (settings.changeOnClaim) settings.policy = settings.changeOnClaim;
       return { issuer: s.config.issuer, subject: settings.sponsor };
     },
@@ -76,7 +84,7 @@ function makeOptions(s, legacy) {
   return {
     storage,
     policyVersion: "identity-v1",
-    identityFreshnessMs: 0,
+    identityFreshnessMs: s.identityFreshnessMs ?? 0,
     credentials: { clientSecret: async () => s.clientSecret, openfgaKey: async () => s.openfgaKey },
     ...(legacy ? {} : { identity }),
     authorizeWorkspaceCreation: async (actor) => actor.subject === s.operator,
@@ -115,12 +123,55 @@ async function command(q, call) {
         options,
         call,
       );
-    authority = s.config.issuer;
+    config = s.config;
     return { ready: true };
   }
   const run = (action) => (service ? service.runPromise(action, { signal: call.signal }) : action);
   const actor = principals.get(q.actor);
+  if (q.op.startsWith("directory")) {
+    const scope = {
+      ...config,
+      organizationId: q.organizationId,
+      token: q.token,
+      transportProfile: "loopback",
+    };
+    switch (q.op) {
+      case "directoryObserve":
+        return createDirectoryDeactivation(pool, scope)(q.target, call.signal);
+      case "directoryPending":
+        return createDirectoryCleanup(pool, scope).pending(null, 25, call.signal);
+      case "directoryCleanup": {
+        const runtime = {
+          tenant: (id) => ({
+            memberships: {
+              async remove(...args) {
+                const tenant = await run(app.tenant(id));
+                return run(tenant.memberships.remove(...args));
+              },
+            },
+          }),
+        };
+        return createDirectoryCleanup(pool, scope).reconcile(
+          runtime,
+          actor,
+          { subject: q.target, revision: q.revision, workspaces: q.workspaces },
+          call.signal,
+        );
+      }
+      case "directoryPrepare":
+        return createDirectoryReactivation(pool, scope)(q.target, q.revision, call.signal);
+      case "directoryRelease": {
+        await createDirectoryReactivationRelease(pool, scope)(
+          { subject: q.target, revision: q.revision, enrollments: q.enrollments },
+          call.signal,
+        );
+        return {};
+      }
+    }
+  }
   switch (q.op) {
+    case "claimCount":
+      return { claims };
     case "begin":
       return run(app.signIn.begin(q.input, call));
     case "advance":
@@ -158,11 +209,12 @@ async function command(q, call) {
     case "add":
     case "assignRoles":
     case "remove":
+    case "transferOwnership":
       return run(
         workspace.memberships[q.op](
           actor,
           {
-            target: { issuer: authority, subject: q.target },
+            target: { issuer: config.issuer, subject: q.target },
             ...(q.roles ? { roles: q.roles } : {}),
             idempotencyKey: q.key,
           },

@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/lib/pq"
 	h "github.com/techsavvyash/heimdall/sdk/go"
 	"github.com/techsavvyash/heimdall/sdk/go/postgres"
+	"github.com/techsavvyash/heimdall/sdk/go/provisioning"
 )
 
 type options struct {
@@ -20,6 +23,7 @@ type options struct {
 	Clients                                                                                               []h.SignInClient
 	ClientSecret, OpenFGAKey, LoginToken, AdminToken, ZitadelAPIAudience, Operator, FederationCallbackURI string
 	Key, CursorKey                                                                                        []byte
+	IdentityFreshnessMS                                                                                   int64
 	FlowLifetimeMS                                                                                        int64
 	Registration                                                                                          *h.SignInRegistration
 	Recovery                                                                                              *h.SignInRecovery
@@ -36,7 +40,9 @@ type controls struct {
 }
 type request struct {
 	Op, Actor, Name, Target, Key, Workspace, Permission, Raw string
-	Roles                                                    []string
+	OrganizationID, Token, Revision                          string
+	Roles, Workspaces                                        []string
+	Enrollments                                              []postgres.DirectoryReactivationEnrollment
 	Legacy, Activity                                         bool
 	Options                                                  options
 	Input                                                    json.RawMessage
@@ -44,10 +50,11 @@ type request struct {
 	Page                                                     h.MemberQuery
 }
 type worker struct {
-	app    *h.Client
-	db     *sql.DB
-	actors map[string]*h.Principal
-	issuer string
+	app                          *h.Client
+	db                           *sql.DB
+	actors                       map[string]*h.Principal
+	product, environment, issuer string
+	claims                       atomic.Int64
 }
 
 type record = map[string]any
@@ -87,7 +94,7 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 		return record{"ready": true}, storage.Ready(ctx)
 	}
 	opt := h.Options{
-		Storage: storage, PolicyVersion: "identity-v1", IdentityFreshnessMs: new(int64),
+		Storage: storage, PolicyVersion: "identity-v1", IdentityFreshnessMs: &s.IdentityFreshnessMS,
 		Credentials: h.Credentials{
 			ClientSecret: func(context.Context) (string, error) { return s.ClientSecret, nil },
 			OpenFGAKey:   func(context.Context) (string, error) { return s.OpenFGAKey, nil },
@@ -137,6 +144,7 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 				if c.Sponsor == "" || c.ExpectedRecipient != claim.Recipient.Subject || claim.Admission.IdempotencyKey == "" {
 					return nil, nil
 				}
+				w.claims.Add(1)
 				if c.ChangeOnClaim != nil {
 					c.Policy = c.ChangeOnClaim
 				}
@@ -147,14 +155,19 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 			},
 		}
 	}
-	w.issuer = cfg.Issuer
+	w.product, w.environment, w.issuer = cfg.ProductID, cfg.Environment, cfg.Issuer
 	w.app, err = h.New(ctx, s.Config, s.Manifest, opt)
 	return record{"ready": true}, err
 }
 
 func (w *worker) command(ctx context.Context, q request) (any, error) {
 	actor := w.actors[q.Actor]
+	if strings.HasPrefix(q.Op, "directory") {
+		return w.directory(ctx, q, actor)
+	}
 	switch q.Op {
+	case "claimCount":
+		return record{"claims": w.claims.Load()}, nil
 	case "ready", "init":
 		return w.init(ctx, q)
 	case "begin":
@@ -222,6 +235,52 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 		return tenant.Memberships().AssignRoles(ctx, actor, h.MembershipRolesInput{MembershipInput: member, Roles: q.Roles})
 	case "remove":
 		return tenant.Memberships().Remove(ctx, actor, member)
+	case "transferOwnership":
+		return tenant.Memberships().TransferOwnership(ctx, actor, member)
+	}
+	return nil, h.ErrInvalidArgument
+}
+
+func (w *worker) directory(ctx context.Context, q request, actor *h.Principal) (any, error) {
+	options := provisioning.DirectoryReaderOptions{Issuer: w.issuer, OrganizationID: q.OrganizationID, Token: q.Token, TransportProfile: "loopback"}
+	switch q.Op {
+	case "directoryObserve":
+		observe, err := postgres.NewDirectoryDeactivation(w.db, w.product, w.environment, options)
+		if err != nil {
+			return nil, err
+		}
+		result, err := observe(ctx, q.Target)
+		return record{"state": result.State}, err
+	case "directoryPending", "directoryCleanup":
+		cleanup, err := postgres.NewDirectoryCleanup(w.db, w.product, w.environment, w.issuer, q.OrganizationID, "loopback")
+		if err != nil {
+			return nil, err
+		}
+		if q.Op == "directoryPending" {
+			items, err := cleanup.Pending(ctx, "", 25)
+			out := make([]record, 0, len(items))
+			for _, item := range items {
+				out = append(out, record{"subject": item.Subject, "revision": item.Revision})
+			}
+			return out, err
+		}
+		result, err := cleanup.Reconcile(ctx, w.app, actor, q.Target, q.Revision, q.Workspaces)
+		if err != nil || result != nil {
+			return result, err
+		}
+		return record{"status": "confirmed"}, nil
+	case "directoryPrepare":
+		prepare, err := postgres.NewDirectoryReactivation(w.db, w.product, w.environment, options)
+		if err != nil {
+			return nil, err
+		}
+		return prepare(ctx, q.Target, q.Revision)
+	case "directoryRelease":
+		release, err := postgres.NewDirectoryReactivationRelease(w.db, w.product, w.environment, options)
+		if err != nil {
+			return nil, err
+		}
+		return record{}, release(ctx, q.Target, q.Revision, q.Enrollments)
 	}
 	return nil, h.ErrInvalidArgument
 }
