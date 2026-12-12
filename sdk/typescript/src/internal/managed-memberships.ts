@@ -19,6 +19,7 @@ import {
   type Intent,
   type OwnerChangeKind,
 } from "./operations.js";
+import { DirectoryEnrollmentCall } from "./postgres/directory-enrollment-admission.js";
 import type { ManagedOperation, OperationRecords } from "./postgres/operations.js";
 import type { WorkspaceRecords } from "./postgres/workspaces.js";
 
@@ -324,6 +325,7 @@ export function managedMemberships(
         revision,
         signal,
         importing,
+        call instanceof DirectoryEnrollmentCall ? call : undefined,
       );
       if (op.operationId !== operationId) return status(op);
     }

@@ -273,12 +273,20 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 		return existing, nil
 	}
 	var result *ManagedOperation
+	directory := directoryEnrollmentFromContext(ctx)
+	directoryAdmitted := directory == nil
 	_, e = o.audit.appendWith(ctx, event, func(ctx context.Context, tx *sql.Tx) error {
 		if creating {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO heimdall_managed.workspaces(product_id,environment,workspace_id,name,lifecycle,mutation_blocked,created_at,updated_at) VALUES($1,$2,$3,$4,'pending',true,$5,$5)", b.ProductID, b.Environment, a.WorkspaceID, i.Name, a.RecordedAt); err != nil {
 				return err
 			}
 		} else {
+			if directory != nil {
+				if err := directory.admit(ctx, tx, i, key); err != nil {
+					return err
+				}
+				directoryAdmitted = true
+			}
 			var row workspaceRow
 			err := tx.QueryRowContext(ctx, `UPDATE heimdall_managed.workspaces SET mutation_blocked=true,updated_at=$5
             WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND revision=$4::bigint
@@ -321,7 +329,7 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	if errors.Is(e, contract.ErrOutcomeUnknown) {
 		return nil, contract.NewError(contract.OutcomeUnknown, a.OperationID)
 	}
-	if errors.Is(e, contract.ErrConflict) {
+	if directoryAdmitted && errors.Is(e, contract.ErrConflict) {
 		won, err := o.read(ctx, o.db, d.KeyDigest, actorHash, true)
 		if err != nil {
 			return nil, err
