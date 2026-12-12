@@ -1085,29 +1085,43 @@ export function initializeRuntime(
         );
       };
       const rolePolicy = rolesRuntime?.tenant(id);
+      const guardClients =
+        identity && boundSessions && managed
+          ? (authorityConfig?.registry ?? humanClients)
+          : undefined;
       const promise: Tenant = Object.freeze({
-        guard: tenantGuard({
-          auth: authentication,
-          scope: { productId: config.productId, environment: config.environment, workspaceId: id },
-          model,
-          modelId: config.openfga.modelId,
-          manifestVersion: config.manifestVersion,
-          permissions: artifact.permissions,
-          active: (s) => (managed ? managed.allows(id, s) : Promise.resolve(true)),
-          resource: async (actor, _request, check, parent, s) => {
-            if (!records || !check.resource) throw new HeimdallError("invalid_argument");
-            const { type, id: businessId, incarnation } = check.resource;
-            return records.check(
-              actor,
-              { workspaceId: id, type, id: businessId },
-              check.permission,
-              { incarnation, ...(check.attributes ? { attributes: check.attributes } : {}) },
-              s,
-              parent,
-              true,
-            );
-          },
-        }),
+        guard:
+          guardClients && managed
+            ? tenantGuard({
+                clients: guardClients,
+                auth: authentication,
+                scope: {
+                  productId: config.productId,
+                  environment: config.environment,
+                  workspaceId: id,
+                },
+                model,
+                modelId: config.openfga.modelId,
+                manifestVersion: config.manifestVersion,
+                permissions: artifact.permissions,
+                active: (s) => managed.allows(id, s),
+                resource: async (actor, _request, check, parent, s) => {
+                  if (!records || !check.resource) throw new HeimdallError("invalid_argument");
+                  const { type, id: businessId, incarnation } = check.resource;
+                  return records.check(
+                    actor,
+                    { workspaceId: id, type, id: businessId },
+                    check.permission,
+                    { incarnation, ...(check.attributes ? { attributes: check.attributes } : {}) },
+                    s,
+                    parent,
+                    true,
+                  );
+                },
+              })
+            : () => {
+                throw new HeimdallError("invalid_argument");
+              },
         ...(records
           ? {
               recoverResource: (

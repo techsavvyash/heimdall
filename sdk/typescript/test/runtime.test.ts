@@ -21,7 +21,7 @@ import { Cause, Effect, Exit, Fiber, Option } from "effect";
 import { afterEach, expect, test, vi } from "vitest";
 import { Heimdall as HeimdallService, makeHeimdall } from "../src/effect.js";
 import { createHeimdall, HeimdallError, auditEventDigest as auditDigest } from "../src/index.js";
-import type { RuntimeOptions } from "../src/index.js";
+import type { Operation, RuntimeOptions } from "../src/index.js";
 import { revokeDirectoryGrant } from "../src/index.js";
 import { decodeIdentity, encodeIdentity } from "../src/internal/identity-encoding.js";
 import { compileTenantModel } from "../src/internal/tenant-model.js";
@@ -3011,5 +3011,46 @@ test.each(["second", "revision", "audit", "blocked"] as const)(
     );
     const counts = { second: 7, revision: 40, blocked: 0, audit: 39 };
     expect(completed).toHaveLength(counts[fault]);
+  },
+);
+
+test.each([false, true])(
+  "legacy guard registration fails on the Promise and Effect surfaces with managed storage %s",
+  async (managed) => {
+    const state = setup();
+    if (managed) {
+      state.options.storage.managed = {
+        allows: async () => true,
+        source: () => ({ scan: async () => ({ exhausted: true, items: [] }) }),
+      };
+    }
+    const config = JSON.stringify(state.config);
+    const manifest = JSON.stringify(state.manifest);
+    const resolve = vi.fn<Operation<string, string, string>["resolve"]>();
+    const execute = vi.fn<Operation<string, string, string>["execute"]>();
+    const operation: Operation<string, string, string> = {
+      action: "invoice.approve",
+      resolve,
+      requireAll: () => [{ permission: "invoice.approve" }],
+      execute,
+    };
+    const signal = AbortSignal.timeout(5000);
+    const sdk = await createHeimdall(config, manifest, state.options, { signal });
+    const actor = await sdk.tokens.verify(raw, { signal });
+    expect(actor.kind).toBe("human");
+    expect(() => sdk.tenant("north").guard(operation)).toThrow("invalid_argument");
+    const disabled = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sdk = yield* makeHeimdall(config, manifest, state.options);
+          const actor = yield* sdk.tokens.verify(raw);
+          const tenant = yield* sdk.tenant("north");
+          return yield* Effect.flip(tenant.guard(operation)(actor, "invoice-42"));
+        }),
+      ),
+    );
+    expect(disabled).toMatchObject({ code: "invalid_argument" });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   },
 );

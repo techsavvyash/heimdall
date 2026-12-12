@@ -393,7 +393,6 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		}
 		client.resourceCheck = client.records.simple
 	}
-	policy.bindGuard(client, managed, deployment.Artifact(), client.records.prerequisite)
 	if access := options.ResourceAccess; access != nil {
 		client.resourceCheck = func(ctx context.Context, target ResourceRef, actor *Principal, permission, parent string) (bool, error) {
 			if !model.ResourcePermission(target.Type, permission) {
@@ -539,6 +538,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			return nil, err
 		}
 	}
+	policy.bindGuard(client, managed, registry, deployment.Artifact(), client.records.prerequisite)
 	return client, nil
 }
 
