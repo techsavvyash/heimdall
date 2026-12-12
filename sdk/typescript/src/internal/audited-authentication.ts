@@ -21,6 +21,16 @@ export type TenantSSOPolicySource = (
   signal: AbortSignal,
 ) => Promise<TenantSSOPolicy | null>;
 type Principal = Awaited<ReturnType<IdentityVerifier["verify"]>>;
+type BoundResolver = (
+  handle: string,
+  clientId: string,
+  activity: boolean,
+  signal: AbortSignal,
+) => Promise<{
+  principal: Principal;
+  check: Parameters<IdentityVerifier["bindSession"]>[1];
+  enterprise?: EnterpriseEvidence;
+}>;
 type MaintenanceRequest = {
   tenantId: string | null;
   action: string;
@@ -48,6 +58,7 @@ type ManagedExportScan = (
 // Internal composition. Identity metadata comes only from this captured verifier.
 export class AuditedAuthentication {
   private readonly verifier: IdentityVerifier;
+  private resolveBinding?: BoundResolver;
   private readonly productId: string;
   private readonly environment: string;
   private readonly policyVersion: string;
@@ -83,7 +94,37 @@ export class AuditedAuthentication {
     };
   }
   owns(value: unknown): boolean {
-    return this.verifier.owns(value);
+    return (
+      this.verifier.owns(value) && (!this.resolveBinding || this.verifier.isBound(value as object))
+    );
+  }
+  // Installed once while the runtime is private. All token entry points, including
+  // imports and maintenance, must use the same resolver after activation.
+  enableBoundSessions(resolve: BoundResolver) {
+    if (this.resolveBinding || typeof resolve !== "function")
+      throw new HeimdallError("invalid_argument");
+    this.resolveBinding = resolve;
+  }
+  verifyClient(raw: string, clientId: string, signal: AbortSignal) {
+    return this.verifier.verifyClient(raw, clientId, signal);
+  }
+  private async resolveSession(
+    raw: string,
+    clientId: string,
+    activity: boolean,
+    signal: AbortSignal,
+  ) {
+    if (!this.resolveBinding) throw new HeimdallError("unauthenticated");
+    const { principal, check, enterprise } = await this.resolveBinding(
+      raw,
+      clientId,
+      activity,
+      signal,
+    );
+    if (principal?.clientId !== clientId) throw new HeimdallError("unauthenticated");
+    const copy = this.verifier.bindSession(principal, check);
+    if (enterprise) this.enterprise.set(copy, Object.freeze({ ...enterprise }));
+    return copy;
   }
   sessionPrincipal<P extends Principal>(actor: P, evidence: EnterpriseEvidence): P {
     const copy = this.verifier.sessionPrincipal(actor);
@@ -102,12 +143,12 @@ export class AuditedAuthentication {
       ...policy,
       productId: this.productId,
       environment: this.environment,
-      clientId: this.clientId,
+      clientId: actor.clientId ?? this.clientId,
       issuer: actor.issuer,
       subject: actor.subject,
       tenantId,
     };
-    await this.verifier.checkCurrent(actor, signal);
+    await this.verifier.checkCurrent(actor, signal, tenantId);
     checkCancellation(signal);
     validateEnterpriseEvidence(
       this.enterprise.get(actor) ?? null,
@@ -145,7 +186,7 @@ export class AuditedAuthentication {
           ...policy,
           productId: this.productId,
           environment: this.environment,
-          clientId: this.clientId,
+          clientId: actor.clientId ?? this.clientId,
           issuer: actor.issuer,
           subject: actor.subject,
           tenantId,
@@ -242,7 +283,7 @@ export class AuditedAuthentication {
         },
         (operation, decisionId) =>
           Effect.gen({ self: this }, function* () {
-            yield* domainPromise(() => this.verifier.checkCurrent(principal, operation));
+            yield* domainPromise(() => this.verifier.checkCurrent(principal, operation, tenantId));
             if (
               !operatorImport &&
               tenantId !== null &&
@@ -255,7 +296,8 @@ export class AuditedAuthentication {
           }),
         signal,
       );
-      if (allowed) yield* domainPromise(() => this.verifier.checkCurrent(principal, signal));
+      if (allowed)
+        yield* domainPromise(() => this.verifier.checkCurrent(principal, signal, tenantId, true));
       return allowed;
     });
   }
@@ -356,7 +398,7 @@ export class AuditedAuthentication {
     if (!allowed) throw new HeimdallError("forbidden");
     const checkCurrent = async () => {
       if (signal) checkCancellation(signal);
-      await this.verifier.checkCurrent(principal, signal);
+      await this.verifier.checkCurrent(principal, signal, scope.tenantId);
       if (signal) checkCancellation(signal);
     };
     await checkCurrent();
@@ -548,10 +590,24 @@ export class AuditedAuthentication {
     context: string,
     caller?: AbortSignal,
   ): Effect.Effect<Principal & { kind: "human" }, HeimdallError> {
-    return Effect.flatMap(this.verifyIdentity(raw, context, caller), (principal) =>
-      principal.kind === "human"
-        ? Effect.succeed(principal as Principal & { kind: "human" })
-        : Effect.fail(new HeimdallError("unauthenticated")),
+    return this.authenticateEffect(raw, this.clientId, false, caller, context);
+  }
+
+  authenticateEffect(
+    raw: string,
+    clientId: string,
+    activity: boolean,
+    caller?: AbortSignal,
+    context?: string,
+  ): Effect.Effect<Principal & { kind: "human" }, HeimdallError> {
+    if (context === undefined && !this.resolveBinding)
+      return Effect.fail(new HeimdallError("invalid_argument"));
+    return Effect.flatMap(
+      this.verifyIdentity(raw, context ?? "bearer", caller, false, clientId, activity),
+      (principal) =>
+        principal.kind === "human"
+          ? Effect.succeed(principal as Principal & { kind: "human" })
+          : Effect.fail(new HeimdallError("unauthenticated")),
     );
   }
 
@@ -560,12 +616,20 @@ export class AuditedAuthentication {
     context: string,
     caller?: AbortSignal,
     operator = false,
+    clientId = this.clientId,
+    activity = false,
   ): Effect.Effect<Principal, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
       const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
       const verified = yield* Effect.exit(
         domainPromise(() =>
-          bounded((signal) => this.verifier.verify(raw, context, signal, operator), operation),
+          bounded(
+            (signal) =>
+              this.resolveBinding
+                ? this.resolveSession(raw, clientId, activity, signal)
+                : this.verifier.verify(raw, context, signal, operator),
+            operation,
+          ),
         ).pipe(Effect.tap(() => domainSync(() => checkCancellation(operation)))),
       );
       const failure = Exit.isFailure(verified) ? failureForAudit(verified.cause) : undefined;

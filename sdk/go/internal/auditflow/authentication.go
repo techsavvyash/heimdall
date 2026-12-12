@@ -12,12 +12,13 @@ import (
 
 // Authentication releases identity results only after a matching durable receipt.
 type Authentication struct {
-	verifier      *identity.IdentityVerifier
-	writer        *Decision
-	policy        string
-	releaseWindow int64
-	clientID      string
-	tenantSSO     TenantSSOPolicySource
+	resolveBinding BoundResolver
+	verifier       *identity.IdentityVerifier
+	writer         *Decision
+	policy         string
+	releaseWindow  int64
+	clientID       string
+	tenantSSO      TenantSSOPolicySource
 }
 
 func NewAuthentication(config identity.StatusConfig, secret func(context.Context) (string, error), gate identity.Gate, append Append, now func() time.Time, tenantSSO ...TenantSSOPolicySource) (*Authentication, error) {
@@ -42,15 +43,23 @@ func NewAuthentication(config identity.StatusConfig, secret func(context.Context
 	}
 	return a, nil
 }
-func (a *Authentication) Owns(p *identity.Principal) bool { return a.verifier.Owns(p) }
+func (a *Authentication) Owns(p *identity.Principal) bool {
+	return a.verifier.Owns(p) && (a.resolveBinding == nil || identity.IsSessionBound(p))
+}
 func (a *Authentication) Verify(ctx context.Context, raw, sessionContext string) (*identity.Principal, error) {
 	return a.verify(ctx, func(ctx context.Context) (*identity.Principal, error) {
+		if a.resolveBinding != nil {
+			return a.resolveSession(ctx, raw, a.clientID, false)
+		}
 		return a.verifier.Verify(ctx, raw, sessionContext)
 	})
 }
 
 func (a *Authentication) VerifyMembershipOperator(ctx context.Context, raw string) (*identity.Principal, error) {
 	return a.verify(ctx, func(ctx context.Context) (*identity.Principal, error) {
+		if a.resolveBinding != nil {
+			return a.resolveSession(ctx, raw, a.clientID, false)
+		}
 		return a.verifier.VerifyMembershipOperator(ctx, raw)
 	})
 }

@@ -103,7 +103,11 @@ func runMaintenance[T any](
 		if e := contract.CheckCancellation(ctx); e != nil {
 			return e
 		}
-		return a.verifier.CheckCurrent(ctx, principal)
+		workspace := ""
+		if r.TenantID != nil {
+			workspace = *r.TenantID
+		}
+		return a.verifier.CheckScope(ctx, principal, workspace, false)
 	}
 	if e = checkCurrent(); e != nil {
 		return empty, e

@@ -32,6 +32,11 @@ type Principal = Readonly<
     expiresAt: number;
   }
 >;
+type SessionCheck = (
+  workspaceId: string | null,
+  authorized: boolean,
+  signal: AbortSignal,
+) => Promise<void>;
 type Entry = { principal: Principal; identity: string; digest: string; until: number };
 // Internal composition: callers must supply a durable local deny/session gate.
 export class IdentityVerifier {
@@ -45,6 +50,7 @@ export class IdentityVerifier {
     reason: Negative["reason"] | undefined;
   }>();
   private readonly principals = new WeakSet<object>();
+  private readonly sessions = new WeakMap<object, SessionCheck>();
   constructor(
     config: Config,
     private readonly secret: (signal: AbortSignal) => Promise<string>,
@@ -77,7 +83,19 @@ export class IdentityVerifier {
       throw new HeimdallError("unauthenticated");
     const copy = Object.freeze({ ...principal });
     this.principals.add(copy);
+    const check = this.sessions.get(principal);
+    if (check) this.sessions.set(copy, check);
     return copy;
+  }
+  bindSession<P extends Principal>(principal: P, check: SessionCheck): P {
+    if (!principal?.clientId || typeof check !== "function")
+      throw new HeimdallError("unauthenticated");
+    const copy = this.sessionPrincipal(principal);
+    this.sessions.set(copy, check);
+    return copy;
+  }
+  isBound(principal: object) {
+    return this.sessions.has(principal);
   }
   private async bounded<T>(
     action: () => Promise<T>,
@@ -155,7 +173,12 @@ export class IdentityVerifier {
     if (typeof denied !== "boolean") throw new HeimdallError("unavailable");
     return denied;
   }
-  async checkCurrent(principal: Principal, signal?: AbortSignal): Promise<void> {
+  async checkCurrent(
+    principal: Principal,
+    signal?: AbortSignal,
+    workspaceId: string | null = null,
+    authorized = false,
+  ): Promise<void> {
     if (!this.owns(principal)) throw new HeimdallError("invalid_argument");
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
     checkCancellation(bounded);
@@ -164,6 +187,15 @@ export class IdentityVerifier {
       bounded,
     );
     checkCancellation(bounded);
+    this.checkTime(principal, denied);
+    const check = this.sessions.get(principal);
+    if (check) {
+      await this.bounded(() => check(workspaceId, authorized, bounded), bounded);
+      checkCancellation(bounded);
+      this.checkTime(principal, false);
+    }
+  }
+  private checkTime(principal: Principal, denied: boolean) {
     const now = this.now();
     if (denied || now >= principal.expiresAt) throw new HeimdallError("unauthenticated");
     if (

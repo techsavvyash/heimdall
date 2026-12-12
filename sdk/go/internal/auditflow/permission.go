@@ -60,7 +60,7 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 		event["target"] = target
 	}
 	allowed, err := a.writer.run(ctx, event, func(ctx context.Context, decisionID string) (bool, error) {
-		if err := a.verifier.CheckCurrent(ctx, principal); err != nil {
+		if err := a.verifier.CheckScope(ctx, principal, tenant, false); err != nil {
 			return false, err
 		}
 		if !operatorImport {
@@ -73,7 +73,7 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 	if err != nil || !allowed {
 		return false, err
 	}
-	if err := a.verifier.CheckCurrent(ctx, principal); err != nil {
+	if err := a.verifier.CheckScope(ctx, principal, tenant, true); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -33,7 +33,10 @@ type StatusConfig struct {
 	ProductID, Environment, PolicyVersion, ClientID string
 	FreshnessMs                                     *int64
 }
+type SessionCheck func(ctx context.Context, workspaceID string, authorized bool) error
+
 type Principal struct {
+	sessionCheck                 SessionCheck
 	identity                     Identity
 	product, environment, policy string
 	validatedAt, expiresAt       int64
@@ -42,6 +45,17 @@ type Principal struct {
 	kind                         string
 	clientID                     string
 }
+
+// BindSession keeps live authorization state separate from cached identity evidence.
+func (v *IdentityVerifier) BindSession(p *Principal, check SessionCheck) (*Principal, error) {
+	if !v.Owns(p) || p.kind != "human" || p.clientID == "" || check == nil {
+		return nil, contract.ErrUnauthenticated
+	}
+	copy := *p
+	copy.sessionCheck = check
+	return &copy, nil
+}
+func IsSessionBound(p *Principal) bool { return p != nil && p.sessionCheck != nil }
 
 // WithEnterpriseEvidence creates a session-local copy without modifying the cached bearer principal.
 func WithEnterpriseEvidence(p *Principal, evidence contract.EnterpriseEvidence) *Principal {
@@ -125,6 +139,10 @@ func (v *IdentityVerifier) Owns(p *Principal) bool { return p != nil && p.owner 
 // CheckCurrent rechecks the durable deny gate and freshness of a verifier-owned
 // principal immediately before a privileged action.
 func (v *IdentityVerifier) CheckCurrent(ctx context.Context, p *Principal) error {
+	return v.CheckScope(ctx, p, "", false)
+}
+
+func (v *IdentityVerifier) CheckScope(ctx context.Context, p *Principal, workspaceID string, authorized bool) error {
 	if ctx == nil || !v.Owns(p) {
 		return contract.ErrInvalidArgument
 	}
@@ -137,9 +155,21 @@ func (v *IdentityVerifier) CheckCurrent(ctx context.Context, p *Principal) error
 	if e != nil {
 		return e
 	}
+	if err := v.checkTime(p, denied); err != nil {
+		return err
+	}
+	if p.sessionCheck != nil {
+		if _, err := boundedCall(ctx, func() (bool, error) { return false, p.sessionCheck(ctx, workspaceID, authorized) }, false); err != nil {
+			return err
+		}
+	}
 	if e = contract.CheckCancellation(ctx); e != nil {
 		return e
 	}
+	return v.checkTime(p, false)
+}
+
+func (v *IdentityVerifier) checkTime(p *Principal, denied bool) error {
 	now := v.now().UnixMilli()
 	if denied || now >= p.expiresAt {
 		return contract.ErrUnauthenticated
