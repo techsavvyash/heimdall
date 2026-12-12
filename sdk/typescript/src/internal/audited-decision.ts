@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { validateSnapshotAuditBatch } from "./audit-batch.js";
 import { auditDigest, validateAuditReceipt } from "./audit-receipts.js";
 import { validateAuditEvent } from "./audit.js";
 import { bounded } from "./cancellation.js";
@@ -12,6 +13,10 @@ export { bounded };
 
 type Event = Record<string, unknown>;
 type Receipt = Parameters<typeof validateAuditReceipt>[2];
+export type AuditAppendBatch = (
+  events: readonly Event[],
+  signal: AbortSignal,
+) => Promise<Receipt[]>;
 type Requested = Event & {
   productId: string;
   environment: string;
@@ -161,6 +166,36 @@ export async function commitAuditEvent(
       AbortSignal.timeout(5000),
     );
     validateAuditReceipt(event, digest, receipt);
+  } catch {
+    throw new HeimdallError("audit_unavailable");
+  }
+}
+
+export async function commitAuditBatch(
+  events: readonly Requested[],
+  append: AuditAppendBatch,
+  validate: (event: Event) => void,
+  signal: AbortSignal,
+) {
+  try {
+    validateSnapshotAuditBatch(events);
+    const digests = events.map((event) => {
+      validate(event);
+      validateAuditEvent(
+        event as unknown as Parameters<typeof validateAuditEvent>[0],
+        "sdk",
+        () => false,
+      );
+      return auditDigest(event);
+    });
+    const receipts = await bounded(
+      (operation) => append(structuredClone(events), operation),
+      signal,
+    );
+    if (!Array.isArray(receipts) || receipts.length !== events.length) throw new Error();
+    events.forEach((event, index) =>
+      validateAuditReceipt(event, digests[index]!, receipts[index]!),
+    );
   } catch {
     throw new HeimdallError("audit_unavailable");
   }

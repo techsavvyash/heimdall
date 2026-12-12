@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { PostgresAudit } from "../src/internal/postgres/audit.js";
 import { validateAuditShape } from "../src/internal/audit-shape.js";
 import { validateAuditEvent } from "../src/internal/audit.js";
@@ -25,21 +26,54 @@ const bases = () =>
     string,
     Record<string, unknown>
   >;
+function snapshotChildren() {
+  const parentDecisionId = randomUUID();
+  const requestId = randomUUID();
+  return ["invoice.read", "invoice.approve"].map((permission) => ({
+    ...bases().request!,
+    target: { type: "workspace", id: "tenant-1" },
+    action: permission,
+    permission,
+    eventId: randomUUID(),
+    decisionId: randomUUID(),
+    parentDecisionId,
+    requestId,
+    attributes: { workspaceRevision: "23" },
+  }));
+}
+
+function validate(event: Record<string, unknown>) {
+  validateAuditShape(event);
+  validateAuditEvent(event as Parameters<typeof validateAuditEvent>[0], "sdk", () => false);
+}
+
+test("the retained snapshot writer validates the whole group before admission", async () => {
+  const pool = new Pool();
+  const connect = vi.spyOn(pool, "connect");
+  const port = PostgresAudit.forRetainedRuntime(pool, "ledger", "production", [], validate);
+  const [first, second] = snapshotChildren();
+  try {
+    for (const invalid of [
+      { ...second, source: "product" },
+      { ...second, requestId: "another-snapshot" },
+      { ...second, eventId: first!.eventId },
+      { ...second, actor: null },
+    ])
+      await expect(
+        port.appendBatch([first!, invalid], new AbortController().signal),
+      ).rejects.toThrow("invalid_argument");
+    expect(connect).not.toHaveBeenCalled();
+  } finally {
+    await pool.end();
+  }
+});
+
 test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
   "strict v4 retained runtime operations",
   async () => {
     const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL });
     const admin = new Pool({ connectionString: process.env.HEIMDALL_TEST_RETAINED_RUNTIME_ADMIN });
-    const port = PostgresAudit.forRetainedRuntime(
-      pool,
-      "ledger",
-      "production",
-      ["siem"],
-      (event) => {
-        validateAuditShape(event);
-        validateAuditEvent(event as Parameters<typeof validateAuditEvent>[0], "sdk", () => false);
-      },
-    );
+    const port = PostgresAudit.forRetainedRuntime(pool, "ledger", "production", ["siem"], validate);
     try {
       if (process.env.HEIMDALL_TEST_RETAINED_RUNTIME_REJECT === "1") {
         await assert.rejects(port.append(bases().ordinary!), { code: "unavailable" });
@@ -101,6 +135,54 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
         expect({ name: c.name, status }).toEqual({ name: c.name, status: c.expected });
         if (c.stable) assert.deepEqual((await admin.query(snapshot)).rows, before);
       }
+      const requested = snapshotChildren();
+      const batchSignal = new AbortController().signal;
+      const limits = await admin.query<{ row_limit: string }>(
+        "SELECT row_limit::text FROM heimdall_retention.capacity WHERE singleton",
+      );
+      const beforeBatch = (await admin.query(snapshot)).rows;
+      try {
+        // One decision fits. The second would overflow after event and delivery writes.
+        await admin.query(
+          "UPDATE heimdall_retention.capacity SET row_limit=used_rows+reserved_rows+4 WHERE singleton",
+        );
+        await assert.rejects(port.appendBatch(requested, batchSignal), {
+          code: "audit_unavailable",
+        });
+      } finally {
+        await admin.query("UPDATE heimdall_retention.capacity SET row_limit=$1 WHERE singleton", [
+          limits.rows[0]!.row_limit,
+        ]);
+      }
+      assert.deepEqual((await admin.query(snapshot)).rows, beforeBatch);
+
+      const receipts = await port.appendBatch(requested, batchSignal);
+      assert.deepEqual(await port.appendBatch(requested, batchSignal), receipts);
+      assert.deepEqual(
+        await Promise.all(requested.map((event) => port.resolveReceipt(event))),
+        receipts,
+      );
+      const completed = requested.map((event) => ({
+        ...event,
+        eventId: randomUUID(),
+        eventType: "heimdall.authorization.completed",
+        outcome: "allow",
+      }));
+      await assert.rejects(
+        port.appendBatch(
+          [completed[0]!, { ...completed[1]!, attributes: { workspaceRevision: "24" } }],
+          batchSignal,
+        ),
+        { code: "audit_unavailable" },
+      );
+      assert.equal((await port.readResolution(requested[0]!.decisionId))?.state, "pending");
+      const terminalReceipts = await port.appendBatch(completed, batchSignal);
+      assert.deepEqual(await port.appendBatch(completed, batchSignal), terminalReceipts);
+      assert.deepEqual(
+        await Promise.all(completed.map((event) => port.resolveReceipt(event))),
+        terminalReceipts,
+      );
+
       await expect(port.append(bases().ordinary!, AbortSignal.abort())).rejects.toThrow(
         "cancelled",
       );

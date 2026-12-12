@@ -2941,6 +2941,112 @@ test("permission snapshots preserve action order, scope, item receipts and indiv
   expect(s.order.length).toBe(before);
 });
 
+test.each([
+  { fault: "none", code: "ok", graph: 6, completed: 40, unavailable: 0, cancelled: 0 },
+  { fault: "second", code: "unavailable", graph: 2, completed: 7, unavailable: 33, cancelled: 0 },
+  { fault: "cancelled", code: "cancelled", graph: 1, completed: 7, unavailable: 0, cancelled: 33 },
+  {
+    fault: "bad-request-receipt",
+    code: "audit_unavailable",
+    graph: 0,
+    completed: 0,
+    unavailable: 0,
+    cancelled: 0,
+  },
+  {
+    fault: "bad-completion-receipt",
+    code: "audit_unavailable",
+    graph: 6,
+    completed: 40,
+    unavailable: 0,
+    cancelled: 0,
+  },
+])(
+  "permission snapshots batch child receipts with $fault",
+  async ({ fault, code, graph, completed, unavailable, cancelled }) => {
+    const s = setup("snapshots");
+    s.fga.fault = fault;
+    s.options.storage.managed = {
+      source: () => ({ scan: async () => ({ exhausted: true, items: [] }) }),
+      allows: async () => true,
+      workspace: async (workspaceId) => ({
+        schemaVersion: 1,
+        productId: "ledger",
+        environment: "production",
+        workspaceId,
+        name: "acme",
+        lifecycle: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        mutationBlocked: false,
+        revision: "23",
+      }),
+    };
+    const controller = new AbortController();
+    const originalFetch = globalThis.fetch;
+    let dispatches = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/batch-check") && ++dispatches === 2 && fault === "cancelled") {
+        controller.abort();
+        throw new Error("graph call cancelled");
+      }
+      return originalFetch(input, init);
+    });
+    const groups: (readonly Record<string, unknown>[])[] = [];
+    const finalizeSignals: boolean[] = [];
+    s.options.storage.appendAuditBatch = async (events, signal) => {
+      const phase = events[0]?.outcome === "requested" ? "request" : "completion";
+      groups.push(events);
+      finalizeSignals.push(signal.aborted);
+      s.order.push("audit." + phase);
+      const receipts = events.map((event) => ({
+        productId: String(event.productId),
+        environment: String(event.environment),
+        eventId: String(event.eventId),
+        recordedAt: Number(event.recordedAt),
+        payloadDigest: auditDigest(event),
+      }));
+      if (fault === "bad-" + phase + "-receipt") receipts.reverse();
+      return receipts;
+    };
+    const call = { signal: controller.signal };
+    const auth = await createHeimdall(
+      JSON.stringify(s.config),
+      JSON.stringify(s.manifest),
+      { ...s.options, permissionBatchSize: snapshot.batchSize },
+      call,
+    );
+    const actor = await auth.tokens.verify(raw, call);
+    const result = await auth
+      .tenant("acme")
+      .checkPermissions(actor, snapshot.requested, call)
+      .catch((error: unknown) => (error instanceof HeimdallError ? error.code : "unknown"));
+    expect(result).toEqual(code === "ok" ? expectedSnapshot : code);
+    expect(
+      s.order.filter((value) => value.startsWith("batch.") || value.startsWith("audit.")),
+    ).toEqual([
+      "audit.request",
+      ...snapshot.chunks.slice(0, graph).map((n) => "batch." + n),
+      ...(graph ? ["audit.completion"] : []),
+    ]);
+    expect(s.events.filter((event) => event.parentDecisionId !== undefined)).toEqual([]);
+    expect(groups.map((group) => group.length)).toEqual(graph ? [40, 40] : [40]);
+    expect(finalizeSignals).toEqual(graph ? [false, false] : [false]);
+    expect(new Set(groups.flat().map((event) => JSON.stringify(event.attributes)))).toEqual(
+      new Set(['{"workspaceRevision":"23"}']),
+    );
+    const terminals = groups[1] ?? [];
+    expect(terminals.filter((e) => e.outcome === "allow" || e.outcome === "deny")).toHaveLength(
+      completed,
+    );
+    expect(terminals.filter((e) => e.outcome === "unavailable")).toHaveLength(unavailable);
+    expect(terminals.filter((e) => e.outcome === "cancelled")).toHaveLength(cancelled);
+    expect(terminals.map((event) => event.decisionId)).toEqual(
+      graph ? groups[0]!.map((event) => event.decisionId) : [],
+    );
+  },
+);
+
 test("the Effect service checks a snapshot at each evaluation", async () => {
   const s = setup("snapshots");
   const layer = HeimdallService.layer(

@@ -99,6 +99,7 @@ export function createPostgresStorage(pool: Pool, options: PostgresStorageOption
     ...(boundSessions ? { boundSessions } : {}),
     identity: Object.freeze(identities),
     appendAudit: audit.append,
+    appendAuditBatch: audit.appendBatch,
   });
 }
 

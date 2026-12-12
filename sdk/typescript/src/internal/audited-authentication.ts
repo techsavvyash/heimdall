@@ -21,7 +21,13 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { IdentityVerifier } from "./identity-verifier.js";
-import { AuditedDecision, bounded, commitAuditEvent, known } from "./audited-decision.js";
+import {
+  AuditedDecision,
+  bounded,
+  commitAuditEvent,
+  known,
+  type AuditAppendBatch,
+} from "./audited-decision.js";
 import { domainPromise, domainSync, failureForAudit, providerPromise } from "./effect-runtime.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
 
@@ -98,6 +104,7 @@ export class AuditedAuthentication {
     private readonly now: () => number = Date.now,
     private readonly tenantSSO?: TenantSSOPolicySource,
     lifetime?: AbortSignal,
+    private readonly appendBatch?: AuditAppendBatch,
   ) {
     if (
       ![config.productId, config.environment].every((v) => /^[A-Za-z0-9_-]{1,64}$/.test(v)) ||
@@ -372,6 +379,7 @@ export class AuditedAuthentication {
                 actor: this.auditActor(principal),
                 user: encodeIdentity(principal.issuer, principal.subject),
                 append: this.append,
+                ...(this.appendBatch ? { appendBatch: this.appendBatch } : {}),
                 now: this.now,
                 allowedByClient: (action) =>
                   !this.clients ||
