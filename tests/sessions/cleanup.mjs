@@ -131,6 +131,25 @@ export async function verifyProviderCleanup({
   assert.equal(issuer.refreshable(issuer.successor(token(lost)).refreshToken), true);
   await refuse(second, "use", using(lost), expected.localDenial);
 
+  const arriving = await make(second, "web");
+  const late = issuer.holdRefresh(token(arriving));
+  const rotation = send(first, "refresh", using(arriving));
+  const recovering = command("cleanup-late-rotation", arriving.familyId);
+  try {
+    await waitForDispatch(late, rotation);
+    await value(second, "revoke", recovering);
+    await lab.admin.query(
+      "UPDATE heimdall_bindings.families SET refresh_deadline=1 WHERE family_id=$1",
+      [arriving.familyId],
+    );
+    assert.equal(await cleanup(second, recovering), expected.lateRotation.beforeCapture);
+  } finally {
+    late.release();
+    assert.equal((await rotation).error, expected.localDenial);
+  }
+  assert.equal(await cleanup(first, recovering), expected.lateRotation.afterCapture);
+  assert.equal(issuer.refreshable(issuer.successor(token(arriving)).refreshToken), false);
+
   const others = await Promise.all(
     Array.from({ length: 8 }, (_, i) => make(second, "mobile", `subject-${i}`)),
   );

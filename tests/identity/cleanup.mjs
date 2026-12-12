@@ -19,7 +19,6 @@ try {
         await openPair(lab, pair, async (a, b) => {
           stage = "operator sign-in";
           const { credential } = await login(lab, a, b);
-          await a.call("authenticate", { credential, actor: "operator" });
           for (const profile of ["browser", "native", "cli"]) {
             stage = profile + " sign-in";
             const options = { actor: "reader", user: lab.users.reader, profile };
@@ -34,16 +33,21 @@ try {
               target: lost.sessionId,
               key: `cleanup-${a.language}-${profile}`,
             };
+            await a.call("authenticate", { credential, actor: "operator" });
             const cut = await a.call("revoke", request);
             assert.equal(cut.status, "confirmed");
             assert.equal(cut.providerCleanup, "confirmed");
             await b.call("refresh", { credential: lost }, "unauthenticated");
             await b.call("refresh", { credential: sibling });
-            stage = profile + " replay and fresh sign-in";
+            stage = profile + " fresh sign-in";
             const fresh = (await login(lab, a, b, options)).credential;
+            stage = profile + " cutoff replay";
+            await b.call("authenticate", { credential, actor: "operator" });
             assert.deepEqual(await b.call("revoke", request), { ...cut, replayed: true });
+            stage = profile + " maintenance retry";
             const cleanup = await b.call("retryProviderCleanup", { actor: "operator", target });
             assert.equal(cleanup.providerCleanup, "confirmed");
+            stage = profile + " fresh grant refresh";
             await a.call("refresh", { credential: fresh });
           }
         });
@@ -53,7 +57,21 @@ try {
   console.log(
     "Provider cleanup confirmed for browser, native and CLI across TS Promise, Effect and Go",
   );
-} catch {
-  console.error("Provider cleanup proof failed during " + stage);
+} catch (error) {
+  const category =
+    typeof error?.actual === "string" &&
+    [
+      "unauthenticated",
+      "unavailable",
+      "forbidden",
+      "conflict",
+      "invalid_argument",
+      "unexpected",
+      "pending",
+      "unknown",
+    ].includes(error.actual)
+      ? " (" + error.actual + ")"
+      : "";
+  console.error("Provider cleanup proof failed during " + stage + category);
   process.exitCode = 1;
 }

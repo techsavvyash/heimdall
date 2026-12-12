@@ -438,6 +438,19 @@ async function pair(lab, issuer, writer, reader) {
       await refuse(second, "use", using(employeeWeb), "unauthenticated");
       await refuse(second, "refresh", using(employeeWeb), "unauthenticated");
       await refuse(second, "issue", heldLogin, "unauthenticated");
+      for (const clientId of ["web", "mobile"]) {
+        assert.equal(
+          await value(first, "retryProviderCleanup", {
+            deployment: directoryDeployment,
+            actor: operator,
+            clientId,
+          }),
+          "confirmed",
+        );
+      }
+      assert.equal(issuer.refreshable(employeeWeb.request.issue.tokens.refreshToken), false);
+      const directorySuccessor = issuer.successor(employeeMobile.request.issue.tokens.refreshToken);
+      assert.equal(issuer.refreshable(directorySuccessor.refreshToken), false);
       for (const unaffected of [otherIdentity, otherDeployment, otherDirectoryProduct])
         await value(second, "use", using(unaffected));
       const reactivated = await issue(second, "web", employee, { deployment: directoryDeployment });
