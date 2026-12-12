@@ -5,14 +5,7 @@ import { configureSCIM, zitadelAPI } from "./directory.mjs";
 import { withKeycloak } from "./keycloak.mjs";
 import { federationRedirect } from "./redirect.mjs";
 
-async function registerSAMLClient(
-  keycloak,
-  stack,
-  realmAdmin,
-  providerId,
-  upstreamSubject,
-  signal,
-) {
+async function registerSAMLClient(keycloak, stack, realmAdmin, providerId, signal) {
   const { issuer } = stack;
   const { api } = keycloak;
   const metadata = await fetch(issuer + "/idps/" + providerId + "/saml/metadata", {
@@ -59,19 +52,23 @@ async function registerSAMLClient(
     ...profile,
     unmanagedAttributePolicy: "ADMIN_EDIT",
   });
-  const path = realmAdmin + "/users/" + upstreamSubject;
-  const upstreamUser = await api("GET", path);
   const attribute = "saml.persistent.name.id.for." + entityId;
-  await api("PUT", path, {
-    ...upstreamUser,
-    attributes: { ...upstreamUser.attributes, [attribute]: [upstreamSubject] },
-  });
-  const configured = await api("GET", path);
-  assert(
-    configured.attributes?.[attribute]?.[0] === upstreamSubject,
-    "Keycloak did not retain the persistent SAML NameID",
-  );
-  return acs;
+  return {
+    acs,
+    async bind(upstreamSubject) {
+      const path = realmAdmin + "/users/" + upstreamSubject;
+      const upstreamUser = await api("GET", path);
+      await api("PUT", path, {
+        ...upstreamUser,
+        attributes: { ...upstreamUser.attributes, [attribute]: [upstreamSubject] },
+      });
+      const configured = await api("GET", path);
+      assert(
+        configured.attributes?.[attribute]?.[0] === upstreamSubject,
+        "Keycloak did not retain the persistent SAML NameID",
+      );
+    },
+  };
 }
 
 async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) {
@@ -79,8 +76,6 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
   const realm = "heimdall-" + suffix;
   const realmAdmin = "/admin/realms/" + realm;
   const upstreamIssuer = keycloak.publicOrigin + "/realms/" + realm;
-  const username = "enterprise-user";
-  const loginPassword = password();
   const clientId = "heimdall-zitadel";
   const clientSecret = randomBytes(32).toString("hex");
   await keycloak.api("POST", "/admin/realms", {
@@ -103,21 +98,6 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
       redirectUris: [stack.issuer + "/idps/callback"],
     });
   }
-  await keycloak.api("POST", realmAdmin + "/users", {
-    username,
-    enabled: true,
-    email,
-    emailVerified: true,
-    firstName: "Enterprise",
-    lastName: "Fixture",
-    credentials: [{ type: "password", value: loginPassword, temporary: false }],
-  });
-  const users = await keycloak.api(
-    "GET",
-    realmAdmin + "/users?username=" + username + "&exact=true",
-  );
-  assert(users.length === 1 && users[0].id, "Upstream fixture user lookup failed");
-  const upstreamSubject = users[0].id;
   const { organizationId } = await zitadel.call("POST", "/v2/organizations", {
     body: { name: "heimdall-enterprise-" + suffix },
   });
@@ -131,7 +111,7 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
   };
   let metadataXml;
   if (protocol === "saml") {
-    const metadata = await fetch(
+    const metadata = await keycloak.fetch(
       keycloak.origin + "/realms/" + realm + "/protocol/saml/descriptor",
       {
         redirect: "error",
@@ -177,25 +157,11 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
       idp.state === "IDP_STATE_ACTIVE",
     "ZITADEL provider lacked the expected organization, protocol or active status",
   );
-  const samlAcs =
+  const saml =
     protocol === "saml"
-      ? await registerSAMLClient(keycloak, stack, realmAdmin, providerId, upstreamSubject, signal)
+      ? await registerSAMLClient(keycloak, stack, realmAdmin, providerId, signal)
       : undefined;
   const scim = await configureSCIM(zitadel, stack.issuer, organizationId, suffix, signal);
-  const account = await scim.create({
-    email,
-    externalId: "employee-" + suffix,
-    username: "employee-" + suffix + "@example.invalid",
-  });
-  const subject = account.id;
-  assert(subject, "SCIM fixture initial user was not provisioned");
-  await scim.observe(subject, (user) => user.active === true);
-  const identity = await scim.readIdentity(subject);
-  assert(identity.user?.details?.resourceOwner === organizationId, "SCIM user ownership mismatch");
-  assert(identity.user?.human?.email?.email === email, "SCIM and issuer email records differ");
-  await zitadel.call("POST", "/v2/users/" + subject + "/links", {
-    body: { idpLink: { idpId: providerId, userId: upstreamSubject, userName: username } },
-  });
 
   async function beginIntent(successUrl, failureUrl) {
     const { authUrl } = await zitadel.call("POST", "/v2/idp_intents", {
@@ -206,53 +172,10 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
     return authUrl;
   }
 
-  async function verifiedIntent(callback) {
-    const target = new URL(callback);
-    const id = target.searchParams.get("id");
-    const token = target.searchParams.get("token");
-    assert(id && token, "Provider callback lacks intent credentials");
-    const intent = await zitadel.call("POST", "/v2/idp_intents/" + encodeURIComponent(id), {
-      token: stack.loginToken,
-      body: { idpIntentToken: token },
-    });
-    assert(
-      intent.userId === subject &&
-        intent.idpInformation?.idpId === providerId &&
-        intent.idpInformation?.userId === upstreamSubject,
-      "ZITADEL intent returned unexpected federation evidence",
-    );
-    return { id, token };
-  }
-
-  async function createFederatedSession(callback) {
-    const intent = await verifiedIntent(callback);
-    const session = await zitadel.call("POST", "/v2/sessions", {
-      token: stack.loginToken,
-      body: {
-        checks: {
-          user: { userId: subject },
-          idpIntent: { idpIntentId: intent.id, idpIntentToken: intent.token },
-        },
-      },
-    });
-    assert(session.sessionId && session.sessionToken, "ZITADEL did not issue a federated session");
-    const { session: read } = await zitadel.call("GET", "/v2/sessions/" + session.sessionId, {
-      token: stack.loginToken,
-    });
-    assert(
-      read?.factors?.user?.id === subject && read.factors.intent?.verifiedAt,
-      "ZITADEL session does not contain the expected subject or verified intent factor",
-    );
-    return session;
-  }
-
-  return {
+  const directory = {
     protocol,
     organizationId,
     providerId,
-    subject,
-    upstreamSubject,
-    email,
     policy: {
       protocol,
       organizationId,
@@ -262,23 +185,132 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
     },
     scim,
     beginIntent,
-    verifiedIntent,
-    createFederatedSession,
-    followRedirect: federationRedirect({
-      protocol,
-      issuer: stack.issuer,
-      keycloak,
-      username,
-      password: loginPassword,
-      samlAcs,
-      signal,
-    }),
+    async provision({ email, mapped = true }) {
+      const username = "employee-" + randomUUID();
+      const loginPassword = password();
+      await keycloak.api("POST", realmAdmin + "/users", {
+        username,
+        enabled: true,
+        email,
+        emailVerified: true,
+        firstName: "Enterprise",
+        lastName: "Fixture",
+        credentials: [{ type: "password", value: loginPassword, temporary: false }],
+      });
+      const users = await keycloak.api(
+        "GET",
+        realmAdmin + "/users?username=" + username + "&exact=true",
+      );
+      assert(users.length === 1 && users[0].id, "Upstream fixture user lookup failed");
+      const upstreamSubject = users[0].id;
+      await saml?.bind(upstreamSubject);
+
+      let subject;
+      const idpLink = { idpId: providerId, userId: upstreamSubject, userName: username };
+      if (mapped) {
+        const account = await scim.create({
+          email,
+          externalId: username,
+          username: username + "@example.invalid",
+        });
+        subject = account.id;
+        assert(subject, "SCIM fixture user was not provisioned");
+        await scim.observe(subject, (user) => user.active === true);
+        await zitadel.call("POST", "/v2/users/" + subject + "/links", { body: { idpLink } });
+      } else {
+        const account = await zitadel.call("POST", "/v2/users/new", {
+          body: {
+            organizationId,
+            username,
+            human: {
+              profile: { givenName: "Enterprise", familyName: "Unmapped" },
+              email: { email, isVerified: true },
+              idpLinks: [idpLink],
+            },
+          },
+        });
+        subject = account.id;
+        assert(subject, "The unmapped federation user was not provisioned");
+        const status = await scim.status(subject);
+        assert(status === 404, "A non-SCIM user appeared in the scoped directory");
+      }
+      const identity = await scim.readIdentity(subject);
+      assert(
+        identity.user?.details?.resourceOwner === organizationId,
+        "Identity ownership mismatch",
+      );
+      assert(
+        identity.user?.human?.email?.email === email,
+        "Fixture email does not match the issuer record",
+      );
+
+      async function verifiedIntent(callback) {
+        const target = new URL(callback);
+        const id = target.searchParams.get("id");
+        const token = target.searchParams.get("token");
+        assert(id && token, "Provider callback lacks intent credentials");
+        const intent = await zitadel.call("POST", "/v2/idp_intents/" + encodeURIComponent(id), {
+          token: stack.loginToken,
+          body: { idpIntentToken: token },
+        });
+        assert(
+          intent.userId === subject &&
+            intent.idpInformation?.idpId === providerId &&
+            intent.idpInformation?.userId === upstreamSubject,
+          "ZITADEL intent returned unexpected federation evidence",
+        );
+        return { id, token };
+      }
+
+      async function createFederatedSession(callback) {
+        const intent = await verifiedIntent(callback);
+        const session = await zitadel.call("POST", "/v2/sessions", {
+          token: stack.loginToken,
+          body: {
+            checks: {
+              user: { userId: subject },
+              idpIntent: { idpIntentId: intent.id, idpIntentToken: intent.token },
+            },
+          },
+        });
+        assert(
+          session.sessionId && session.sessionToken,
+          "ZITADEL did not issue a federated session",
+        );
+        const { session: read } = await zitadel.call("GET", "/v2/sessions/" + session.sessionId, {
+          token: stack.loginToken,
+        });
+        assert(
+          read?.factors?.user?.id === subject && read.factors.intent?.verifiedAt,
+          "ZITADEL session does not contain the expected subject or verified intent factor",
+        );
+        return session;
+      }
+      return {
+        ...directory,
+        subject,
+        upstreamSubject,
+        email,
+        verifiedIntent,
+        createFederatedSession,
+        followRedirect: federationRedirect({
+          protocol,
+          issuer: stack.issuer,
+          keycloak,
+          username,
+          password: loginPassword,
+          samlAcs: saml?.acs,
+          signal,
+        }),
+      };
+    },
   };
+  return directory.provision({ email });
 }
 
 export async function withEnterpriseDirectories(
   stack,
-  { keycloakHome, network = "process", signal },
+  { keycloakHome, network = "process", signal, tls },
   callback,
 ) {
   assert(
@@ -319,6 +351,6 @@ export async function withEnterpriseDirectories(
       );
       return callback({ stack, directories: { saml, oidc } });
     },
-    { home: keycloakHome, network, signal: operation },
+    { home: keycloakHome, network, signal: operation, tls },
   );
 }
