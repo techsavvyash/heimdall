@@ -18,6 +18,13 @@ import (
 
 func main() { os.Exit(run()) }
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		if len(os.Args) != 2 {
+			return 2
+		}
+		fmt.Fprintln(os.Stdout, contract.SDKVersion)
+		return 0
+	}
 	sqlPath := flag.String("sql", "", "path to the checksum-pinned selected migration")
 	initialize := flag.Bool("initialize-session-schema", false, "explicitly authorize installation in the selected application database")
 	managedOwnership := flag.Bool("upgrade-managed-ownership", false, "upgrade managed storage for multiple owners")

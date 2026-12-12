@@ -6,11 +6,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
+
+func TestVersionWithoutDatabase(t *testing.T) {
+	t.Setenv("HEIMDALL_KEY_DATABASE_URL", "")
+	var out, diagnostic bytes.Buffer
+	if code := run([]string{"--version"}, &out, &diagnostic); code != 0 || out.String() != contract.SDKVersion+"\n" || diagnostic.Len() != 0 {
+		t.Fatal("version does not match the SDK")
+	}
+}
 
 func TestArgumentsFailBeforeDatabase(t *testing.T) {
 	t.Setenv("HEIMDALL_KEY_DATABASE_URL", "postgres://private-secret@invalid")
-	for _, args := range [][]string{{}, {"--status", "--initialize"}, {"--register", "--key-file", "private-file", "--limit", "1"}, {"--retire", "--fingerprint", "bad"}, {"--status", "--key-file", "private-file"}, {"--initialize"}, {"--register", "--fresh-key", "--key-file", "private-file", "--limit", "4294967296"}, {"--status", "--password=private-secret"}} {
+	for _, args := range [][]string{{}, {"--version", "--initialize"}, {"--status", "--initialize"}, {"--register", "--key-file", "private-file", "--limit", "1"}, {"--retire", "--fingerprint", "bad"}, {"--status", "--key-file", "private-file"}, {"--initialize"}, {"--register", "--fresh-key", "--key-file", "private-file", "--limit", "4294967296"}, {"--status", "--password=private-secret"}} {
 		var out, diagnostic bytes.Buffer
 		if code := run(args, &out, &diagnostic); code != 2 {
 			t.Fatalf("expected usage failure, got %d", code)
