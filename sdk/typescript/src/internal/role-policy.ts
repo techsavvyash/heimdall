@@ -9,6 +9,7 @@ import type {
   CustomRole,
   Definition,
   Initialization,
+  Migration,
   MigrationPreview,
   Ports,
   ReadResult,
@@ -70,6 +71,7 @@ export type RolePolicy = Readonly<{
   unassign(actor: Principal, input: Assignment, call: Call): Promise<Receipt>;
   initialize(actor: Principal, input: Initialization, call: Call): Promise<Receipt>;
   preview(actor: Principal, call: Call): Promise<MigrationPreview>;
+  migrate(actor: Principal, input: Migration, call: Call): Promise<Receipt>;
   recover(actor: Principal, input: Recovery, call: Call): Promise<Receipt>;
 }>;
 
@@ -89,7 +91,12 @@ type FacadePorts = Pick<Ports, "store" | "generation" | "hasRole" | "apply" | "m
   ): Promise<boolean>;
   audit(scope: Scope, actor: Principal, event: Audit, signal: AbortSignal): Promise<void>;
 };
-const maintenance = new Set<Authorization["action"]>(["initialize", "preview", "recover"]);
+const maintenance = new Set<Authorization["action"]>([
+  "initialize",
+  "preview",
+  "recover",
+  "migrate",
+]);
 
 export function tenantRolePolicy(
   definition: Definition,
@@ -197,6 +204,10 @@ export function tenantRolePolicy(
     preview: (actor, call) =>
       invoke(actor, "preview", call, (engine, user, signal) =>
         engine.preview(scoped, user, signal),
+      ),
+    migrate: (actor, input, call) =>
+      invoke(actor, "migrate", call, (engine, user, signal) =>
+        engine.migrate(scoped, user, input, signal),
       ),
     recover: (actor, input, call) =>
       invoke(actor, "recover", call, (engine, user, signal) =>

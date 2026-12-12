@@ -70,7 +70,7 @@ func validLabel(value string) bool {
 }
 func validState(state *State) bool {
 	if state == nil || state.Revision < 1 || state.Revision > maxRevision || state.Switches == nil ||
-		state.Defaults == nil || state.Roles == nil || len(state.Roles) > contract.MaxCustomRoles {
+		state.Defaults == nil || state.Mapping.Adjustments == nil || state.Mapping.CustomPermissions == nil || state.Roles == nil || len(state.Roles) > contract.MaxCustomRoles {
 		return false
 	}
 	ids, labels := map[string]bool{}, map[string]bool{}
@@ -231,9 +231,12 @@ func cloneState(state *State) State {
 		role.Assignments = maps.Clone(role.Assignments)
 		roles[index] = role
 	}
-	return State{Revision: state.Revision, Switches: clonePairs(state.Switches), Defaults: clonePairs(state.Defaults), Roles: roles}
+	return State{Revision: state.Revision, Switches: clonePairs(state.Switches), Defaults: clonePairs(state.Defaults), Mapping: state.Mapping, Roles: roles}
 }
 func (s *Service) execute(ctx context.Context, scope Scope, auth Authorization, request Request, payload []any, plan plan) (Receipt, error) {
+	return s.executeRequest(ctx, scope, auth, request, "", payload, plan)
+}
+func (s *Service) executeRequest(ctx context.Context, scope Scope, auth Authorization, request Request, proof string, payload []any, plan plan) (Receipt, error) {
 	if err := check(ctx, scope, auth.Actor); err != nil {
 		return Receipt{}, err
 	}
@@ -265,7 +268,7 @@ func (s *Service) execute(ctx context.Context, scope Scope, auth Authorization, 
 		return Receipt{}, err
 	}
 
-	operation, err := s.reserve(ctx, scope, auth, request, plan, id, fingerprint, actorHash)
+	operation, err := s.reserve(ctx, scope, auth, request, plan, id, fingerprint, actorHash, proof)
 	if err != nil {
 		if errors.Is(err, contract.ErrConflict) || errors.Is(err, contract.ErrUnavailable) {
 			won, replayErr := replay()
@@ -290,10 +293,8 @@ func (s *Service) execute(ctx context.Context, scope Scope, auth Authorization, 
 			writes = append(writes, change)
 		}
 	}
-	if len(writes) != 0 {
-		if err := s.ports.Apply(ctx, scope, operation.Binding, writes); err != nil {
-			return Receipt{}, unknown
-		}
+	if err := s.apply(ctx, scope, operation, writes); err != nil {
+		return Receipt{}, unknown
 	}
 	if len(operation.Changes) != 0 {
 		matched, err := s.ports.Matches(ctx, scope, operation.Binding, operation.Changes)
@@ -311,7 +312,7 @@ func (s *Service) execute(ctx context.Context, scope Scope, auth Authorization, 
 	return receipt, nil
 }
 
-func (s *Service) reserve(ctx context.Context, scope Scope, auth Authorization, request Request, plan plan, id, fingerprint, actorHash string) (Operation, error) {
+func (s *Service) reserve(ctx context.Context, scope Scope, auth Authorization, request Request, plan plan, id, fingerprint, actorHash, proof string) (Operation, error) {
 	snap, err := s.ports.Store.Load(ctx, scope)
 	if err != nil {
 		return Operation{}, err
@@ -320,13 +321,21 @@ func (s *Service) reserve(ctx context.Context, scope Scope, auth Authorization, 
 		return Operation{}, contract.ErrUnavailable
 	}
 	initial := auth.Action == Initialize
-	next := State{Switches: map[string]map[string]bool{}, Defaults: clonePairs(s.defaults), Roles: []roleRecord{}}
+	next := State{Switches: map[string]map[string]bool{}, Defaults: clonePairs(s.defaults), Mapping: s.definition.Mapping, Roles: []roleRecord{}}
+	migrating := auth.Action == Migrate
 	if initial {
 		if snap.State != nil {
 			return Operation{}, contract.ErrConflict
 		}
 	} else {
-		if snap.State == nil || snap.Binding == nil || *snap.Binding != s.definition.Binding {
+		if snap.State == nil || snap.Binding == nil {
+			return Operation{}, contract.ErrUnavailable
+		}
+		if migrating {
+			if snap.Binding.StoreID != s.definition.Binding.StoreID || snap.Binding.ManifestVersion >= s.definition.Binding.ManifestVersion {
+				return Operation{}, contract.ErrConflict
+			}
+		} else if *snap.Binding != s.definition.Binding {
 			return Operation{}, contract.ErrUnavailable
 		}
 		next = cloneState(snap.State)
@@ -334,8 +343,17 @@ func (s *Service) reserve(ctx context.Context, scope Scope, auth Authorization, 
 			return Operation{}, contract.ErrConflict
 		}
 	}
-	if err := s.authorize(ctx, scope, auth, initial); err != nil {
+	if err := s.authorize(ctx, scope, auth, initial || migrating); err != nil {
 		return Operation{}, err
+	}
+	if migrating {
+		proved, err := s.ports.VerifyQuiescence(ctx, scope, *snap.Binding, id, proof)
+		if err != nil {
+			return Operation{}, err
+		}
+		if !proved {
+			return Operation{}, contract.ErrUnavailable
+		}
 	}
 	next.Revision++
 	changes := []Change{}
@@ -349,6 +367,9 @@ func (s *Service) reserve(ctx context.Context, scope Scope, auth Authorization, 
 	operation := Operation{
 		ID: id, Digest: fingerprint, Binding: s.definition.Binding, ActorHash: actorHash, Action: auth.Action,
 		BaseRevision: next.Revision - 1, Next: next, Changes: changes, RoleID: selected,
+	}
+	if migrating {
+		operation.PreviousBinding = snap.Binding
 	}
 	if err := s.audit(ctx, scope, Audit{Authorization: auth, Phase: "allowed", OperationID: id}); err != nil {
 		return Operation{}, err
@@ -391,6 +412,15 @@ func (s *Service) Recover(ctx context.Context, scope Scope, actor, id, proof str
 	if !quiet {
 		return Receipt{}, contract.ErrUnavailable
 	}
+	if op.PreviousBinding != nil {
+		quiet, err := s.ports.VerifyQuiescence(ctx, scope, *op.PreviousBinding, id, proof)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if !quiet {
+			return Receipt{}, contract.ErrUnavailable
+		}
+	}
 	matched, err := s.ports.Matches(ctx, scope, op.Binding, op.Changes)
 	if err != nil {
 		return Receipt{}, err
@@ -401,7 +431,11 @@ func (s *Service) Recover(ctx context.Context, scope Scope, actor, id, proof str
 		for index := range original {
 			original[index].Present = original[index].Before
 		}
-		matched, err = s.ports.Matches(ctx, scope, op.Binding, original)
+		originalBinding := op.Binding
+		if op.PreviousBinding != nil {
+			originalBinding = *op.PreviousBinding
+		}
+		matched, err = s.ports.Matches(ctx, scope, originalBinding, original)
 		if err != nil {
 			return Receipt{}, err
 		}

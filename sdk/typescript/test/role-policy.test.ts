@@ -456,7 +456,17 @@ it("requires an initialized policy and a live database gate", async () => {
   const db = postgresRolePolicyStore({ connect: async () => fake } as unknown as Pool);
   const { binding } = definition(true, true).definition;
   await expect(db.ready(scope, binding, signal)).rejects.toThrow("unavailable");
-  row = { ...row, binding, body: { revision: 1, switches: {}, defaults: {}, roles: [] } };
+  row = {
+    ...row,
+    binding,
+    body: {
+      revision: 1,
+      switches: {},
+      defaults: {},
+      mapping: definition(true, true).definition.mapping,
+      roles: [],
+    },
+  };
   await expect(db.ready(scope, binding, signal)).resolves.toBeUndefined();
   row.mutation_blocked = true;
   await expect(db.ready(scope, binding, signal)).rejects.toThrow("unavailable");
@@ -565,4 +575,51 @@ it("validates runtime options before storage access and captures the selected ca
   ).rejects.toThrow("unavailable");
   expect(dbCalls).toBe(1);
   expect(actorVerified).toBe(true);
+});
+
+it("migrates only after quiescence, preserving overrides and removing retired relation edges", async () => {
+  const old = definition(true, true).definition;
+  const { ports, setters, tuples } = runtime();
+  const prior = createRolePolicy(old, ports);
+  await prior.initialize(scope, actor, { idempotencyKey: "init" }, signal);
+  await prior.set(
+    scope,
+    actor,
+    {
+      expectedRevision: 1,
+      idempotencyKey: "set",
+      role: "editor",
+      permission: "document.publish",
+      enabled: true,
+    },
+    signal,
+  );
+  const next = structuredClone(old);
+  next.binding = { ...next.binding, manifestVersion: 2, modelId: "next" };
+  next.mapping.adjustments.editor!["document.publish"] = {
+    ...next.mapping.adjustments.editor!["document.publish"]!,
+    relation: "ap_1",
+  };
+  const seen: string[] = [];
+  const candidate = createRolePolicy(next, {
+    ...ports,
+    apply: (scope, binding, changes, signal) => {
+      seen.push(binding.modelId);
+      return ports.apply(scope, binding, changes, signal);
+    },
+  });
+  const request = { expectedRevision: 2, idempotencyKey: "migrate", proof: "writers-drained" };
+  await expect(candidate.migrate(scope, actor, request, signal)).rejects.toThrow("unavailable");
+  setters.quiescent(true);
+  await expect(candidate.migrate(scope, actor, request, signal)).resolves.toMatchObject({
+    revision: 3,
+  });
+  expect(seen).toEqual(["pinned", "next"]);
+  expect(tuples.has("workspace:north#r_0|ap_0|workspace:north")).toBe(false);
+  expect(tuples.has("workspace:north#r_0|ap_1|workspace:north")).toBe(true);
+  await expect(candidate.read(scope, actor, signal)).resolves.toMatchObject({
+    revision: 3,
+    switches: { editor: { "document.publish": { enabled: true, overridden: true } } },
+  });
+  await expect(prior.read(scope, actor, signal)).rejects.toThrow("unavailable");
 });

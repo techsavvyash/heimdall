@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 import { expect, it } from "vitest";
@@ -30,7 +31,7 @@ it.skipIf(!dbURL || !fgaURL)(
     const pool = new Pool({ connectionString: dbURL });
     const signal = AbortSignal.timeout(15_000);
     const { scope, actor, target } = fixture;
-    const smokeScope = { ...scope, productId: "role_live" };
+    const smokeScope = { ...scope, productId: "role_live_" + randomUUID().replaceAll("-", "") };
     const south = { ...smokeScope, workspaceId: "south" };
     const manifest = structuredClone(fixture.defaultManifest);
     manifest.productId = smokeScope.productId;
@@ -84,6 +85,7 @@ it.skipIf(!dbURL || !fgaURL)(
       const { roles, permissions, resources } = compiled;
       const binding = { modelId, storeId, modelHash: compiled.modelHash, manifestVersion: 1 };
       const store = postgresRolePolicyStore(pool);
+      const pins = new Map([[modelId, binding]]);
       const object = "workspace:" + smokeScope.workspaceId;
       const resource = "resource_document:doc";
       await edge(storeId, modelId, [
@@ -107,10 +109,10 @@ it.skipIf(!dbURL || !fgaURL)(
         hasRole: async (_scope, user, role) => user === actor && role === "owner",
         canGrant: async () => true,
         apply: async (_scope, pin, changes) => {
-          expect(pin).toEqual(binding);
+          expect(pin).toEqual(pins.get(pin.modelId));
           await edge(
             storeId,
-            modelId,
+            pin.modelId,
             changes.filter((change) => change.present).map((change) => change.tuple),
             changes.filter((change) => !change.present).map((change) => change.tuple),
           );
@@ -250,6 +252,70 @@ it.skipIf(!dbURL || !fgaURL)(
         false,
       );
       expect(audit.filter((phase) => phase === "confirmed")).toHaveLength(6);
+      lose = false;
+      await api.set(
+        smokeScope,
+        actor,
+        {
+          expectedRevision: 5,
+          idempotencyKey: "again",
+          role: "editor",
+          permission: "document.publish",
+          enabled: true,
+        },
+        signal,
+      );
+      const candidateManifest = structuredClone(manifest);
+      candidateManifest.version = 2;
+      candidateManifest.workspaceRoleControls!.editPredefined = false;
+      const candidate = compileTenantModel(candidateManifest, {
+        productId: smokeScope.productId,
+        clientKey: "web",
+        manifestVersion: 2,
+      });
+      const { authorization_model_id: candidateId } = await fga<{ authorization_model_id: string }>(
+        path + "/authorization-models",
+        candidate.model,
+      );
+      const candidateBinding = {
+        storeId,
+        modelId: candidateId,
+        modelHash: candidate.modelHash,
+        manifestVersion: 2,
+      };
+      pins.set(candidateId, candidateBinding);
+      const maintenance = createRolePolicy(
+        { binding: candidateBinding, mapping: candidate.rolePolicy! },
+        ports,
+      );
+      await expect(maintenance.preview(smokeScope, actor, signal)).resolves.toMatchObject({
+        revision: 6,
+        removedAdjustments: [{ role: "editor", permission: "document.publish" }],
+      });
+      await expect(
+        maintenance.migrate(
+          smokeScope,
+          actor,
+          { expectedRevision: 6, idempotencyKey: "migrate", proof: "drained" },
+          signal,
+        ),
+      ).resolves.toMatchObject({ revision: 7, status: "confirmed" });
+      await expect(store.ready(smokeScope, candidateBinding, signal)).resolves.toBeUndefined();
+      await expect(store.ready(smokeScope, binding, signal)).rejects.toThrow("unavailable");
+      await expect(
+        ports.matches(
+          smokeScope,
+          candidateBinding,
+          [
+            {
+              tuple: { user: object + "#" + roles.editor!.assignment, object, relation: "ap_0" },
+              before: true,
+              present: false,
+            },
+          ],
+          signal,
+        ),
+      ).resolves.toBe(true);
     } finally {
       await pool.end();
     }

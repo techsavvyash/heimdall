@@ -390,3 +390,46 @@ func TestPreviewBlockedActivation(t *testing.T) {
 		t.Fatalf("migration preview: %+v %v", preview, err)
 	}
 }
+
+func TestRoleMigration(t *testing.T) {
+	f := readFixture(t)
+	d := definition(t, f, true, true)
+	r := fixtureRuntime(f)
+	prior := setup(t, f, d, r, f.Scope)
+	ctx := t.Context()
+	if _, err := prior.Set(ctx, f.Scope, f.Actor, Adjustment{Request: Request{1, "enable"}, Role: "editor", Permission: "document.publish", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	next := definition(t, f, true, true)
+	next.Binding.ModelID = "next"
+	next.Binding.ManifestVersion = 2
+	adjustment := next.Mapping.Adjustments["editor"]["document.publish"]
+	adjustment.Relation = "ap_1"
+	next.Mapping.Adjustments["editor"]["document.publish"] = adjustment
+	seen := []string{}
+	apply := r.ports.Apply
+	r.ports.Apply = func(ctx context.Context, scope Scope, binding Binding, changes []Change) error {
+		seen = append(seen, binding.ModelID)
+		return apply(ctx, scope, binding, changes)
+	}
+	candidate := setup(t, f, next, r)
+	request := Migration{Request: Request{2, "migrate"}, Proof: "writers-drained"}
+	if _, err := candidate.Migrate(ctx, f.Scope, f.Actor, request); !errors.Is(err, contract.ErrUnavailable) {
+		t.Fatalf("unverified migration: %v", err)
+	}
+	r.quiescent = true
+	migrated, err := candidate.Migrate(ctx, f.Scope, f.Actor, request)
+	if err != nil || migrated.Revision != 3 {
+		t.Fatalf("migration: %+v %v", migrated, err)
+	}
+	if !slices.Equal(seen, []string{"pinned", "next"}) {
+		t.Fatalf("migration ignored original pin: %v", seen)
+	}
+	result, err := candidate.Read(ctx, f.Scope, f.Actor)
+	if err != nil || result.Switches["editor"]["document.publish"] != (Switch{Default: false, Enabled: true, Overridden: true}) {
+		t.Fatalf("override lost: %+v %v", result, err)
+	}
+	if _, err := prior.Read(ctx, f.Scope, f.Actor); !errors.Is(err, contract.ErrUnavailable) {
+		t.Fatalf("incompatible pin accepted: %v", err)
+	}
+}

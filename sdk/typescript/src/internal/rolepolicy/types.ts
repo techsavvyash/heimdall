@@ -16,11 +16,13 @@ export type RoleUpdate = Request & { roleId: string; name?: string; permissions?
 export type Retirement = Request & { roleId: string };
 export type Assignment = Retirement & { target: string };
 export type Initialization = { idempotencyKey: string };
+export type Migration = Request & { proof: string };
 type Role = { id: string; name: string; permissions: string[] };
 export type State = {
   revision: number;
   switches: Record<string, Record<string, boolean>>;
   defaults: Record<string, Record<string, boolean>>;
+  mapping: RolePolicyMapping;
   roles: (Role & { assignments: Record<string, number> })[];
 };
 export type Snapshot = {
@@ -40,6 +42,7 @@ export type Operation = {
   digest: string;
   binding: Binding;
   action: Action;
+  previousBinding?: Binding;
   actorHash: string;
   baseRevision: number;
   next: State;
@@ -57,7 +60,8 @@ type Action =
   | "assign"
   | "unassign"
   | "recover"
-  | "preview";
+  | "preview"
+  | "migrate";
 export type Authorization = {
   action: Action;
   actor: string;
