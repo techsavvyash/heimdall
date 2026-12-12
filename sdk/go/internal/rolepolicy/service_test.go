@@ -61,13 +61,21 @@ func definition(t *testing.T, f fixture, edit, custom bool) Definition {
 
 type fakeStore struct {
 	snapshots  map[Scope]Snapshot
+	suspended  map[Scope]bool
 	operations map[struct {
 		Scope
 		ID string
 	}]JournalEntry
 }
 
-func (s *fakeStore) Load(_ context.Context, scope Scope) (Snapshot, error) {
+func (s *fakeStore) Load(ctx context.Context, scope Scope) (Snapshot, error) {
+	if s.suspended[scope] {
+		return Snapshot{}, contract.ErrUnavailable
+	}
+	return s.LoadMaintenance(ctx, scope)
+}
+
+func (s *fakeStore) LoadMaintenance(_ context.Context, scope Scope) (Snapshot, error) {
 	snapshot, ok := s.snapshots[scope]
 	if !ok {
 		return Snapshot{WorkspaceRevision: "1"}, nil
@@ -92,12 +100,13 @@ func (s *fakeStore) Find(_ context.Context, scope Scope, id string) (*JournalEnt
 	return &entry, nil
 }
 func (s *fakeStore) Begin(ctx context.Context, scope Scope, revision string, operation Operation) error {
-	snapshot, _ := s.Load(ctx, scope)
+	snapshot, _ := s.LoadMaintenance(ctx, scope)
 	key := struct {
 		Scope
 		ID string
 	}{scope, operation.ID}
-	if _, exists := s.operations[key]; exists || snapshot.Blocked || snapshot.WorkspaceRevision != revision {
+	if _, exists := s.operations[key]; exists || snapshot.Blocked || snapshot.WorkspaceRevision != revision ||
+		(s.suspended[scope] && operation.Action != Initialize && operation.Action != Migrate) {
 		return contract.ErrConflict
 	}
 	n, _ := strconv.Atoi(revision)
@@ -144,7 +153,7 @@ type runtime struct {
 func fixtureRuntime(f fixture) *runtime {
 	r := &runtime{tuples: map[Tuple]bool{}, allow: true, grant: true, generation: 1, roles: map[string]bool{"owner": true}}
 	r.ports = Ports{
-		Store: &fakeStore{snapshots: map[Scope]Snapshot{}, operations: map[struct {
+		Store: &fakeStore{snapshots: map[Scope]Snapshot{}, suspended: map[Scope]bool{}, operations: map[struct {
 			Scope
 			ID string
 		}]JournalEntry{}},

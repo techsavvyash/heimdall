@@ -1008,6 +1008,7 @@ export function initializeRuntime(
           manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
           authorizeRetirement,
           directory && managed ? { policy: directory, allows: managed.allows } : undefined,
+          rolesRuntime?.requireBinding,
         );
       const setLifecycle = async (
         actor: Principal,
@@ -1028,6 +1029,14 @@ export function initializeRuntime(
           async (operation) => {
             if (!authorizeLifecycle) return false;
             observed.workspace = await workspace(id, operation);
+            const current = observed.workspace;
+            if (
+              rolesRuntime &&
+              current &&
+              (current.lifecycle === "active" || current.lifecycle === "suspended") &&
+              !(action === "resume" && current.mutationBlocked)
+            )
+              await rolesRuntime.requireBinding(id, current.revision, operation);
             return (
               (await bounded((s) => authorizeLifecycle(actor, id, action, s), operation)) === true
             );

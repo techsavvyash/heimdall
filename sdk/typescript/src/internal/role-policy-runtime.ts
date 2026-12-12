@@ -136,6 +136,9 @@ export function createRolePolicyRuntime(input: Input) {
       await store.ready(scoped(workspaceId), definition.binding, signal);
       return true;
     },
+    requireBinding(workspaceId: string, revision: string, signal: AbortSignal) {
+      return store.requireBinding(scoped(workspaceId), definition.binding, revision, signal);
+    },
     async membershipTuple(
       user: string,
       workspaceId: string,

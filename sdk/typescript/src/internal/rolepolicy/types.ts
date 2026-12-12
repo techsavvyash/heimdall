@@ -76,6 +76,7 @@ export type Audit = Authorization & {
 };
 export type Store = {
   load(scope: Scope, signal?: AbortSignal): Promise<Snapshot>;
+  loadMaintenance(scope: Scope, signal?: AbortSignal): Promise<Snapshot>;
   ready(scope: Scope, binding: Binding, signal?: AbortSignal): Promise<void>;
   find(scope: Scope, id: string, signal?: AbortSignal): Promise<JournalEntry | null>;
   begin(

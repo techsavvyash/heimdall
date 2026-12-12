@@ -135,6 +135,7 @@ type Audit struct {
 }
 type Store interface {
 	Load(context.Context, Scope) (Snapshot, error)
+	LoadMaintenance(context.Context, Scope) (Snapshot, error)
 	Ready(context.Context, Scope, Binding) error
 	Find(context.Context, Scope, string) (*JournalEntry, error)
 	Begin(context.Context, Scope, string, Operation) error

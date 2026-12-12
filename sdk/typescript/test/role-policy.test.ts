@@ -95,6 +95,7 @@ function runtime(ports?: Partial<Ports>) {
   let allow = true;
   let failAudit = false;
   let currentGeneration = 1;
+  let suspended = false;
   let grant = true;
   const roleMemberships = new Set(["owner"]);
   const key = (s: Scope, id: string) => s.workspaceId + ":" + id;
@@ -108,16 +109,22 @@ function runtime(ports?: Partial<Ports>) {
   const tupleKey = ({ user, relation, object }: Tuple) => [user, relation, object].join("|");
   const adapter: Ports = {
     store: {
-      load: async (s) => structuredClone(snapshot(s)),
+      async load(s) {
+        if (suspended) throw new HeimdallError("unavailable");
+        return structuredClone(snapshot(s));
+      },
+      loadMaintenance: async (s) => structuredClone(snapshot(s)),
       ready: async (s, pin) => {
         const { blocked, binding } = snapshot(s);
-        if (blocked || !sameBinding(binding, pin)) throw new HeimdallError("unavailable");
+        if (suspended || blocked || !sameBinding(binding, pin))
+          throw new HeimdallError("unavailable");
       },
       find: async (s, id) => journal.get(key(s, id)) ?? null,
       begin: async (s, revision, operation) => {
         const current = snapshot(s);
         if (
           current.blocked ||
+          (suspended && operation.action !== "initialize" && operation.action !== "migrate") ||
           current.workspaceRevision !== revision ||
           journal.has(key(s, operation.id))
         )
@@ -176,6 +183,9 @@ function runtime(ports?: Partial<Ports>) {
     snapshot,
     roleMemberships,
     setters: {
+      suspended(value: boolean) {
+        suspended = value;
+      },
       lost(value: boolean) {
         lost = value;
       },
@@ -713,4 +723,143 @@ it("captures matching historical pins without I/O and verifies the published mod
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+const readinessCases = JSON.parse(
+  readFileSync(
+    new URL("../../../contracts/fixtures/role-policy-readiness.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  name: string;
+  lifecycle: string;
+  state: string;
+  workspaceRevision: string;
+  observedRevision: string;
+  blocked?: boolean;
+  readable?: boolean;
+  error?: string;
+}[];
+
+it.each(readinessCases)("checks role-policy binding for $name", async (test) => {
+  const { binding, mapping } = definition(true, true).definition;
+  const storedBinding = test.state === "current" ? binding : { ...binding, modelId: "previous" };
+  const fake = Object.assign(new EventEmitter(), {
+    query: () => ({
+      rows: [
+        {
+          ready: true,
+          lifecycle: test.lifecycle,
+          revision: test.workspaceRevision,
+          mutation_blocked: test.blocked ?? false,
+          binding: test.state === "missing" ? null : storedBinding,
+          body:
+            test.state === "missing"
+              ? null
+              : {
+                  revision: 1,
+                  switches: {},
+                  defaults: {},
+                  mapping,
+                  roles: [],
+                },
+        },
+      ],
+    }),
+    release: () => undefined,
+  });
+  const store = postgresRolePolicyStore({ connect: async () => fake } as unknown as Pool);
+  const category = (error: unknown) => {
+    if (error instanceof HeimdallError) return error.code;
+    throw error;
+  };
+  await expect(
+    store.requireBinding(scope, binding, test.observedRevision, signal).catch(category),
+  ).resolves.toBe(test.error);
+  await expect(store.ready(scope, binding, signal).catch(category)).resolves.toBe(
+    test.readable ? undefined : "unavailable",
+  );
+});
+
+it("initializes and migrates a suspended workspace through explicit role maintenance", async () => {
+  const { ports, setters } = runtime();
+  setters.suspended(true);
+  const original = definition(true, true).definition;
+  const old = createRolePolicy(original, ports);
+  await expect(
+    old.initialize(scope, actor, { idempotencyKey: "maintenance_init" }, signal),
+  ).resolves.toMatchObject({ status: "confirmed", revision: 1 });
+  await expect(old.read(scope, actor, signal)).rejects.toThrow("unavailable");
+  await expect(
+    old.set(
+      scope,
+      actor,
+      {
+        role: "editor",
+        permission: "document.publish",
+        enabled: true,
+        idempotencyKey: "ordinary",
+        expectedRevision: 1,
+      },
+      signal,
+    ),
+  ).rejects.toThrow("unavailable");
+
+  const next = createRolePolicy(
+    {
+      ...original,
+      binding: { ...original.binding, modelId: "candidate", manifestVersion: 2 },
+    },
+    ports,
+  );
+  await expect(next.preview(scope, actor, signal)).resolves.toMatchObject({
+    previous: original.binding,
+    revision: 1,
+  });
+  setters.quiescent(true);
+  await expect(
+    next.migrate(
+      scope,
+      actor,
+      {
+        idempotencyKey: "maintenance_migration",
+        expectedRevision: 1,
+        proof: "writers_drained",
+      },
+      signal,
+    ),
+  ).resolves.toMatchObject({ status: "confirmed", revision: 2 });
+  setters.suspended(false);
+  await expect(next.read(scope, actor, signal)).resolves.toMatchObject({ revision: 2 });
+});
+
+it("reconciles an uncertain role mutation while the workspace is suspended", async () => {
+  const { ports, setters } = runtime();
+  const api = createRolePolicy(definition(true, true).definition, ports);
+  await api.initialize(scope, actor, { idempotencyKey: "start" }, signal);
+  setters.lost(true);
+  const operation = await api
+    .set(
+      scope,
+      actor,
+      {
+        role: "editor",
+        permission: "document.publish",
+        enabled: true,
+        idempotencyKey: "lost",
+        expectedRevision: 1,
+      },
+      signal,
+    )
+    .catch((err: unknown) => {
+      if (err instanceof HeimdallError && err.code === "outcome_unknown" && err.operationId)
+        return err.operationId;
+      throw err;
+    });
+  expect(typeof operation).toBe("string");
+  setters.suspended(true);
+  setters.quiescent(true);
+  await expect(
+    api.recover(scope, actor, operation as string, "writers_drained", signal),
+  ).resolves.toMatchObject({ status: "confirmed", revision: 2 });
 });

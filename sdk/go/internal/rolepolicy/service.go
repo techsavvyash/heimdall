@@ -313,16 +313,19 @@ func (s *Service) executeRequest(ctx context.Context, scope Scope, auth Authoriz
 }
 
 func (s *Service) reserve(ctx context.Context, scope Scope, auth Authorization, request Request, plan plan, id, fingerprint, actorHash, proof string) (Operation, error) {
-	snap, err := s.ports.Store.Load(ctx, scope)
+	initial, migrating := auth.Action == Initialize, auth.Action == Migrate
+	load := s.ports.Store.Load
+	if initial || migrating {
+		load = s.ports.Store.LoadMaintenance
+	}
+	snap, err := load(ctx, scope)
 	if err != nil {
 		return Operation{}, err
 	}
 	if snap.Blocked {
 		return Operation{}, contract.ErrUnavailable
 	}
-	initial := auth.Action == Initialize
 	next := State{Switches: map[string]map[string]bool{}, Defaults: clonePairs(s.defaults), Mapping: s.definition.Mapping, Roles: []roleRecord{}}
-	migrating := auth.Action == Migrate
 	if initial {
 		if snap.State != nil {
 			return Operation{}, contract.ErrConflict
@@ -458,7 +461,7 @@ func (s *Service) Preview(ctx context.Context, scope Scope, actor string) (Migra
 	if err := s.authorize(ctx, scope, auth, true); err != nil {
 		return MigrationPreview{}, err
 	}
-	snapshot, err := s.ports.Store.Load(ctx, scope)
+	snapshot, err := s.ports.Store.LoadMaintenance(ctx, scope)
 	if err != nil {
 		return MigrationPreview{}, err
 	}

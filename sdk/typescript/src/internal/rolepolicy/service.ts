@@ -300,7 +300,9 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
     let operation: Operation;
     let snap: Snapshot;
     try {
-      snap = await store.load(scope, signal);
+      snap = await (initial || migrating
+        ? store.loadMaintenance(scope, signal)
+        : store.load(scope, signal));
       if (snap.blocked) return unavailable();
       if (initial && snap.state !== null) return conflict();
       if (!initial && (!snap.state || !snap.binding)) return unavailable();
@@ -730,7 +732,7 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
     check(scope, actor, signal);
     const auth = { action: "preview", actor } as const;
     await authorize(scope, auth, signal, true);
-    const snapshot = await store.load(scope, signal);
+    const snapshot = await store.loadMaintenance(scope, signal);
     if (snapshot.blocked || !snapshot.binding || !snapshot.state) return unavailable();
     const { state } = snapshot;
     const affectedRoles = state.roles.flatMap((role) => {

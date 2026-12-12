@@ -145,6 +145,7 @@ export function managedMemberships(
     policy: MembershipDirectory;
     allows(id: string, signal: AbortSignal): Promise<boolean>;
   },
+  requireRoleBinding?: (workspace: string, revision: string, signal: AbortSignal) => Promise<void>,
 ): { memberships: Memberships; retire: RetireWorkspace } {
   async function mutate(
     kind:
@@ -251,13 +252,12 @@ export function managedMemberships(
         if (existing && existing.state !== "pending")
           return eligibility ? eligibility.current(operation) : true;
         const workspace = await workspaces.get(workspaceId, operation);
-        if (
-          !workspace ||
-          (workspace.lifecycle !== "active" &&
-            !(retiring && workspace.lifecycle === "suspended")) ||
-          workspace.mutationBlocked !== !!existing
-        )
+        if (!workspace) return false;
+        if (workspace.mutationBlocked !== !!existing) throw new HeimdallError("unavailable");
+        if (workspace.lifecycle !== "active" && !(retiring && workspace.lifecycle === "suspended"))
           return false;
+        if (requireRoleBinding)
+          await requireRoleBinding(workspaceId, workspace.revision, operation);
         if (sponsor && (await gate.check(sponsor, operation)) !== false) return false;
         revision = workspace.revision;
         if (retiring) {
