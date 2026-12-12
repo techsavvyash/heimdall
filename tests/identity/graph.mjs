@@ -76,6 +76,17 @@ export async function withGraph(processMode, run, resources = false) {
   const key = randomBytes(32).toString("hex");
   const service = await graph(processMode, key);
   let available = true;
+  let fault, delayed;
+  const batches = [];
+  const writes = [];
+  const forward = (path, method, body) =>
+    fetch(service.base + path, {
+      method,
+      ...(method === "POST" ? { body } : {}),
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
   const proxy = createServer(async (req, res) => {
     try {
       if (
@@ -88,16 +99,36 @@ export async function withGraph(processMode, run, resources = false) {
       }
       const body = [];
       for await (const chunk of req) body.push(chunk);
-      const result = await fetch(service.base + req.url, {
-        method: req.method,
-        body: body.length ? Buffer.concat(body) : undefined,
-        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
-        redirect: "error",
-        signal: AbortSignal.timeout(5000),
-      });
-      res
-        .writeHead(result.status, { "content-type": "application/json" })
-        .end(Buffer.from(await result.arrayBuffer()));
+      const payload = body.length ? Buffer.concat(body) : undefined;
+      const write = req.url.endsWith("/write");
+      const batch = req.url.endsWith("/batch-check");
+      if (batch) batches.push(JSON.parse(payload).checks.length);
+      if (write) {
+        writes.push(req.url);
+        if (fault === "late-write") {
+          delayed = [req.url, req.method, payload];
+          fault = undefined;
+          res.writeHead(503).end();
+          return;
+        }
+      }
+      const result = await forward(req.url, req.method, payload);
+      let bytes = Buffer.from(await result.arrayBuffer());
+      if (write && fault === "lost-write" && result.ok) {
+        fault = undefined;
+        res.writeHead(503).end();
+        return;
+      }
+      if (batch && fault?.startsWith("batch-") && result.ok) {
+        const page = JSON.parse(bytes);
+        const entries = Object.entries(page.result).reverse();
+        if (fault === "batch-incomplete") entries.pop();
+        if (fault === "batch-invalid") entries[0][1] = { error: { message: "synthetic" } };
+        page.result = Object.fromEntries(entries);
+        bytes = Buffer.from(JSON.stringify(page));
+        fault = undefined;
+      }
+      res.writeHead(result.status, { "content-type": "application/json" }).end(bytes);
     } catch {
       res.writeHead(503).end();
     }
@@ -128,9 +159,14 @@ export async function withGraph(processMode, run, resources = false) {
       assert(response.ok, "Unexpected graph setup result");
       return response.json();
     }
-    const { expected, manifest } = resources
-      ? read("contracts/fixtures/resource-model-v1.json").find((x) => x.name === "ledger-authority")
-      : read("contracts/fixtures/tenant-model-v1.json").find((x) => x.name === "ledger");
+    const { expected, manifest } =
+      resources === "policy"
+        ? read("contracts/fixtures/policy-stack.json")
+        : resources
+          ? read("contracts/fixtures/resource-model-v1.json").find(
+              (x) => x.name === "ledger-authority",
+            )
+          : read("contracts/fixtures/tenant-model-v1.json").find((x) => x.name === "ledger");
     const { id: storeId } = await post("/stores", { name: "Heimdall identity lab" });
     const { authorization_model_id: modelId } = await post(
       "/stores/" + storeId + "/authorization-models",
@@ -141,6 +177,19 @@ export async function withGraph(processMode, run, resources = false) {
       openfga: { url, storeId, modelId },
       manifest,
       expected,
+      batches,
+      writes,
+      inject(mode) {
+        assert(!fault && !delayed);
+        fault = mode;
+      },
+      async drain() {
+        assert(delayed);
+        const response = await forward(...delayed);
+        await response.arrayBuffer();
+        assert(response.ok, "Delayed graph commit failed");
+        delayed = undefined;
+      },
       online(value) {
         available = value;
       },

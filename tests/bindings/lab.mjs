@@ -132,12 +132,27 @@ export function worker(language, paths, databaseURL, watchdogMs = 9000) {
     ]);
     assert(!done, language + " worker ended or timed out at " + request.op);
     const result = JSON.parse(value);
+    if (Array.isArray(expected)) {
+      assert(
+        expected.includes(result.error),
+        language + " " + request.op + " concurrent result category",
+      );
+      if (result.error !== undefined) {
+        assert(!result.ok);
+        return { refused: result.error };
+      }
+      expected = undefined;
+    }
     assert.equal(result.error, expected, language + " " + request.op + " result category");
     if (expected === undefined) {
       assert(result.ok && typeof result.ok === "object");
       return result.ok;
     }
     assert(!result.ok);
+    if (expected === "outcome_unknown" && result.operationId) {
+      assert.match(result.operationId, /^[a-zA-Z0-9_-]{1,128}$/);
+      return { operationId: result.operationId };
+    }
   };
   return {
     request,

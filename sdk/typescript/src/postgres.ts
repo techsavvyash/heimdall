@@ -108,7 +108,7 @@ export function createManagedPostgresStorage(
   options: PostgresStorageOptions & { exportPool?: Pool },
 ): RuntimeStorage {
   const storage = createPostgresStorage(pool, options);
-  const { productId, environment } = storage;
+  const { productId, environment, boundSessions } = storage;
   const workspaces = WorkspaceRecords.forRetainedRuntime(pool, productId, environment);
   const candidates = CandidateRecords.forRetainedRuntime(pool, productId, environment);
   const auditSinks = [...options.auditSinks];
@@ -129,8 +129,11 @@ export function createManagedPostgresStorage(
       return OperationRecords.forRetainedRuntime(pool, binding, auditSinks);
     },
     async allows(workspaceId, signal) {
+      const workspace = await workspaces.get(workspaceId, signal);
+      // An unsettled write cannot establish which permissions are currently in force.
+      if (boundSessions && workspace?.mutationBlocked) throw new HeimdallError("unavailable");
       return (
-        workspaceGate(await workspaces.get(workspaceId, signal), {
+        workspaceGate(workspace, {
           productId,
           environment,
           workspaceId,

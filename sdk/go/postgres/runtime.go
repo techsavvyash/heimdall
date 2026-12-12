@@ -198,6 +198,10 @@ func NewManagedStorage(db *sql.DB, options StorageOptions) (heimdall.RuntimeStor
 			if err != nil || record == nil {
 				return false, err
 			}
+			// An unsettled write cannot establish which permissions are currently in force.
+			if storage.BoundSessions != nil && record.MutationBlocked {
+				return false, heimdall.ErrUnavailable
+			}
 			result, err := contract.WorkspaceGate(&record.WorkspaceRecord, contract.WorkspaceScope{
 				ProductID: options.ProductID, Environment: options.Environment, WorkspaceID: id,
 			})

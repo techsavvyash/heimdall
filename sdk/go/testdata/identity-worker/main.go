@@ -19,6 +19,7 @@ import (
 )
 
 type options struct {
+	PolicyStack                                                                                           *policyConfig
 	Authority                                                                                             *authorityConfig
 	Config, Manifest                                                                                      json.RawMessage
 	Clients                                                                                               []h.SignInClient
@@ -33,6 +34,7 @@ type options struct {
 
 type controls struct {
 	authorityHost
+	policyHost
 	PolicyDown, DirectoryDown, EnrichmentDown bool
 	Policy, ChangeOnClaim                     *h.SignInPolicy
 	Policies                                  map[string]*h.SignInPolicy
@@ -171,6 +173,11 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 	if s.Authority != nil {
 		configureAuthority(&opt, s)
 	}
+	if s.PolicyStack != nil {
+		if err := configurePolicies(&opt, s); err != nil {
+			return nil, err
+		}
+	}
 	w.product, w.environment, w.issuer = cfg.ProductID, cfg.Environment, cfg.Issuer
 	w.app, err = h.New(ctx, s.Config, s.Manifest, opt)
 	return record{"ready": true}, err
@@ -178,6 +185,9 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 
 func (w *worker) command(ctx context.Context, q request) (any, error) {
 	actor := w.actors[q.Actor]
+	if strings.HasPrefix(q.Op, "policy.") {
+		return w.policyCommand(ctx, q, actor)
+	}
 	if strings.HasPrefix(q.Op, "agent.") || strings.HasPrefix(q.Op, "task.") {
 		return w.authorityCommand(ctx, q, actor)
 	}
@@ -337,6 +347,9 @@ func main() {
 				code = domain.Error()
 			}
 			response = record{"error": code}
+			if domain != nil && domain.OperationID != "" {
+				response["operationId"] = domain.OperationID
+			}
 		}
 		if output.Encode(response) != nil {
 			os.Exit(2)
