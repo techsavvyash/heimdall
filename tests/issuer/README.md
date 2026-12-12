@@ -55,6 +55,28 @@ loopback issuer and the two bootstrap tokens, a separate disposable PostgreSQL
 database URL backed by a non-superuser owner, and a cancellation signal.
 Pass these values in memory and keep them out of results and hosted logs.
 
+## Binding evidence fixture
+
+Within either issuer stack callback, call `createBindingFixture(stack)` from
+`binding-fixture.mjs`. It registers web and native clients in one project.
+Pass a handle from `human(label)` into `login(handle, clientId)` and retain the
+result in memory for `refresh(login)` or `retireSession(login)`. Each
+`machine(label)` handle represents its own subject and one signing key. Use
+`mint(handle)` and `deleteKey(handle)` with that handle.
+
+Login, refresh and mint results include evidence verified against the signed
+token and provider introspection. The fixture derives the proof ID from the
+actual code, refresh token or signed assertion. For a machine grant, the
+evidence client ID identifies the machine subject. Authenticate the
+application separately. The callback retains raw access tokens for liveness
+checks through `introspect(accessToken)`. Keep tokens out of logs and files.
+
+```sh
+node --test tests/issuer/binding-fixture.test.mjs
+docker run --rm --network none --env HEIMDALL_ISSUER_TEST_MODE=process \
+  --entrypoint node heimdall-issuer-lab --test tests/issuer/binding-fixture.test.mjs
+```
+
 ## Observations on December 12, 2026
 
 Node 24.13.1, Docker CLI 28.1.1, Docker Engine 24.0.2, pinned ZITADEL 4.19.4 and
