@@ -25,7 +25,9 @@ Heimdall lets one operator onboard multiple products onto one ZITADEL/OpenFGA de
 | Built-in adapters | PostgreSQL persistence plus TS Fetch and Go net/http boundaries, explicit migrations and maintenance | [[design/built-in-adapters]] |
 | Language parity | Same observable semantics and storage/wire formats in both SDKs | [[shared-sdk-contract]], [[project-structure]] |
 
-Deferred: tenant-authored runtime roles, SCIM group synchronization, resource sharing, public service-account APIs, mutually untrusted backend operators, additional databases and languages. Product-defined custom audit events are included; they do not imply runtime custom roles.
+The v0.6.0 design adds [[review/authorization/roles|optional workspace-defined roles and adjustments to predefined roles]]. Products control these capabilities independently.
+
+Deferred: SCIM group synchronization, resource sharing, public service-account APIs, mutually untrusted backend operators, additional databases and languages. Product-defined custom audit events are included; they do not imply runtime custom roles.
 
 ## 2. Deployment and trust boundaries
 
@@ -194,7 +196,7 @@ Sessions default to eight hours absolute and thirty minutes idle. Identity/statu
 
 ## 7. Enforcing roles and protecting business data
 
-Product manifests define roles and permission mappings. Active membership intersects every permission. Resolving roles supports UI and administrative views; the backend enforces permissions again for the actual operation.
+Product manifests define predefined roles, permissions and the bounds for workspace customization. Active membership intersects every permission. Resolving roles supports UI and administrative views; the backend enforces permissions again for the actual operation.
 
 ```mermaid
 sequenceDiagram

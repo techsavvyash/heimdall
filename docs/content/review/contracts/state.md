@@ -1,0 +1,95 @@
+---
+title: OpenFGA model and durable storage
+---
+
+[[review/contracts/index|Contracts]] · Proposed logical schema for v0.6.0. No migrations are applied by this document.
+
+## Authority and graph
+
+The existing store and pinned model are scoped to product and environment. Keep the human identity encoding stable. New object keys must have unambiguous, versioned encodings built by the SDK. Every workspace-owned ID includes the workspace scope. The labels below are conceptual.
+
+```mermaid
+flowchart LR
+  H[Human] -->|member| W[Workspace]
+  A[Agent] -->|eligible| W
+  H -->|assigned| R[Scoped custom role]
+  R -->|permitted userset| W
+  W -->|verified parent| D[Document]
+  H -->|editor for membership generation| D
+  H -->|grantor| G[Delegation]
+  G -->|recipient| A
+  G -->|constrained to| D
+```
+
+| Object | Relationships | Required invariant |
+| --- | --- | --- |
+| Workspace | Membership, owner, product roles and enabled custom role usersets | Active membership gates effective workspace access. Preserve last-owner protection |
+| Custom role | Assigned principals and product-allowed permission edges | Same workspace at both ends. Stable ID independent of label. No self-escalation |
+| Resource incarnation | Trusted parent, initialized creator fact, direct relations and optional expiry | No stale relation after deletion and ID reuse. A missing initialization never proves absence |
+| Membership generation | Target identity plus current workspace membership lifetime | Bind positive direct grants to the active generation. Preserve immutable authorship separately for exclusions |
+| Delegation | Grantor, recipient and parent links plus bounded targets | Every link must be eligible, live and within its parent. Never union the executor's independent rights into delegated mode |
+
+A grant record alone is insufficient. The SDK intersects graph results with current execution evidence, client limits, trusted conditions and lifecycle gates. Recheck the actual executor against exclusions. For example, an expense creator may not bypass a reviewer exclusion by borrowing another person's authority.
+
+## Logical storage contract
+
+Each key below includes product and environment. Tenant-owned rows also include workspace. Use opaque references or protected identifiers in logs. These are logical records that may extend the existing [shared persistence catalog](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.5.0/contracts/persistence).
+
+| Record and key | Minimum state | Consistency rule |
+| --- | --- | --- |
+| Login flow by opaque digest | Session binding, provider, client, challenge, policy revision, deadline | Single-use compare-and-swap transition |
+| Session by opaque ID | Subject, client, authentication time, last activity, deadline, family and generations | Read current barriers before protected work. Refresh cannot reset original deadline |
+| Revocation barrier by scope and target | Generation, effective time, operation ID | Atomic increment with local audit. Never decrement on retry |
+| Agent binding by logical ID and credential reference | Verified provider mapping, binding revision and lifecycle | No private key material. Require proof tying derived credentials to the revoked binding |
+| Grant by immutable ID | Mode, immutable bounds, parent ID, participants, deadline, revision and gate | Graph controls relationships. Metadata can only restrict. Reject cyclic lineage or unknown state |
+| Policy by scope and revision | Manifest and model digests, active revision, adjustment provenance | Compare expected revision, gate dependent reads during uncertain activation |
+| Operation by scope and idempotency key | Payload digest, actor, target generation, model, attempt, status and proof | One durable intent per effect. Recover using original mapping |
+| Audit event and outbox by scoped event ID | Immutable event, digest, receipt, correlation and delivery state | Durable acceptance before success. Retry delivery with the same event ID |
+
+Product data, invitation state, usage counters and integration credentials remain outside these records. Runtime session settings can come from a trusted product resolver. No second table of user profiles is required.
+
+## Write and recovery sequence
+
+```mermaid
+sequenceDiagram
+  participant P as Product
+  participant S as SDK
+  participant DB as Journal and audit
+  participant F as OpenFGA
+  P->>S: Scoped change with stable key
+  S->>DB: Authorize, persist intent and close gate
+  S->>F: Dispatch under pinned model
+  alt Confirmed result
+    F-->>S: Authoritative outcome
+    S->>DB: Record outcome and reopen safely
+    S-->>P: Confirmed
+  else Response lost
+    S->>DB: Quarantine affected scope
+    S-->>P: Unknown with operation ID
+    S->>F: Reconcile against original intent
+  end
+```
+
+## D5 · Uncertain writes
+
+Use the existing [[design/built-in-adapters|managed workspace gate]] for all uncertain workspace graph writes in v0.6.0, including changes to a single record. A broader shared mutation must gate every affected workspace. Unrelated scopes continue where independently safe. A narrower gate needs a later proof that it covers every direct, inherited and discovery path.
+
+| Observed state | Action |
+| --- | --- |
+| Proven no dispatch | Retry the original intent with the same operation key after rechecking authority |
+| Confirmed result | Persist the terminal receipt, reconcile the gate and return the recorded outcome |
+| Timeout, cancellation or crash after possible dispatch | Persist recovery-required state. Block protected reads, discovery results and competing writes in scope. Return an unknown outcome to the writer and unavailable to blocked readers |
+| Single read matches the desired state | Keep the gate closed. A delayed writer could still change the result |
+| Verified writer quiescence and authoritative readback | Reconcile the original intent under its pinned model, recheck preconditions before any retry and commit durable recovery evidence before reopening |
+
+A lost response while changing one North document can temporarily interrupt North. South remains available unless the dependency itself is unavailable. Recovery uses a separately authorized maintenance path. A timeout, lease expiry or operator assertion alone cannot force a gate open. The security cost of a stale allow outweighs the availability benefit of reopening early.
+
+## Migration rehearsal
+
+1. Verify backups, checksum-pinned migrations and exact service capabilities. Capture the current model ID, policy hash and active writer versions.
+2. Stage additive records and a candidate model without changing live decisions. Compare both SDKs on unchanged and deliberately changed cases.
+3. Drain incompatible writers, gate affected workspaces, reconcile old operations and initialize generation bindings. Confirm every affected grant has a safe mapping before activation.
+4. Activate the compatible reader and writer set together. Verify removal, rejoin, strict SSO, directory cleanup and SIEM receipts. A failed cutover keeps access closed until safe restoration.
+5. Rollback requires compatible data, model and binaries. Never deploy an older reader that ignores a new revocation barrier.
+
+[[review/contracts/providers|Next · Provider proof and alternatives]]
