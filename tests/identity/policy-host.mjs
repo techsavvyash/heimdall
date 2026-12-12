@@ -1,3 +1,4 @@
+import { withProduct } from "./lab.mjs";
 import { authorityOptions } from "./authority-host.mjs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -68,15 +69,46 @@ export async function setup(ctx) {
   const scoped = (client, op, input, expected, actor = "operator", context = workspace) =>
     client.call("policy." + op, { actor, workspace: context, input }, expected);
   const role = (...args) => scoped(args[0], "roles." + args[1], ...args.slice(2));
+  const roleInitializations = [];
   for (const w of [workspace, south]) {
     const input = { idempotencyKey: randomUUID() };
     const initialized = await role(a, "initialize", input, undefined, "operator", w);
     assert.equal(initialized.status, "confirmed");
+    roleInitializations.push(initialized.operationId);
     assert.equal(
       initialized.revision,
       (await role(b, "read", undefined, undefined, "operator", w)).revision,
     );
   }
   const reader = await user("reader", ["viewer"]);
-  return { ...ctx, south, scoped, role, reader };
+  return { ...ctx, south, scoped, role, reader, roleInitializations };
+}
+
+// Each manifest uses a fresh model and database. The public SDK runtimes
+// compile the manifest again and verify the model before accepting requests.
+export async function withPolicyProfile(lab, compiler, manifest, environment, run) {
+  const expected = await compiler.call("policy.compile-model", { input: manifest });
+  const graph = await lab.graph.sibling("ledger", { manifest, expected });
+  const options = {
+    ...lab.options,
+    manifest,
+    config: { ...lab.options.config, environment, openfga: graph.openfga },
+  };
+  return withProduct(
+    {
+      stack: lab.stack,
+      graph,
+      paths: lab.paths,
+      report: lab.report,
+      f: lab.f,
+      users: lab.users,
+      options,
+    },
+    async (peer) => {
+      await peer.db.activate();
+      await peer.db.activateAuthority();
+      await peer.db.activatePolicies();
+      return run(peer);
+    },
+  );
 }

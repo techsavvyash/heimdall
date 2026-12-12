@@ -94,6 +94,9 @@ function attest(results, p, profile, observed, reference) {
   assert.deepEqual(missing.checks, [["workspace", "authority", subjects.authority.id, false]]);
   assert.equal(missing.error, "forbidden");
   record(recordP2, "missing-facts-under-negation", missing.error, ["no-implicit-allow"]);
+  for (const name of ["minimum", "maximum"]) assert.equal(byName.get(name)?.allowed, true);
+  for (const name of ["below-minimum", "above-maximum"])
+    assert.equal(byName.get(name)?.error, "invalid_argument");
   record(recordP7, "safe-integer-boundaries", "parity", [
     "integer-min-max",
     "unsafe-values-refused",
