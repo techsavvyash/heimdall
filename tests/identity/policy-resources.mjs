@@ -5,6 +5,8 @@ import { read } from "./authority-host.mjs";
 import { editable } from "./policy-products.mjs";
 import { policyOptions } from "./policy-host.mjs";
 import { secret } from "./lab.mjs";
+import { workspaceState } from "./operations-lifecycle-state.mjs";
+import { operationReceipts, policyObserver } from "./policy-evidence.mjs";
 
 const ticket = () => ({ idempotencyKey: randomUUID() });
 export function product(ctx, type, id = randomUUID()) {
@@ -45,8 +47,8 @@ export function product(ctx, type, id = randomUUID()) {
   return { resource, relation, can, op, mutation, key, discover };
 }
 
-export async function resources(ctx, dispatch) {
-  const { lab, host, a, b, workspace, can, south, scoped, role } = ctx;
+export async function resources(ctx, prepare) {
+  const { lab, host, a, b, workspace, can, south, scoped, role, observe, results } = ctx;
   const invoice = product(ctx, "invoice");
   const expense = product(ctx, "expense");
   const { relation } = invoice;
@@ -79,6 +81,7 @@ export async function resources(ctx, dispatch) {
   await invoice.mutation(a, "grant", { ...relation, relation: "author" }, "invalid_argument");
   for (const fault of ["late-write", "lost-write"]) {
     await can("limited", read, true);
+    const queued = prepare(invoice.resource);
     lab.graph.inject(fault);
     const input = { ...ticket(), ...relation };
     const pending = await invoice.op(a, "grant", input, "outcome_unknown");
@@ -106,7 +109,21 @@ export async function resources(ctx, dispatch) {
     );
     await invoice.can(b, "reader", "review", false, undefined, "unavailable");
     await invoice.discover(a, "reader", "review", false, "unavailable");
-    await dispatch(b, "reader", invoice.resource, "unavailable");
+    await queued(b, "reader", "unavailable");
+    assert.equal((await workspaceState(lab, workspace)).blocked, true);
+    if (fault === "lost-write")
+      observe("P4", "lost-resource-grant-reply", operationId, "outcome-unknown", [
+        "workspace-paused",
+        "recovery-reference",
+      ]);
+    if (fault === "late-write")
+      observe("P8", "gated-workspace-interfaces", operationId, "unavailable", [
+        "checks-closed",
+        "snapshots-closed",
+        "discovery-closed",
+        "administration-closed",
+        "queued-work-closed",
+      ]);
     await invoice.mutation(a, "grant", relation, "unavailable");
     await scoped(b, "recover", recovery, "unavailable");
     const restart = async (expected) => {
@@ -119,30 +136,68 @@ export async function resources(ctx, dispatch) {
           undefined,
           host,
         );
-        return await peer.call(
+        const response = await peer.call(
           "policy.recover",
           { actor: "operator", workspace, input: recovery },
           expected,
           host,
         );
+        return { peer, response };
       } finally {
         await peer.close();
       }
     };
     if (fault === "late-write") {
-      await restart("unavailable");
-      await lab.graph.drain();
+      const { peer } = await restart("unavailable");
+      assert.notEqual(peer.pid, b.pid);
+      assert.equal((await workspaceState(lab, workspace)).blocked, true);
+      policyObserver(results, lab, [a, peer], workspace)(
+        "P8",
+        "failed-reconciliation",
+        operationId,
+        "unavailable",
+        ["workspace-closed", "after-restart"],
+      );
+      const { writes } = await lab.graph.drain();
+      assert.equal(writes.tuple_keys.length, 1);
+      const [tuple] = writes.tuple_keys;
+      const normalized = (key) => ({ ...key, condition: key.condition ?? null });
+      assert.deepEqual((await lab.graph.readTuple(tuple)).map(normalized), [normalized(tuple)]);
     }
     // A matching graph read is insufficient until every old writer has drained.
     await scoped(b, "recover", recovery, "unavailable");
+    if (fault === "late-write") {
+      assert.equal((await workspaceState(lab, workspace)).blocked, true);
+      await can("operator", read, true, { context: south });
+      observe("P8", "late-graph-writer", operationId, "outcome-unknown", [
+        "matching-read-insufficient",
+        "north-gate-closed",
+        "south-usable",
+      ]);
+    }
     await scoped(b, "recover", recovery, "not_found", "operator", south);
     host.drained[operationId] = proof;
     await scoped(b, "recover", recovery, "forbidden", "reader");
     await invoice.can(a, "reader", "review", false, undefined, "unavailable");
-    const done = await restart();
+    const { peer, response: done } = await restart();
     assert.deepEqual(done, { operationId, status: "confirmed" });
     assert.deepEqual(await invoice.op(a, "grant", input), done);
     await invoice.can(a, "reader", "review", true);
+    if (fault === "late-write") {
+      assert.equal((await workspaceState(lab, workspace)).blocked, false);
+      const receiptIds = await operationReceipts(lab, workspace, operationId, [
+        "resource.grant.recovery",
+        "resource.grant.completion",
+      ]);
+      policyObserver(results, lab, [a, peer], workspace)(
+        "P8",
+        "verified-graph-quiescence",
+        operationId,
+        "recovered",
+        ["old-writers-drained", "reconciled", "durable-recovery", "safe-reopen"],
+        receiptIds,
+      );
+    }
     await invoice.mutation(b, "revoke", relation);
     await invoice.can(a, "reader", "review", false);
   }
@@ -160,12 +215,11 @@ export async function resources(ctx, dispatch) {
 }
 
 export async function lifecycle(ctx, { invoice, expense, ownExpense }, dispatch) {
-  const { a, b, member, lab, can } = ctx;
+  const { a, b, member, lab, can, observe, workspace } = ctx;
   const target = lab.users.reader.id;
   const remove = await editable(ctx);
-  await remove();
+  await remove(() => dispatch(b, "reader", invoice.resource, "forbidden"));
   await can("reader", read, false);
-  await dispatch(b, "reader", invoice.resource, "forbidden");
   await invoice.can(b, "reader", "review", false);
   await member("add", target, ["viewer"]);
   await can("reader", read, true);
@@ -176,11 +230,28 @@ export async function lifecycle(ctx, { invoice, expense, ownExpense }, dispatch)
   await invoice.discover(a, "reader", "review", false);
   await invoice.mutation(b, "grant", invoice.relation);
   await invoice.can(a, "reader", "review", true);
-  await invoice.mutation(a, "retire");
+  const retired = await invoice.mutation(a, "retire");
+  assert.equal(retired.status, "confirmed");
   await invoice.can(b, "reader", "review", false);
+  await invoice.discover(b, "reader", "review", false);
+  observe("P4", "resource-retirement", retired.operationId, "retired", ["old-grants-inactive"]);
   const replacement = product(ctx, "invoice", invoice.resource.id);
-  await replacement.mutation(b, "initialize");
+  assert.notEqual(replacement.resource.incarnation, invoice.resource.incarnation);
+  const initialized = await replacement.mutation(b, "initialize");
+  assert.equal(initialized.status, "confirmed");
   await replacement.can(a, "reader", "review", false);
   await invoice.can(b, "reader", "read", false);
   await replacement.can(a, "reader", "read", true);
+  observe("P4", "resource-business-id-reuse", initialized.operationId, "forbidden", [
+    "no-inherited-old-rights",
+  ]);
+  await member("remove", target);
+  const restored = await member("add", target, ["viewer"]);
+  await invoice.can(b, "reader", "review", false);
+  await replacement.can(b, "reader", "review", false);
+  await replacement.discover(b, "reader", "review", false);
+  await can("reader", read, true, { context: workspace });
+  observe("P4", "restored-member-after-retirement", restored.operationId, "forbidden", [
+    "no-reactivated-old-rights",
+  ]);
 }
