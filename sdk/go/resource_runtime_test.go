@@ -60,6 +60,25 @@ func TestResourceManagementCapture(t *testing.T) {
 	if _, err := captureResourceManagement(options, manifest, artifact); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("unknown resource type accepted: %v", err)
 	}
+	delete(options.CreatorRelations, "other")
+	check := func(context.Context, *Principal, string, string) (bool, error) { return true, nil }
+	proof := func(context.Context, ResourceRecoveryContext, string) (bool, error) { return true, nil }
+	if config.authorizeRecovery != nil {
+		t.Fatal("recovery enabled without an operator policy")
+	}
+	options.AuthorizeRecovery = check
+	if _, err := captureResourceManagement(options, manifest, artifact); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("operator policy without proof callback: %v", err)
+	}
+	options.AuthorizeRecovery, options.VerifyQuiescence = nil, proof
+	if _, err := captureResourceManagement(options, manifest, artifact); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("proof callback without operator policy: %v", err)
+	}
+	options.AuthorizeRecovery = check
+	paired, err := captureResourceManagement(options, manifest, artifact)
+	if err != nil || paired.authorizeRecovery == nil || paired.verifyQuiescence == nil {
+		t.Fatalf("paired recovery inputs: %+v %v", paired, err)
+	}
 	scope := resources.Scope{
 		ProductID: "ledger", Environment: "test", ModelID: "model", StoreID: "store", ManifestVersion: 1,
 		ModelHash: strings.Repeat("b", 64),

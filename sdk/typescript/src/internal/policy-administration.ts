@@ -4,7 +4,7 @@ import type { AuditedAuthentication } from "./audited-authentication.js";
 import { commitAuditEvent } from "./audited-decision.js";
 import { validateAuditShape } from "./audit-shape.js";
 import { encodeIdentity } from "./identity-encoding.js";
-import { HeimdallError } from "./errors.js";
+import { HeimdallError, checkCancellation } from "./errors.js";
 import type { PinnedModel } from "./model-binding.js";
 import { sdkVersion } from "./version.js";
 
@@ -16,7 +16,7 @@ type Options = {
   modelId: string;
   manifestVersion: number;
   policyVersion: string;
-  model: PinnedModel;
+  model: Pick<PinnedModel, "checkMembership">;
   append: AuditAppend;
 };
 
@@ -35,7 +35,13 @@ export function policyAdministration(options: Options) {
     append,
   } = options;
   return {
-    async verify(actor: Principal, workspaceId: string, action: string, signal: AbortSignal) {
+    async verify(
+      actor: Principal,
+      workspaceId: string,
+      action: string,
+      signal: AbortSignal,
+      authorize?: (operation: AbortSignal) => Promise<boolean>,
+    ) {
       const allowed = await auth.checkPermission(
         actor,
         workspaceId,
@@ -44,11 +50,16 @@ export function policyAdministration(options: Options) {
         manifestVersion,
         async (operation) => {
           if (actor.kind !== "human" || actor.issuer !== issuer || !actor.clientId) return false;
-          return model.checkMembership(
+          const member = await model.checkMembership(
             encodeIdentity(actor.issuer, actor.subject),
             workspaceId,
             operation,
           );
+          if (!member || !authorize) return member;
+          checkCancellation(operation);
+          const approved = await authorize(operation);
+          checkCancellation(operation);
+          return approved === true;
         },
         signal,
       );

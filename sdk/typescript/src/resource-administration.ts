@@ -1,7 +1,7 @@
 import { bounded } from "./internal/cancellation.js";
-import { HeimdallError, redactError } from "./internal/errors.js";
+import { HeimdallError, checkCancellation, redactError } from "./internal/errors.js";
 import { encodeIdentity } from "./internal/identity-encoding.js";
-import { createResourceRuntime } from "./internal/resources/runtime.js";
+import { createResourceRuntime, validRecoveryRequest } from "./internal/resources/runtime.js";
 import type {
   Command,
   Incarnation,
@@ -14,6 +14,8 @@ import type {
 } from "./internal/resources/types.js";
 import type { Principal } from "./runtime.js";
 
+type RecoveryTarget = Readonly<{ workspaceId: string; operationId: string }>;
+
 export type ResourceManagementOptions = Readonly<{
   /** Return the current immutable incarnation of the scoped business record, or null if unavailable to the workspace. */
   lookup(resource: ResourceRef, signal: AbortSignal): Promise<string | null>;
@@ -24,6 +26,12 @@ export type ResourceManagementOptions = Readonly<{
     actor: Principal,
     resource: Incarnation,
     action: "initialize" | "retire",
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  /** Authorize the verified operator to recover this operation in the selected workspace. */
+  authorizeRecovery?(
+    actor: Principal,
+    target: RecoveryTarget,
     signal: AbortSignal,
   ): Promise<boolean>;
   /** Verify deployment evidence that the prior writer and outstanding graph requests have drained. */
@@ -58,10 +66,11 @@ type Actors = {
   verify(
     actor: Principal,
     workspaceId: string,
-    action: Mutation["kind"] | "recover",
+    action: Mutation["kind"],
     signal: AbortSignal,
   ): Promise<string>;
   authorize(actor: Principal, command: Command, signal: AbortSignal): Promise<boolean>;
+  verifyRecovery?(actor: Principal, target: RecoveryTarget, signal: AbortSignal): Promise<string>;
   audit(actor: Principal, event: MutationAudit, signal: AbortSignal): Promise<void>;
 };
 
@@ -82,20 +91,14 @@ export function createResourceAdministration(
     return call.signal;
   }
 
-  function verify(
-    actor: Principal,
-    workspaceId: string,
-    action: Mutation["kind"] | "recover",
-    signal: AbortSignal,
-  ) {
-    return bounded(() => actors.verify(actor, workspaceId, action, signal), signal).catch(
-      (error: unknown) => {
-        if (error instanceof HeimdallError) throw redactError(error);
-        throw new HeimdallError("unavailable");
-      },
-    );
+  function verify(action: (signal: AbortSignal) => Promise<string>, signal: AbortSignal) {
+    return bounded(action, signal).catch((error: unknown) => {
+      if (error instanceof HeimdallError) throw redactError(error);
+      throw new HeimdallError("unavailable");
+    });
   }
 
+  const verifyRecovery = actors.verifyRecovery;
   return Object.freeze({
     forResource(input: ResourceRef) {
       const ref = Object.freeze({ workspaceId: input.workspaceId, type: input.type, id: input.id });
@@ -114,7 +117,7 @@ export function createResourceAdministration(
             ? encodeIdentity(input.target?.issuer, input.target?.subject)
             : undefined;
         const expiresAt = input.expiresAt;
-        const user = await verify(actor, ref.workspaceId, kind, signal);
+        const user = await verify((s) => actors.verify(actor, ref.workspaceId, kind, s), signal);
         return bind(actor).mutate(
           ref,
           {
@@ -145,17 +148,25 @@ export function createResourceAdministration(
         },
       });
     },
-    async recover(
-      workspaceId: string,
-      actor: Principal,
-      input: ResourceRecoveryInput,
-      call: Call,
-    ): Promise<ResourceMutationStatus> {
-      const signal = requestSignal(call);
-      if (!input || typeof input !== "object") throw new HeimdallError("invalid_argument");
-      const { operationId, proof } = input;
-      const user = await verify(actor, workspaceId, "recover", signal);
-      return bind(actor).recover(workspaceId, operationId, user, proof, signal);
-    },
+    ...(verifyRecovery
+      ? {
+          async recover(
+            workspaceId: string,
+            actor: Principal,
+            input: ResourceRecoveryInput,
+            call: Call,
+          ): Promise<ResourceMutationStatus> {
+            const signal = requestSignal(call);
+            if (!input || typeof input !== "object") throw new HeimdallError("invalid_argument");
+            const { operationId, proof } = input;
+            if (!validRecoveryRequest(workspaceId, operationId, proof))
+              throw new HeimdallError("invalid_argument");
+            const target = Object.freeze({ workspaceId, operationId });
+            const user = await verify((s) => verifyRecovery(actor, target, s), signal);
+            checkCancellation(signal);
+            return bind(actor).recover(workspaceId, operationId, user, proof, signal);
+          },
+        }
+      : {}),
   });
 }

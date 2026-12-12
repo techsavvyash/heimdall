@@ -254,12 +254,17 @@ flowchart LR
     C -->|Confirmed| D[Durable completion audit]
     D --> E[Commit receipt and reopen safely]
     C -->|Outcome uncertain| F[Workspace stays gated]
-    F --> G[Operator proves writer quiescence]
+    F --> P[Authorize the verified recovery operator]
+    P --> G[Operator proves writer quiescence]
     G --> H[Verify matching graph state under original pin]
     H -->|Matches| D
     H -->|Mismatch| F
 ```
 
-Keep the returned operation reference. A confirmed replay of the same key and payload returns the original receipt. If the SDK reports `outcome_unknown`, preserve its operation ID. An audit failure after dispatch can also leave the gate closed. A gate held by an unresolved operation blocks protected checks, discovery and competing changes in that workspace. Configure `verifyQuiescence` or `VerifyQuiescence` to validate deployment evidence for the verified operator and exact operation. After prior writers and requests have drained, an authorized operator calls `tenant.recoverResource(operator, { operationId, proof }, { signal })` or `Tenant.RecoverResource` with `ResourceRecoveryInput`. Recovery checks the recorded model and graph state and commits an audit before reopening. A matching read without verified quiescence leaves the gate closed. If the graph state does not match, reconcile it under deployment controls before retrying recovery.
+Keep the returned operation reference. A confirmed replay of the same key and payload returns the original receipt. If the SDK reports `outcome_unknown`, preserve its operation ID. An audit failure after dispatch can also leave the gate closed. An unresolved operation blocks protected checks, discovery and competing changes in that workspace.
+
+Configure both `authorizeRecovery` and `verifyQuiescence` in TypeScript or `AuthorizeRecovery` and `VerifyQuiescence` in Go. Omit both to disable resource recovery. The verified operator needs an eligible client with the `resource.recover` administration permission and live membership. The separate product authorization receives the actor, workspace and operation ID inside the audited decision. It must authorize the operator before the SDK looks up the operation or checks the proof. The workspace can stay gated during this maintenance check.
+
+After prior writers and requests have drained, the operator calls `tenant.recoverResource(operator, { operationId, proof }, { signal })` or `Tenant.RecoverResource` with `ResourceRecoveryInput`. The quiescence callback verifies deployment evidence for the recorded operation and graph pin. Recovery checks authoritative graph state and commits an audit before reopening. A matching read alone leaves the gate closed. If the graph state differs, reconcile it under deployment controls before retrying recovery.
 
 A model or policy revision can reuse initialized resources when its store, resource graph type, relation assignments and kinds, and creator mapping stay compatible. Resolve outstanding operations under their original model and policy before changing the pin. Coordinate a closed-scope migration for layout changes, then verify access with the new binding before serving requests.

@@ -17,6 +17,8 @@ type ResourceManagementOptions struct {
 	CreatorRelations map[string]string
 	// AuthorizeLifecycle authorizes the initialize and retire actions.
 	AuthorizeLifecycle func(ctx context.Context, actor *Principal, resource ResourceRef, incarnation, action string) (bool, error)
+	// AuthorizeRecovery authorizes the verified operator for recovery in the selected workspace.
+	AuthorizeRecovery func(ctx context.Context, actor *Principal, workspaceID, operationID string) (bool, error)
 	// VerifyQuiescence verifies deployment evidence that prior graph writers and
 	// their requests have drained.
 	VerifyQuiescence func(ctx context.Context, operation ResourceRecoveryContext, proof string) (bool, error)
@@ -53,9 +55,10 @@ type ResourceRecoveryInput struct{ OperationID, Proof string }
 type ResourceMutationStatus struct{ OperationID, Status string }
 
 type resourceAdministrationActors struct {
-	verify    func(context.Context, *Principal, string, string) (string, error)
-	authorize func(context.Context, *Principal, resources.Command) (bool, error)
-	audit     func(context.Context, *Principal, resources.MutationAudit) error
+	verify         func(context.Context, *Principal, string, string) (string, error)
+	verifyRecovery func(context.Context, *Principal, string, string) (string, error)
+	authorize      func(context.Context, *Principal, resources.Command) (bool, error)
+	audit          func(context.Context, *Principal, resources.MutationAudit) error
 }
 
 type resourceAdministration struct {
@@ -128,7 +131,20 @@ func (a *resourceAdministration) retire(
 func (a *resourceAdministration) recover(
 	ctx context.Context, workspaceID string, actor *Principal, input ResourceRecoveryInput,
 ) (ResourceMutationStatus, error) {
-	runtime, user, err := a.verified(ctx, workspaceID, actor, "recover")
+	if a == nil || ctx == nil || a.actors.verifyRecovery == nil || !resources.ValidRecoveryRequest(workspaceID, input.OperationID, input.Proof) {
+		return ResourceMutationStatus{}, ErrInvalidArgument
+	}
+	if err := contract.CheckCancellation(ctx); err != nil {
+		return ResourceMutationStatus{}, err
+	}
+	user, err := a.actors.verifyRecovery(ctx, actor, workspaceID, input.OperationID)
+	if cancelled := contract.CheckCancellation(ctx); cancelled != nil {
+		return ResourceMutationStatus{}, cancelled
+	}
+	if err != nil {
+		return ResourceMutationStatus{}, err
+	}
+	runtime, err := a.bind(actor)
 	if err != nil {
 		return ResourceMutationStatus{}, err
 	}

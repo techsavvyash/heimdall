@@ -16,6 +16,7 @@ type resourceManagementConfig struct {
 	definition           func(string) (resources.Definition, bool)
 	lookup               func(context.Context, ResourceRef) (string, error)
 	authorizeLifecycle   func(context.Context, *Principal, ResourceRef, string, string) (bool, error)
+	authorizeRecovery    func(context.Context, *Principal, string, string) (bool, error)
 	verifyQuiescence     func(context.Context, ResourceRecoveryContext, string) (bool, error)
 }
 
@@ -26,7 +27,8 @@ func captureResourceManagement(
 	if options == nil {
 		return nil, nil
 	}
-	if options.Lookup == nil || len(manifest.Resources) == 0 || len(manifest.Resources) != len(artifact.Resources) {
+	if options.Lookup == nil || (options.AuthorizeRecovery == nil) != (options.VerifyQuiescence == nil) ||
+		len(manifest.Resources) == 0 || len(manifest.Resources) != len(artifact.Resources) {
 		return nil, ErrInvalidArgument
 	}
 	for kind, creator := range options.CreatorRelations {
@@ -70,7 +72,7 @@ func captureResourceManagement(
 			definition, ok := definitions[kind]
 			return definition, ok
 		},
-		lookup: options.Lookup, authorizeLifecycle: options.AuthorizeLifecycle, verifyQuiescence: verify,
+		lookup: options.Lookup, authorizeLifecycle: options.AuthorizeLifecycle, authorizeRecovery: options.AuthorizeRecovery, verifyQuiescence: verify,
 	}, nil
 }
 

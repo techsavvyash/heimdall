@@ -517,8 +517,12 @@ func validProof(value string, max int) bool {
 	return value != "" && len(value) <= max && utf8.ValidString(value)
 }
 
+func ValidRecoveryRequest(workspace, operationID, proof string) bool {
+	return token(workspace, 128) && digestPattern.MatchString(operationID) && validProof(proof, 4096)
+}
+
 func (r *Runtime) Recover(ctx context.Context, workspace, operationID, operator, proof string) (Receipt, error) {
-	if ctx == nil || !token(workspace, 128) || !digestPattern.MatchString(operationID) || !canonicalUser(operator) || !validProof(proof, 4096) {
+	if ctx == nil || !ValidRecoveryRequest(workspace, operationID, proof) || !canonicalUser(operator) {
 		return Receipt{}, contract.ErrInvalidArgument
 	}
 	scope := r.options.Scope

@@ -98,6 +98,7 @@ export async function createResourceAccess(
   signal: AbortSignal,
 ) {
   const { management, registry } = activation;
+  const authorizeRecovery = management.authorizeRecovery;
   const { issuer, controls, model, auth, allows, pool, scope } = ports;
   const { modelId, manifestVersion } = scope;
   const policyRevision = createHash("sha256")
@@ -112,6 +113,14 @@ export async function createResourceAccess(
       actors: {
         verify: (actor, workspace, action, s) =>
           controls.verify(actor, workspace, "resource." + action, s),
+        ...(authorizeRecovery
+          ? {
+              verifyRecovery: (actor, target, s) =>
+                controls.verify(actor, target.workspaceId, "resource.recover", s, (operation) =>
+                  authorizeRecovery(actor, target, operation),
+                ),
+            }
+          : {}),
         async authorize(actor, command, s) {
           const { resource, kind, manage } = command;
           if (kind === "initialize" || kind === "retire") {

@@ -85,3 +85,27 @@ it("validates and snapshots resource declarations without graph I/O", async () =
   ).rejects.toMatchObject({ code: "invalid_argument" });
   expect(connect).not.toHaveBeenCalled();
 });
+
+it("requires authorization and quiescence as separate recovery options", () => {
+  const lookup = vi.fn<ResourceManagementOptions["lookup"]>();
+  const authorizeRecovery = vi.fn<NonNullable<ResourceManagementOptions["authorizeRecovery"]>>();
+  const verifyQuiescence = vi.fn<NonNullable<ResourceManagementOptions["verifyQuiescence"]>>();
+  const disabled = captureResourceManagement({ lookup }, manifest, artifact)!;
+  expect(disabled.authorizeRecovery).toBeUndefined();
+  expect(() =>
+    captureResourceManagement({ lookup, authorizeRecovery }, manifest, artifact),
+  ).toThrow("invalid_argument");
+  expect(() => captureResourceManagement({ lookup, verifyQuiescence }, manifest, artifact)).toThrow(
+    "invalid_argument",
+  );
+  const enabled = captureResourceManagement(
+    { lookup, authorizeRecovery, verifyQuiescence },
+    manifest,
+    artifact,
+  )!;
+  expect(enabled.authorizeRecovery).toBe(authorizeRecovery);
+  expect(enabled.verifyQuiescence).toBe(verifyQuiescence);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(authorizeRecovery).not.toHaveBeenCalled();
+  expect(verifyQuiescence).not.toHaveBeenCalled();
+});
