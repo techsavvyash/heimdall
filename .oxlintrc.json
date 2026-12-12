@@ -8,5 +8,22 @@
     "typescript/no-explicit-any": "error",
     "typescript/consistent-type-imports": "error"
   },
+  "overrides": [
+    {
+      "files": [
+        "scripts/**/*.{js,mjs}",
+        "tests/**/*.{js,mjs}",
+        "examples/**/*.{js,mjs}",
+        "sdk/typescript/test/fixtures/**/*.{js,mjs}",
+        "deploy/local/**/*.{js,mjs}"
+      ],
+      "env": { "node": true },
+      "rules": { "no-undef": "error" }
+    },
+    {
+      "files": ["tests/identity/browser/screen.mjs"],
+      "globals": { "document": "readonly" }
+    }
+  ],
   "ignorePatterns": ["**/dist/**", "**/node_modules/**", "docs/**"]
 }
