@@ -36,6 +36,7 @@ type StatusConfig struct {
 type SessionCheck func(ctx context.Context, workspaceID string, authorized bool) error
 
 type Principal struct {
+	execution                    *ExecutionIdentity
 	sessionCheck                 SessionCheck
 	identity                     Identity
 	product, environment, policy string
@@ -48,7 +49,7 @@ type Principal struct {
 
 // BindSession keeps live authorization state separate from cached identity evidence.
 func (v *IdentityVerifier) BindSession(p *Principal, check SessionCheck) (*Principal, error) {
-	if !v.Owns(p) || p.kind != "human" || p.clientID == "" || check == nil {
+	if !v.Owns(p) || p.execution != nil || p.kind != "human" || p.clientID == "" || check == nil {
 		return nil, contract.ErrUnauthenticated
 	}
 	copy := *p
@@ -407,6 +408,9 @@ func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, o
 	machine, _ := user["machine"].(map[string]any)
 	_, hasHuman := user["human"]
 	_, hasMachine := user["machine"]
+	if strings.HasPrefix(identity.Subject, "heimdall_agent_") {
+		return deny("token_inactive")
+	}
 	kind := "human"
 	if operator && machine != nil && !hasHuman {
 		kind = "machine"

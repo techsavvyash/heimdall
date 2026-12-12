@@ -27,11 +27,14 @@ var AuditTypes = map[string][]string{
 }
 
 type AuditEvent struct {
-	ProductID                                                   string `json:"productId"`
-	EventType                                                   string
-	EventVersion                                                int
-	OccurredAt, RecordedAt                                      int64
-	Actor                                                       struct{ Kind string }
+	ProductID              string `json:"productId"`
+	EventType              string
+	EventVersion           int
+	OccurredAt, RecordedAt int64
+	Actor                  struct {
+		Kind, Subject, ClientID string
+		Execution               map[string]any
+	}
 	TenantID                                                    *string
 	Source, Outcome, Action                                     string
 	Target                                                      struct{ Type, ID string }
@@ -108,7 +111,7 @@ func attributeWeight(value any, depth int) (int, error) {
 // ValidateAuditEvent follows structural validation. Origin is trusted call context.
 func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, map[string]any) bool) error {
 	weight, err := attributeWeight(e.Attributes, 0)
-	if err != nil || weight > 32768 || e.OccurredAt > e.RecordedAt {
+	if err != nil || weight > 32768 || e.OccurredAt > e.RecordedAt || !validExecutionActor(e, origin) {
 		return ErrInvalidArgument
 	}
 	if origin == "product" {
@@ -147,7 +150,7 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 	if !found {
 		return ErrInvalidArgument
 	}
-	if (e.Outcome == "allow" || (e.EventType == "heimdall.authentication.completed" && e.Outcome == "succeeded")) && e.Actor.Kind != "user" {
+	if (e.Outcome == "allow" || (e.EventType == "heimdall.authentication.completed" && e.Outcome == "succeeded")) && e.Actor.Kind != "user" && e.Actor.Kind != "agent" {
 		return ErrInvalidArgument
 	}
 	hasTenant := e.TenantID != nil && *e.TenantID != ""
@@ -199,7 +202,7 @@ func maintenanceAuditScope(e AuditEvent) bool {
 
 func productAuthorizationScope(e AuditEvent) bool {
 	switch e.Action {
-	case "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume", "sessions.list", "sessions.revoke", "sessions.revoke_all", "sessions.revoke_by_client", "sessions.retry_provider_cleanup", "enrollment.public":
+	case "agents.register", "agents.add_credential", "agents.rotate_credential", "agents.revoke_credential", "agents.disable", "agents.status", "agents.retry_cleanup", "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume", "sessions.list", "sessions.revoke", "sessions.revoke_all", "sessions.revoke_by_client", "sessions.retry_provider_cleanup", "enrollment.public":
 	default:
 		return false
 	}

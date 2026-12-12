@@ -1,3 +1,5 @@
+import type { Mode } from "./internal/execution/client-policy.js";
+import type { Person } from "./internal/execution/proof.js";
 import { captureIdentity, createBoundIdentity } from "./internal/identity-runtime/index.js";
 import type { BoundIdentity, IdentityOptions } from "./internal/identity-runtime/types.js";
 import type { BoundSessionStore } from "./internal/postgres/bound-storage.js";
@@ -105,6 +107,19 @@ declare const principalBrand: unique symbol;
 export type Principal = Awaited<ReturnType<AuditedAuthentication["verify"]>> & {
   readonly [principalBrand]: true;
 };
+export type ExecutionPrincipal = Readonly<
+  Omit<Principal, "kind" | "clientId"> & {
+    kind: "human" | "agent";
+    clientId: string;
+    execution: Readonly<{
+      workspaceId: string;
+      mode: Mode;
+      authority: Person;
+      initiator?: Person;
+    }>;
+  }
+>;
+export type DecisionActor = Principal | ExecutionPrincipal;
 export type SessionOptions = Parameters<typeof browserSession>[3] & {
   callbackUrl: string;
   zitadelAPIAudience: string;
@@ -127,8 +142,12 @@ export type ResourceRef = Readonly<{ workspaceId: string; type: string; id: stri
 /** A trusted, read-only check of the authoritative binding and active lifecycle. */
 export type ResourceAccess = (resource: ResourceRef, signal: AbortSignal) => Promise<boolean>;
 export type Resource = Readonly<{
-  can(actor: Principal, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
-  require(actor: Principal, permission: string, options: { signal: AbortSignal }): Promise<void>;
+  can(actor: DecisionActor, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
+  require(
+    actor: DecisionActor,
+    permission: string,
+    options: { signal: AbortSignal },
+  ): Promise<void>;
 }>;
 export type ResourceSummary = { id: string; name: string };
 export type ResourceSource = {
@@ -171,8 +190,12 @@ export type Tenant = Readonly<{
   suspend?: LifecycleChange;
   resume?: LifecycleChange;
   roles(actor: Principal, options: { signal: AbortSignal }): Promise<string[]>;
-  can(actor: Principal, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
-  require(actor: Principal, permission: string, options: { signal: AbortSignal }): Promise<void>;
+  can(actor: DecisionActor, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
+  require(
+    actor: DecisionActor,
+    permission: string,
+    options: { signal: AbortSignal },
+  ): Promise<void>;
 }>;
 export type ManagedExportPolicy = (
   scope: MaintenanceContext,
@@ -548,7 +571,7 @@ export function initializeRuntime(
         managed
           ? providerPromise(() => bounded((s) => managed.allows(id, s), signal), signal)
           : Effect.succeed(true);
-      const can = (actor: Principal, permission: string, signal: AbortSignal) => {
+      const can = (actor: DecisionActor, permission: string, signal: AbortSignal) => {
         if (typeof permission !== "string" || !Object.hasOwn(artifact.permissions, permission))
           return Effect.fail(new HeimdallError("invalid_argument"));
         return authentication.checkPermissionEffect(
@@ -567,6 +590,10 @@ export function initializeRuntime(
               );
             }),
           signal,
+          undefined,
+          undefined,
+          false,
+          { permission },
         );
       };
       const knownResource = (type: string, permission: string) =>
@@ -576,7 +603,7 @@ export function initializeRuntime(
         typeof permission === "string" &&
         Object.hasOwn(artifact.resources[type]!.permissions, permission);
       const checkResource = (
-        actor: Principal,
+        actor: DecisionActor,
         type: string,
         resourceId: string,
         permission: string,
@@ -620,12 +647,14 @@ export function initializeRuntime(
           signal,
           parent,
           { type: `resource_${type}`, id: resourceId },
+          false,
+          { permission, resourceType: type, resourceId },
         );
       };
       const resource = (type: string, resourceId: string) => {
-        const can = (actor: Principal, permission: string, signal: AbortSignal) =>
+        const can = (actor: DecisionActor, permission: string, signal: AbortSignal) =>
           checkResource(actor, type, resourceId, permission, signal);
-        const require = (actor: Principal, permission: string, signal: AbortSignal) =>
+        const require = (actor: DecisionActor, permission: string, signal: AbortSignal) =>
           requireAllowed(can(actor, permission, signal));
         return { can, require };
       };
@@ -669,7 +698,7 @@ export function initializeRuntime(
           );
           return result;
         });
-      const require = (actor: Principal, permission: string, signal: AbortSignal) =>
+      const require = (actor: DecisionActor, permission: string, signal: AbortSignal) =>
         requireAllowed(can(actor, permission, signal));
       const administration =
         operations &&
@@ -759,9 +788,9 @@ export function initializeRuntime(
         resource(type: string, resourceId: string): Resource {
           const access = resource(type, resourceId);
           return Object.freeze({
-            can: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+            can: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
               runRequest(call, (signal) => access.can(actor, permission, signal)),
-            require: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+            require: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
               runRequest(call, (signal) => access.require(actor, permission, signal)),
           });
         },
@@ -820,9 +849,9 @@ export function initializeRuntime(
             },
           );
         },
-        can: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+        can: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
           runRequest(call, (signal) => can(actor, permission, signal)),
-        require: (actor: Principal, permission: string, call: { signal: AbortSignal }) =>
+        require: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
           runRequest(call, (signal) => require(actor, permission, signal)),
       });
       return { promise, can, require, roles, resource };

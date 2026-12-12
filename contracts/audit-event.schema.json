@@ -88,6 +88,17 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 1024
+            },
+            "execution": {
+              "$ref": "#/$defs/execution"
+            },
+            "clientId": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$",
+              "not": {
+                "pattern": "[^A-Za-z0-9_@-]"
+              }
             }
           },
           "required": ["kind", "issuer", "subject"]
@@ -119,6 +130,29 @@
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "agent"
+            },
+            "issuer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "execution": {
+              "$ref": "#/$defs/execution"
+            }
+          },
+          "required": ["kind", "issuer", "subject", "execution"]
         }
       ]
     },
@@ -264,5 +298,101 @@
     "source",
     "sdkVersion",
     "attributes"
-  ]
+  ],
+  "$defs": {
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "workspaceId",
+        "clientId",
+        "executionDigest",
+        "workloadDigest",
+        "authority",
+        "lineage"
+      ],
+      "properties": {
+        "mode": {
+          "enum": ["independent", "delegated", "instructed"]
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[^A-Za-z0-9_-]"
+          }
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$",
+          "not": {
+            "pattern": "[^A-Za-z0-9_@-]"
+          }
+        },
+        "executionDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "workloadDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": ["human", "agent"]
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": ["kind", "subject"]
+        },
+        "lineage": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "maxLength": 64
+          }
+        },
+        "credentialDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "initiator": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": ["human", "agent"]
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": ["kind", "subject"]
+        },
+        "instructionDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        }
+      }
+    }
+  }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
@@ -30,21 +31,22 @@ func (a *Authentication) CheckOwnerImport(ctx context.Context, principal *identi
 
 func (a *Authentication) CheckResourcePermission(ctx context.Context, principal *identity.Principal, tenant, resourceType, resourceID, permission, model string, version int, parent string, evaluate func(context.Context) (bool, error)) (bool, error) {
 	target := map[string]any{"type": resourceType, "id": resourceID}
-	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, target, false, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) })
+	kind := strings.TrimPrefix(resourceType, "resource_")
+	return a.checkTargetPermission(ctx, principal, tenant, permission, model, version, parent, target, false, func(ctx context.Context, _ string) (bool, error) { return evaluate(ctx) }, identity.BusinessTarget{Permission: strings.TrimPrefix(permission, kind+"."), ResourceType: kind, ResourceID: resourceID})
 }
 
-func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, operatorImport bool, evaluate func(context.Context, string) (bool, error)) (bool, error) {
+func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, operatorImport bool, evaluate func(context.Context, string) (bool, error), business ...identity.BusinessTarget) (bool, error) {
 	if !a.Owns(principal) {
 		return false, contract.ErrUnauthenticated
 	}
 	at := float64(a.writer.now().UnixMilli())
 	var request [16]byte
 	rand.Read(request[:])
-	actor := principal.Identity()
+	task := identity.ExecutionOf(principal)
 	event := map[string]any{
 		"schemaVersion": float64(1), "eventId": "pending", "eventType": "heimdall.authorization.requested", "eventVersion": float64(1),
 		"occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": tenant,
-		"actor":  map[string]any{"kind": "user", "issuer": actor.Issuer, "subject": actor.Subject},
+		"actor":  a.auditActor(principal),
 		"target": map[string]any{"type": "workspace", "id": tenant}, "action": permission, "permission": permission,
 		"outcome": "requested", "requestId": hex.EncodeToString(request[:]), "source": "sdk", "sdkVersion": contract.SDKVersion,
 		"attributes": map[string]any{}, "decisionId": "pending", "modelId": model, "manifestVersion": float64(version), "policyVersion": a.policy,
@@ -54,19 +56,28 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 	}
 	if tenant == "" {
 		event["tenantId"] = nil
+		if task != nil {
+			event["tenantId"] = task.Context.WorkspaceID
+		}
 		event["target"] = map[string]any{"type": "product", "id": a.writer.product}
 	}
 	if target != nil {
 		event["target"] = target
 	}
 	allowed, err := a.writer.run(ctx, event, func(ctx context.Context, decisionID string) (bool, error) {
+		if !a.clientAllows(principal, tenant, permission, business) {
+			return false, nil
+		}
 		if err := a.verifier.CheckScope(ctx, principal, tenant, false); err != nil {
 			return false, err
 		}
-		if !operatorImport {
+		if task == nil && !operatorImport {
 			if allowed, err := a.permitsTenant(ctx, principal, tenant); err != nil || !allowed {
 				return false, err
 			}
+		}
+		if task != nil && business[0].Permission != "" {
+			return task.Allows(ctx, business[0])
 		}
 		return evaluate(ctx, decisionID)
 	})

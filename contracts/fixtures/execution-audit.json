@@ -1,0 +1,702 @@
+{
+  "event": {
+    "schemaVersion": 1,
+    "eventId": "event-1",
+    "eventType": "heimdall.authorization.completed",
+    "eventVersion": 1,
+    "occurredAt": 1000,
+    "recordedAt": 1001,
+    "productId": "ledger",
+    "environment": "production",
+    "tenantId": "north",
+    "target": {
+      "type": "invoice",
+      "id": "invoice-1"
+    },
+    "action": "invoice.approve",
+    "outcome": "allow",
+    "requestId": "request-1",
+    "source": "sdk",
+    "sdkVersion": "0.0.0",
+    "attributes": {},
+    "decisionId": "decision-1",
+    "permission": "invoice.approve",
+    "modelId": "model-1",
+    "manifestVersion": 1,
+    "operationId": "operation-1",
+    "policyVersion": "policy-1"
+  },
+  "cases": [
+    {
+      "name": "agent independent",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "independent",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": []
+        }
+      },
+      "valid": true,
+      "shape": true
+    },
+    {
+      "name": "agent instructed",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "instructed",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "initiator": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "instructionDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "valid": true,
+      "shape": true
+    },
+    {
+      "name": "agent delegated",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": true,
+      "shape": true
+    },
+    {
+      "name": "human delegated",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mode": "delegated",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": ["2222222222222222222222222222222222222222222222222222222222222222"]
+        }
+      },
+      "valid": true,
+      "shape": true
+    },
+    {
+      "name": "agent lacks execution",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com"
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "unauthorized source",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": true,
+      "origin": "product"
+    },
+    {
+      "name": "no identifying credential",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "machine reference on human",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mode": "delegated",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": ["2222222222222222222222222222222222222222222222222222222222222222"],
+          "credentialDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "forged authority",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "independent",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": []
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "missing parent",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": []
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "delegation loop",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "self reference",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "instruction lacks initiator",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "instructed",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "instructionDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "instruction lacks reference",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "instructed",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "initiator": {
+            "kind": "human",
+            "subject": "maya"
+          }
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "instruction cannot inherit a grant",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "instructed",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+          "initiator": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "instructionDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "instruction cannot borrow authority",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "instructed",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [],
+          "initiator": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "instructionDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "independent cannot inherit a request",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "independent",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "initiator": {
+            "kind": "human",
+            "subject": "maya"
+          }
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "malformed issuer subject class",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "instructed",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "initiator": {
+            "kind": "agent",
+            "subject": "maya"
+          },
+          "instructionDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "valid": false,
+      "shape": true
+    },
+    {
+      "name": "invalid client",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "invalid workload",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "not-an-evidence-hash",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "no raw transport",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "independent",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "credential": "raw"
+        }
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "no prompt",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "independent",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": [],
+          "prompt": "text"
+        }
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "administrative event misuse",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": true,
+      "action": "managed.export.workspaces"
+    },
+    {
+      "name": "foreign workspace allow",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": false,
+      "shape": true,
+      "tenantId": "south"
+    },
+    {
+      "name": "foreign workspace deny",
+      "actor": {
+        "kind": "agent",
+        "subject": "heimdall_agent_deploy01",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mode": "delegated",
+          "authority": {
+            "kind": "human",
+            "subject": "maya"
+          },
+          "lineage": [
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      },
+      "valid": true,
+      "shape": true,
+      "tenantId": "south",
+      "outcome": "deny"
+    },
+    {
+      "name": "verified human client",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "clientId": "web@product"
+      },
+      "valid": true,
+      "shape": true
+    },
+    {
+      "name": "invalid client on human",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "clientId": ""
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "ambiguous client binding",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mode": "delegated",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": ["2222222222222222222222222222222222222222222222222222222222222222"]
+        },
+        "clientId": "other"
+      },
+      "valid": false,
+      "shape": true
+    }
+  ]
+}

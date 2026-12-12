@@ -1,3 +1,4 @@
+import { validExecutionActor, type ExecutionAudit } from "./execution-audit.js";
 import { HeimdallError } from "./errors.js";
 
 export const auditTypes: Readonly<Record<string, readonly string[]>> = {
@@ -31,7 +32,11 @@ type AuditEvent = {
   eventVersion: number;
   occurredAt: number;
   recordedAt: number;
-  actor: { kind: "user" | "unknown" | "system" };
+  actor: {
+    kind: "user" | "agent" | "unknown" | "system";
+    subject?: string;
+    execution?: ExecutionAudit;
+  };
   tenantId: string | null;
   action?: string;
   target?: { type: string; id?: string };
@@ -118,7 +123,7 @@ export function validateAuditEvent(
   const invalid = () => {
     throw new HeimdallError("invalid_argument");
   };
-  if (origin !== "sdk" && origin !== "product") invalid();
+  if ((origin !== "sdk" && origin !== "product") || !validExecutionActor(event, origin)) invalid();
   if (event.occurredAt > event.recordedAt || attributesWeight(event.attributes) > 32768) invalid();
   if (origin === "product") {
     if (
@@ -159,7 +164,8 @@ export function validateAuditEvent(
   if (
     (event.outcome === "allow" ||
       (event.eventType === "heimdall.authentication.completed" && event.outcome === "succeeded")) &&
-    event.actor.kind !== "user"
+    event.actor.kind !== "user" &&
+    event.actor.kind !== "agent"
   )
     invalid();
   if (
@@ -219,6 +225,13 @@ function productAuthorizationScope(event: AuditEvent): boolean {
       "workspace.create",
       "workspace.operation.read",
       "workspace.operation.resume",
+      "agents.register",
+      "agents.add_credential",
+      "agents.rotate_credential",
+      "agents.revoke_credential",
+      "agents.disable",
+      "agents.status",
+      "agents.retry_cleanup",
       "sessions.list",
       "sessions.revoke",
       "sessions.revoke_all",

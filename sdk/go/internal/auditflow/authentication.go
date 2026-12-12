@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/execution"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 	"time"
 )
 
 // Authentication releases identity results only after a matching durable receipt.
 type Authentication struct {
+	clients        *execution.Registry
 	resolveBinding BoundResolver
 	verifier       *identity.IdentityVerifier
 	writer         *Decision
@@ -99,10 +101,12 @@ func (a *Authentication) verify(ctx context.Context, verify func(context.Context
 	at := float64(a.writer.now().UnixMilli())
 	actor := map[string]any{"kind": "unknown"}
 	if principal != nil {
-		id := principal.Identity()
-		actor = map[string]any{"kind": "user", "issuer": id.Issuer, "subject": id.Subject}
+		actor = a.auditActor(principal)
 	}
 	event := map[string]any{"schemaVersion": float64(1), "eventId": hex.EncodeToString(ids[:16]), "eventType": "heimdall.authentication.completed", "eventVersion": float64(1), "occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": nil, "actor": actor, "target": map[string]any{"type": "product", "id": a.writer.product}, "action": "authenticate", "outcome": outcome, "requestId": hex.EncodeToString(ids[16:]), "source": "sdk", "sdkVersion": contract.SDKVersion, "policyVersion": a.policy, "attributes": map[string]any{}}
+	if task := identity.ExecutionOf(principal); task != nil {
+		event["tenantId"] = task.Context.WorkspaceID
+	}
 	if failure != nil {
 		event["reasonCode"] = string(code)
 	}

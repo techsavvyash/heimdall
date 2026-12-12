@@ -52,6 +52,8 @@ export type {
   AuditAppend,
   AuditReceipt,
   Principal,
+  ExecutionPrincipal,
+  DecisionActor,
 } from "./runtime.js";
 export { HeimdallError } from "./internal/errors.js";
 export type {
