@@ -22,7 +22,14 @@ export async function withIdentityLab(
   processMode,
   report,
   run,
-  { enterpriseDirectory = false, enterpriseCertificate, signal, resources = false, installed } = {},
+  {
+    enterpriseDirectory = false,
+    enterpriseCertificate,
+    signal,
+    resources = false,
+    installed,
+    auditBudget,
+  } = {},
 ) {
   const temp = await mkdtemp(join(tmpdir(), "heimdall-identity-"));
   try {
@@ -45,7 +52,7 @@ export async function withIdentityLab(
             report("issuer");
             const fixture = await identityFixture(stack, graph);
             report("cutover");
-            return withProduct({ stack, graph, paths, report, ...fixture }, run);
+            return withProduct({ stack, graph, paths, report, auditBudget, ...fixture }, run);
           },
           resources,
         ),
@@ -56,16 +63,20 @@ export async function withIdentityLab(
   }
 }
 
-export async function withProduct({ stack, graph, paths, report, ...fixture }, run) {
+export async function withProduct({ stack, graph, paths, report, auditBudget, ...fixture }, run) {
   const { config } = fixture.options;
-  const db = await prepareDatabase(stack.databaseAdminURL ?? stack.databaseURL, {
-    productId: config.productId,
-    environment: config.environment,
-    manifestVersion: config.manifestVersion,
-    modelId: graph.openfga.modelId,
-    storeId: graph.openfga.storeId,
-    modelHash: graph.expected.modelHash,
-  });
+  const db = await prepareDatabase(
+    stack.databaseAdminURL ?? stack.databaseURL,
+    {
+      productId: config.productId,
+      environment: config.environment,
+      manifestVersion: config.manifestVersion,
+      modelId: graph.openfga.modelId,
+      storeId: graph.openfga.storeId,
+      modelHash: graph.expected.modelHash,
+    },
+    { auditBudget },
+  );
   const processes = new Set();
   function openWorker(language, databaseURL) {
     // Give the SDK's 18-second deadline time to return a typed failure.
