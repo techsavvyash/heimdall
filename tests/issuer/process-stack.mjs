@@ -63,7 +63,10 @@ async function runCallback(callback, stack, signal) {
 }
 
 // Single-container fixture. Endpoints and credentials are generated for each invocation.
-export async function withProcessIssuer(callback, { signal, enterpriseDirectory = false } = {}) {
+export async function withProcessIssuer(
+  callback,
+  { signal, enterpriseDirectory = false, databaseAdmin: needsAdmin = false } = {},
+) {
   const serviceExit = new AbortController();
   signal = AbortSignal.any([signal ?? AbortSignal.timeout(240_000), serviceExit.signal]);
   signal.throwIfAborted();
@@ -159,7 +162,7 @@ export async function withProcessIssuer(callback, { signal, enterpriseDirectory 
     );
     const credentials = await issuerCredentials(origin, issuer, bootstrap, signal);
     await rm(bootstrap, { recursive: true, force: true });
-    const databaseAdmin = enterpriseDirectory ? new URL(databaseURL.href) : null;
+    const databaseAdmin = needsAdmin ? new URL(databaseURL.href) : null;
     if (databaseAdmin) {
       databaseAdmin.pathname = "/postgres";
       databaseAdmin.username = postgresUser;
