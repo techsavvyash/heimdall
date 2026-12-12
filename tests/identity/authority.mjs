@@ -178,7 +178,10 @@ const authorityProof = { pairs: [], checks: 0 };
 let stage = "setup";
 const report = (mark) => {
   if (mark === "checked") authorityProof.checks++;
-  else stage = mark;
+  else {
+    stage = mark;
+    if (!processMode) console.log("Authority stage", stage, authorityProof.checks);
+  }
 };
 try {
   const peers = verifiedPeers(processMode);
