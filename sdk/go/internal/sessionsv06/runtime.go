@@ -15,12 +15,13 @@ import (
 )
 
 type Runtime struct {
-	db         *sql.DB
-	deployment Deployment
-	clients    map[string]ClientLimits
-	workspace  *WorkspacePolicy
-	options    Options
-	binding    *binding.Store
+	db           *sql.DB
+	deployment   Deployment
+	clients      map[string]ClientLimits
+	agentClients map[string]struct{}
+	workspace    *WorkspacePolicy
+	options      Options
+	binding      *binding.Store
 }
 
 func New(db *sql.DB, deployment Deployment, options Options) (*Runtime, error) {
@@ -35,13 +36,22 @@ func New(db *sql.DB, deployment Deployment, options Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	runtime := &Runtime{db: db, deployment: deployment, clients: clients, workspace: workspace, options: options, binding: store}
-	for clientID := range clients {
-		scope, err := runtime.scope(clientID)
-		if err != nil {
+	agentClients := make(map[string]struct{}, len(options.AgentClients))
+	runtime := &Runtime{
+		db: db, deployment: deployment, clients: clients, agentClients: agentClients,
+		workspace: workspace, options: options, binding: store,
+	}
+	for _, clientID := range options.AgentClients {
+		if _, duplicate := agentClients[clientID]; duplicate {
+			return nil, contract.ErrInvalidArgument
+		}
+		if err := binding.ValidateScope(runtime.bindingScope(clientID)); err != nil {
 			return nil, err
 		}
-		if err := binding.ValidateScope(scope); err != nil {
+		agentClients[clientID] = struct{}{}
+	}
+	for clientID := range clients {
+		if err := binding.ValidateScope(runtime.bindingScope(clientID)); err != nil {
 			return nil, err
 		}
 	}
@@ -52,11 +62,15 @@ func (r *Runtime) scope(clientID string) (binding.Scope, error) {
 	if _, ok := r.clients[clientID]; !ok {
 		return binding.Scope{}, contract.ErrInvalidArgument
 	}
+	return r.bindingScope(clientID), nil
+}
+
+func (r *Runtime) bindingScope(clientID string) binding.Scope {
 	deploy := r.deployment
 	return binding.Scope{
 		ProductID: deploy.ProductID, Environment: deploy.Environment,
 		Issuer: deploy.Issuer, Audience: deploy.Audience, ClientID: clientID,
-	}, nil
+	}
 }
 
 func (r *Runtime) fields(ctx context.Context, scope binding.Scope, workspaceID, op string) (projection, error) {

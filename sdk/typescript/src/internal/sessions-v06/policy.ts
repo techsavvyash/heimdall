@@ -83,12 +83,21 @@ export function copyPolicies(options: Options) {
       throw invalid();
     clients.set(id, Object.freeze({ absoluteMs: v.absoluteMs, idleMs: v.idleMs }));
   }
-  if (clients.size === 0) throw invalid();
+  const agentClients = new Set<string>();
+  if (options.agentClients !== undefined) {
+    if (!Array.isArray(options.agentClients)) throw invalid();
+    for (const id of options.agentClients) {
+      if (!validClientId(id) || agentClients.has(id)) throw invalid();
+      agentClients.add(id);
+    }
+  }
+  if (clients.size === 0 && agentClients.size === 0) throw invalid();
   const workspace = options.workspace;
-  if (workspace === undefined) return { clients };
+  if (workspace === undefined) return { clients, agentClients };
   if (!workspace || typeof workspace.resolve !== "function") throw invalid();
   return {
     clients,
+    agentClients,
     workspace: {
       authenticationAge: range(workspace.authenticationAge),
       idle: range(workspace.idle),

@@ -137,6 +137,20 @@ func (r *Runtime) CleanupOperation(ctx context.Context, operationID string) Prov
 	for client := range r.clients {
 		clients = append(clients, client)
 	}
+	return r.cleanupCommitted(ctx, clients, operationID)
+}
+
+func (r *Runtime) CleanupClientOperation(ctx context.Context, clientID, operationID string) ProviderCleanupStatus {
+	if _, human := r.clients[clientID]; human {
+		return r.cleanupCommitted(ctx, []string{clientID}, operationID)
+	}
+	if _, agent := r.agentClients[clientID]; agent {
+		return ProviderCleanupConfirmed
+	}
+	return ProviderCleanupPending
+}
+
+func (r *Runtime) cleanupCommitted(ctx context.Context, clients []string, operationID string) ProviderCleanupStatus {
 	status, err := r.runCleanup(ctx, clients, operationID)
 	if err != nil {
 		// The local receipt already committed. A replay or maintenance

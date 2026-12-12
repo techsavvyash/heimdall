@@ -30,7 +30,7 @@ func validRange(v *LimitRange) bool {
 }
 
 func copyPolicies(options Options) (map[string]ClientLimits, *WorkspacePolicy, error) {
-	if len(options.Clients) == 0 {
+	if len(options.Clients) == 0 && len(options.AgentClients) == 0 {
 		return nil, nil, contract.ErrInvalidArgument
 	}
 	clients := make(map[string]ClientLimits, len(options.Clients))

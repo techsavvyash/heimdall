@@ -63,8 +63,10 @@ type RefreshedTokens struct {
 type CaptureRefresh func(context.Context, ProviderTokens) error
 
 type Options struct {
-	CheckSession        func(context.Context, string, string, int64, bool) error
-	Clients             map[string]ClientLimits
+	CheckSession func(context.Context, string, string, int64, bool) error
+	Clients      map[string]ClientLimits
+	// AgentClients only authorizes selection for the existing client cutoff command.
+	AgentClients        []string
 	Workspace           *WorkspacePolicy
 	Cipher              *contract.RecordCipher
 	VerifyAccess        func(context.Context, binding.Scope, string) (LiveAccess, error)
