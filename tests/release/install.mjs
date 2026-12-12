@@ -90,8 +90,10 @@ function installModule(dir, zip) {
   writeFileSync(join(dir, "go.sum"), read("go.sum"));
   run("go", ["mod", "download"], { cwd: "sdk/go" });
   const cache = join(text("go", ["env", "GOMODCACHE"]), "cache", "download");
+  const tool = join(text("go", ["env", "GOROOT"]), "bin/go");
   const env = {
     ...process.env,
+    GOTOOLCHAIN: "local",
     GOWORK: "off",
     GOPROXY: [proxy, cache].map((p) => pathToFileURL(p).href).join(","),
     GONOSUMDB: moduleName,
@@ -99,7 +101,7 @@ function installModule(dir, zip) {
     GOMODCACHE: join(dir, "downloads"),
     GOFLAGS: "-modcacherw",
   };
-  const command = (...args) => text("go", args, { env, cwd: dir });
+  const command = (...args) => text(tool, args, { env, cwd: dir });
   const installed = JSON.parse(command("mod", "download", "-json", moduleName));
   assert.equal(installed.Path, moduleName);
   assert.equal(installed.Version, revision);

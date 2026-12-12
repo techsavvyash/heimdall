@@ -51,5 +51,5 @@ try {
   console.error("Consumer failed", lane, stage, error.name, error.code, error.status, locations);
   process.exitCode = 1;
 } finally {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }

@@ -74,7 +74,11 @@ else
   helm lint --strict deploy/helm/heimdall
   helm template heimdall deploy/helm/heimdall >/dev/null
   "$cluster" start
-  kube version -o json | jq -r '.serverVersion.gitVersion'
+  server_version=$(kube version -o json | jq -er '.serverVersion.gitVersion')
+  echo "$server_version"
+  if [ -n "${HEIMDALL_KUBERNETES_EVIDENCE:-}" ]; then
+    (set -C; printf '%s\n' "$server_version" > "$HEIMDALL_KUBERNETES_EVIDENCE")
+  fi
   test -z "$(kube get secret heimdall-fixture-admin --ignore-not-found --output name)"
 fi
 node tests/adoption/readiness.mjs clean
