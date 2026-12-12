@@ -8,10 +8,11 @@ import (
 )
 
 type authorityConfig struct {
-	Clients        []h.ClientPolicy
-	Delegation     *h.DelegationLimits
-	OrganizationID string
-	TrustDomain    *string
+	Clients                     []h.ClientPolicy
+	Delegation                  *h.DelegationLimits
+	OrganizationID              string
+	TrustDomain                 *string
+	NoWorkload, NoHumanWorkload bool
 }
 
 // The private test controller supplies the verified workload and the application's
@@ -49,6 +50,9 @@ func configureAuthority(opt *h.Options, s options) {
 			return actor.Subject == s.Operator, nil
 		},
 	}
+	if cfg.NoWorkload {
+		agent.Workload = nil
+	}
 	if cfg.TrustDomain != nil {
 		agent.Spiffe = &h.AgentSpiffeBinding{TrustDomain: *cfg.TrustDomain, Verify: func(ctx context.Context, ref any) (h.AgentSpiffeProof, error) {
 			v, err := lookup[struct{ SVID h.AgentSpiffeProof }](ctx, ref)
@@ -71,6 +75,9 @@ func configureAuthority(opt *h.Options, s options) {
 		Constrain: func(ctx context.Context, _ h.AuthorityScope, check h.AuthorityCheck) (bool, error) {
 			return check.Actor.Subject != settings(ctx).Excluded, nil
 		},
+	}
+	if cfg.NoHumanWorkload {
+		opt.Authority.VerifyHumanWorkload = nil
 	}
 }
 func dispatch[T, R any](raw json.RawMessage, op func(T) (R, error)) (any, error) {
@@ -115,15 +122,9 @@ func (w *worker) authorityCommand(ctx context.Context, q request, actor *h.Princ
 			return nil, err
 		}
 		w.actors[q.Actor] = p
-		c, ok := p.Execution()
-		if !ok {
-			return nil, h.ErrUnavailable
-		}
-		out := record{"subject": p.Identity().Subject, "kind": p.Kind(), "clientId": p.ClientID(), "mode": c.Mode, "authority": c.Authority.Subject}
-		if c.Initiator != nil {
-			out["initiator"] = c.Initiator.Subject
-		}
-		return out, nil
+		return principalView(p), nil
+	case "task.api", "task.tool":
+		return w.dispatchAuthority(ctx, q, actor)
 	case "task.create":
 		return manage(ctx, q, actor, tenant.Delegations().Create)
 	case "task.restrict":
@@ -137,4 +138,53 @@ func (w *worker) authorityCommand(ctx context.Context, q request, actor *h.Princ
 		return record{"allowed": allowed}, err
 	}
 	return nil, h.ErrInvalidArgument
+}
+
+func principalView(p *h.Principal) record {
+	out := record{"subject": p.Identity().Subject, "issuer": p.Identity().Issuer, "kind": p.Kind(), "clientId": p.ClientID()}
+	if c, ok := p.Execution(); ok {
+		out["mode"], out["authority"], out["workspace"] = c.Mode, c.Authority.Subject, c.WorkspaceID
+		if c.Initiator != nil {
+			out["initiator"] = c.Initiator.Subject
+		}
+	}
+	return out
+}
+
+func (w *worker) dispatchAuthority(ctx context.Context, q request, actor *h.Principal) (any, error) {
+	ingress := "api"
+	execution := q.Execution
+	if q.Op == "task.tool" {
+		ingress = "tool"
+		var input struct{ Execution h.ExecutionCredential }
+		if err := json.Unmarshal(q.Input, &input); err != nil || input.Execution.Kind == "" {
+			return nil, h.ErrInvalidArgument
+		}
+		execution = input.Execution
+	}
+	var err error
+	switch {
+	case q.Raw != "":
+		actor, err = w.app.Tokens().Verify(ctx, q.Raw)
+	case q.Credential.Handle != "":
+		actor, err = w.app.Authenticate(ctx, q.Credential, h.AuthenticateOptions{})
+	case execution.Kind != "":
+		actor, err = w.app.Executions().Authenticate(ctx, execution)
+	}
+	if err != nil {
+		return nil, err
+	}
+	tenant := w.app.Tenant(q.Workspace)
+	if q.Target == "" {
+		err = tenant.Require(ctx, actor, q.Permission)
+	} else {
+		err = tenant.Resource("invoice", q.Target).Require(ctx, actor, q.Permission)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// This is a product effect, recorded only after the public SDK allows it.
+	_, err = w.db.ExecContext(ctx, `INSERT INTO authority_fixture.effects(operation_id, workspace_id, subject, permission, target, ingress)
+    VALUES ($1,$2,$3,$4,$5,$6)`, q.Key, q.Workspace, actor.Identity().Subject, q.Permission, q.Target, ingress)
+	return principalView(actor), err
 }
