@@ -652,6 +652,51 @@
       "shape": true,
       "tenantId": "south",
       "outcome": "deny"
+    },
+    {
+      "name": "verified human client",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "clientId": "web@product"
+      },
+      "valid": true,
+      "shape": true
+    },
+    {
+      "name": "invalid client on human",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "clientId": ""
+      },
+      "valid": false,
+      "shape": false
+    },
+    {
+      "name": "ambiguous client binding",
+      "actor": {
+        "kind": "user",
+        "subject": "maya",
+        "issuer": "https://id.example.com",
+        "execution": {
+          "workspaceId": "north",
+          "clientId": "tool@product",
+          "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mode": "delegated",
+          "authority": {
+            "kind": "agent",
+            "subject": "heimdall_agent_deploy01"
+          },
+          "lineage": ["2222222222222222222222222222222222222222222222222222222222222222"]
+        },
+        "clientId": "other"
+      },
+      "valid": false,
+      "shape": true
     }
   ]
 }

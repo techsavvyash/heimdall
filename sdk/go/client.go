@@ -316,7 +316,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		if _, err := verified.Permission(permission); err != nil {
 			return false, err
 		}
-		return authentication.CheckPermission(ctx, actor, tenant, permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, func(ctx context.Context) (bool, error) {
+		return authentication.CheckBusiness(ctx, actor, tenant, permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, func(ctx context.Context) (bool, error) {
 			id := actor.Identity()
 			user, err := contract.EncodeIdentity(id.Issuer, id.Subject)
 			if err != nil {

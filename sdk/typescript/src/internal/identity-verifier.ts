@@ -23,7 +23,7 @@ type Gate = {
 };
 type Principal = Readonly<
   Identity & {
-    kind: "human" | "machine";
+    kind: "human" | "machine" | "agent";
     clientId?: string;
     productId: string;
     environment: string;
@@ -78,8 +78,45 @@ export class IdentityVerifier {
   owns(value: unknown) {
     return typeof value === "object" && value !== null && this.principals.has(value);
   }
+  // Called only by the private, audited execution verifier. A plain object cannot
+  // acquire ownership through the public SDK or the human bearer path.
+  bindExecution(
+    identity: Identity,
+    kind: "human" | "agent",
+    clientId: string,
+    expiresAt: number,
+    check: SessionCheck,
+    authority: object,
+  ) {
+    if (
+      identity.issuer !== this.config.issuer ||
+      !validClientId(clientId) ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= this.now() ||
+      typeof check !== "function" ||
+      (kind !== "agent" && kind !== "human") ||
+      identity.subject.startsWith("heimdall_agent_") !== (kind === "agent")
+    )
+      throw new HeimdallError("unauthenticated");
+    encodeIdentity(identity.issuer, identity.subject);
+    const principal = Object.freeze({
+      issuer: identity.issuer,
+      subject: identity.subject,
+      kind,
+      clientId,
+      expiresAt,
+      productId: this.config.productId,
+      environment: this.config.environment,
+      policyVersion: this.config.policyVersion,
+      identityValidatedAt: this.now(),
+      execution: authority,
+    });
+    this.principals.add(principal);
+    this.sessions.set(principal, check);
+    return principal;
+  }
   sessionPrincipal<P extends Principal>(principal: P): P {
-    if (!this.owns(principal) || principal.kind !== "human")
+    if (!this.owns(principal) || principal.kind !== "human" || "execution" in principal)
       throw new HeimdallError("unauthenticated");
     const copy = Object.freeze({ ...principal });
     this.principals.add(copy);
@@ -343,7 +380,7 @@ export class IdentityVerifier {
           : operator && machine && user.human === undefined
             ? "machine"
             : null;
-      if (!kind) return deny("token_inactive");
+      if (!kind || token.subject.startsWith("heimdall_agent_")) return deny("token_inactive");
       if (user.state === "USER_STATE_DELETED") return deny("identity_deleted");
       if (user.state === "USER_STATE_INACTIVE" || user.state === "USER_STATE_LOCKED")
         return deny("identity_inactive");

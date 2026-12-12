@@ -46,6 +46,9 @@ func executionAuditShape(v any) bool {
 
 func validExecutionActor(e AuditEvent, origin string) bool {
 	x := e.Actor.Execution
+	if e.Actor.ClientID != "" && (origin != "sdk" || e.Source != "sdk" || e.Actor.Kind != "user" || x != nil || !ValidClientID(e.Actor.ClientID)) {
+		return false
+	}
 	if x == nil {
 		return e.Actor.Kind != "agent"
 	}

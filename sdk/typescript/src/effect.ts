@@ -28,6 +28,7 @@ import {
   initializeRuntime,
   type Heimdall as PromiseHeimdall,
   type Principal,
+  type DecisionActor,
   type ResourceDiscovery,
   type ResourceDiscoveryOptions,
   type RuntimeOptions,
@@ -41,6 +42,7 @@ export type {
   MemberQuery,
   MembershipDirectoryOptions,
   Principal,
+  DecisionActor,
   RuntimeOptions,
   SessionOptions,
 };
@@ -84,8 +86,8 @@ export interface EffectWorkspaceOnboarding {
 }
 
 export interface EffectResource {
-  can(actor: Principal, permission: string): Effect.Effect<boolean, HeimdallError>;
-  require(actor: Principal, permission: string): Effect.Effect<void, HeimdallError>;
+  can(actor: DecisionActor, permission: string): Effect.Effect<boolean, HeimdallError>;
+  require(actor: DecisionActor, permission: string): Effect.Effect<void, HeimdallError>;
 }
 
 export interface EffectTenant extends EffectResource {
@@ -217,9 +219,9 @@ export function makeHeimdall(
       resource: ReturnType<ReturnType<typeof runtime.tenant>["resource"]>,
     ): EffectResource =>
       Object.freeze({
-        can: (actor: Principal, permission: string) =>
+        can: (actor: DecisionActor, permission: string) =>
           run((signal) => resource.can(actor, permission, signal)),
-        require: (actor: Principal, permission: string) =>
+        require: (actor: DecisionActor, permission: string) =>
           run((signal) => resource.require(actor, permission, signal)),
       });
     const {

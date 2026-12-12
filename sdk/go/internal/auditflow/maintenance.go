@@ -92,7 +92,12 @@ func runMaintenance[T any](
 		"decisionId": "pending", "operationId": r.OperationID, "modelId": r.ModelID,
 		"manifestVersion": float64(r.ManifestVersion), "policyVersion": a.policy,
 	}
-	allowed, e := a.writer.Run(ctx, event, func(ctx context.Context) (bool, error) { return policy(ctx, contextFor()) })
+	allowed, e := a.writer.Run(ctx, event, func(ctx context.Context) (bool, error) {
+		if a.clients != nil && !a.clients.Control(principal.ClientID(), r.Action) {
+			return false, nil
+		}
+		return policy(ctx, contextFor())
+	})
 	if e != nil {
 		return empty, e
 	}

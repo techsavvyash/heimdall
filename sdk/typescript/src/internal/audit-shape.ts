@@ -1,3 +1,4 @@
+import { validClientId } from "./endpoints.js";
 import { executionShape } from "./execution-audit.js";
 import { errorCodes, HeimdallError } from "./errors.js";
 const token = /^[A-Za-z0-9_-]+(?![\s\S])/;
@@ -74,7 +75,12 @@ export function validateAuditShape(value: unknown): void {
   if (e.tenantId !== null) string(e.tenantId, 128, token);
   const actor = object(e.actor);
   if (actor.kind === "user" || actor.kind === "agent") {
-    fields(actor, ["kind", "issuer", "subject"], ["execution"]);
+    fields(
+      actor,
+      ["kind", "issuer", "subject"],
+      actor.kind === "user" ? ["execution", "clientId"] : ["execution"],
+    );
+    if (Object.hasOwn(actor, "clientId") && !validClientId(actor.clientId)) invalid();
     if (
       (actor.kind === "agent" || Object.hasOwn(actor, "execution")) &&
       !executionShape(actor.execution)

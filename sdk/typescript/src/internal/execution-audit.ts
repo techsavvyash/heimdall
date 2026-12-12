@@ -68,7 +68,7 @@ function matchesKind(ref: Subject) {
 // must remain auditable even when the requested workspace is different.
 export function validExecutionActor(
   event: {
-    actor: { kind: string; subject?: string; execution?: ExecutionAudit };
+    actor: { kind: string; subject?: string; clientId?: string; execution?: ExecutionAudit };
     action?: string;
     source: string;
     eventType: string;
@@ -78,6 +78,15 @@ export function validExecutionActor(
   origin: string,
 ) {
   const { actor } = event;
+  if (
+    Object.hasOwn(actor, "clientId") &&
+    (origin !== "sdk" ||
+      event.source !== "sdk" ||
+      actor.kind !== "user" ||
+      Object.hasOwn(actor, "execution") ||
+      !validClientId(actor.clientId))
+  )
+    return false;
   if (!Object.hasOwn(actor, "execution")) return actor.kind !== "agent";
   const e = actor.execution;
   if (

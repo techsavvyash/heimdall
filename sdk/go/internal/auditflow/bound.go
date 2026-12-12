@@ -52,7 +52,7 @@ func (a *Authentication) resolveSession(ctx context.Context, handle, clientID st
 	if err != nil {
 		return nil, err
 	}
-	if session.Principal == nil || session.Principal.ClientID() != clientID {
+	if session.Principal == nil || session.Principal.ClientID() != clientID || (a.clients != nil && !a.clients.Accepts(clientID, "human", "")) {
 		return nil, contract.ErrUnauthenticated
 	}
 	p, err := a.verifier.BindSession(session.Principal, session.Check)

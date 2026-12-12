@@ -69,7 +69,13 @@ func ValidateAuditShape(value map[string]any) error {
 	}
 	switch actor["kind"] {
 	case "user", "agent":
-		_, ok = auditFields(actor, []string{"kind", "issuer", "subject"}, []string{"execution"})
+		_, ok = auditFields(actor, []string{"kind", "issuer", "subject"}, []string{"execution", "clientId"})
+		if v, present := actor["clientId"]; present {
+			c, _ := v.(string)
+			if actor["kind"] != "user" || !ValidClientID(c) {
+				return ErrInvalidArgument
+			}
+		}
 		if x, exists := actor["execution"]; (actor["kind"] == "agent" || exists) && !executionAuditShape(x) {
 			return ErrInvalidArgument
 		}

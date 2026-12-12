@@ -91,6 +91,14 @@
             },
             "execution": {
               "$ref": "#/$defs/execution"
+            },
+            "clientId": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$",
+              "not": {
+                "pattern": "[^A-Za-z0-9_@-]"
+              }
             }
           },
           "required": ["kind", "issuer", "subject"]

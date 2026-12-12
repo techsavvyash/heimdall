@@ -32,8 +32,8 @@ type AuditEvent struct {
 	EventVersion           int
 	OccurredAt, RecordedAt int64
 	Actor                  struct {
-		Kind, Subject string
-		Execution     map[string]any
+		Kind, Subject, ClientID string
+		Execution               map[string]any
 	}
 	TenantID                                                    *string
 	Source, Outcome, Action                                     string
