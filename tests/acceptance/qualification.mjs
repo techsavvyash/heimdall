@@ -271,7 +271,7 @@ function validRunLink(value) {
   );
 }
 
-function compareEvidence(expected, result, candidateDigest, candidate) {
+export function compareEvidence(expected, result, candidateDigest, candidate) {
   if (result.status !== "passed")
     return "status must be passed (failed, skipped, flaky and inconclusive attempts block qualification)";
   if (result.candidateDigest !== candidateDigest) return "stale or mismatched candidate";

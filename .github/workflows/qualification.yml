@@ -1,0 +1,158 @@
+name: Paired release qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/heimdall-v06]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[qualification]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.11"
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Build one release input and expand the plan
+        run: |
+          pnpm run check:acceptance
+          node tests/release/candidate.mjs prepare "$RUNNER_TEMP/candidate" "gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cat "$RUNNER_TEMP/candidate/SHA256SUMS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+
+  exercise:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          [
+            identity,
+            browser,
+            enterprise,
+            authority,
+            policy,
+            operations,
+            helpers,
+            upgrade,
+            compose,
+            helm,
+            performance,
+          ]
+    name: Exercise ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.11"
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+      - run: pnpm run build
+      - name: Prepare the installed versions for the upgrade rehearsal
+        if: matrix.suite == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/sdk/go/v0.5.0:refs/tags/sdk/go/v0.5.0
+          gh release download sdk/go/v0.5.0 -p 'techsavvyash-heimdall-sdk-0.5.0.tgz' --output "$RUNNER_TEMP/baseline.tgz"
+      - if: matrix.suite == 'helm'
+        run: go install sigs.k8s.io/kind@v0.31.0
+      - if: matrix.suite == 'browser' || matrix.suite == 'compose' || matrix.suite == 'helm'
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Collect fresh candidate observations
+        if: matrix.suite != 'performance'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          extra=()
+          if [[ "$SUITE" = upgrade ]]; then extra+=("$RUNNER_TEMP/baseline.tgz"); fi
+          node tests/release/collect.mjs "$SUITE" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/$SUITE.json" "${extra[@]}"
+      - name: Measure request costs with audit and live revocation
+        if: matrix.suite == 'performance'
+        run: |
+          node tests/release/candidate.mjs verify "$RUNNER_TEMP/candidate"
+          python3 tests/release/archive.py --compare "$RUNNER_TEMP"/candidate/*.tgz "$RUNNER_TEMP"/candidate/*.zip "$RUNNER_TEMP"/candidate/*.tar.gz
+          node tests/identity/performance.mjs | tee "$RUNNER_TEMP/performance.json"
+          node tests/release/candidate.mjs verify "$RUNNER_TEMP/candidate"
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: observed-${{ github.run_attempt }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/${{ matrix.suite }}.json
+          if-no-files-found: error
+
+  qualify:
+    needs: exercise
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.11"
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: observed-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/observations
+          merge-multiple: true
+      - name: Require a complete result for every planned case
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          input="$RUNNER_TEMP/candidate"
+          mv "$RUNNER_TEMP/observations/performance.json" "$input/performance.json"
+          node tests/release/collect.mjs combine "$input" "$input/results.json" "$RUNNER_TEMP/observations"
+          node tests/acceptance/check.mjs qualify "$input/candidate.json" "$input/results.json"
+          cat "$input/SHA256SUMS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qualified-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+          retention-days: 90
