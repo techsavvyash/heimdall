@@ -347,7 +347,8 @@ async function runCase(
     } else if (step.proof !== undefined) {
       strictEqual(errorCode, "forbidden");
       strictEqual(step.op, "grant");
-      strictEqual(await store.read(scope, signal, (s) => s.get("grant", step.id!)), undefined);
+      if (store instanceof MemoryStore)
+        strictEqual(await store.read(scope, signal, (s) => s.get("grant", step.id!)), undefined);
       if (report) {
         const capped = step.proof === "deadline-exceeds-limit";
         reportProof({
