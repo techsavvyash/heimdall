@@ -1,12 +1,54 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { createBindingFixture } from "../issuer/binding-fixture.mjs";
 import { withBinaries, withDatabase, withLab, worker } from "./lab.mjs";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const flowHash = (flow) => digest(Buffer.from(flow, "base64url"));
 const denied = "unauthenticated";
 const actor = "operator";
+
+// Hold the slot table so rotation owns the epoch lock before old-key
+// issuance starts. Observe both waits at PostgreSQL before releasing either.
+async function raceRotation(pool, rotate, issue) {
+  const blocker = await pool.connect();
+  const active = [];
+  const waitForBlock = async (pid) => {
+    const until = performance.now() + 2000;
+    do {
+      const { rows } = await blocker.query(
+        `SELECT pid FROM pg_catalog.pg_stat_activity
+        WHERE datname = current_database() AND $1=ANY(pg_catalog.pg_blocking_pids(pid))`,
+        [pid],
+      );
+      if (rows.length === 1) return rows[0].pid;
+      await delay(10);
+    } while (performance.now() < until);
+    throw new Error("Expected a competing transaction at the slot rotation barrier");
+  };
+  try {
+    await blocker.query("BEGIN");
+    const { rows } = await blocker.query("SELECT pg_backend_pid() AS pid");
+    await blocker.query("LOCK TABLE heimdall_bindings.slots IN ACCESS EXCLUSIVE MODE");
+    const rotation = rotate();
+    active.push(rotation);
+    rotation.catch(() => {});
+    const owner = await waitForBlock(rows[0].pid);
+    const issuance = issue();
+    active.push(issuance);
+    issuance.catch(() => {});
+    await waitForBlock(owner);
+  } finally {
+    try {
+      await blocker.query("ROLLBACK");
+    } finally {
+      blocker.release();
+    }
+    await Promise.all(active);
+  }
+  return active[0];
+}
 
 async function provePair({ stack, paths, fixture, pool, writer, reader }) {
   const name = writer + "-" + reader;
@@ -165,6 +207,33 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     } finally {
       await pool.query("DROP TRIGGER reject_receipt ON heimdall_bindings.receipts");
     }
+    // An unresponsive primary can hold row and relation locks after a
+    // client disconnect. Require server-side deadlines in both workers.
+    const blocker = await pool.connect();
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(
+        "LOCK TABLE heimdall_bindings.epochs, heimdall_bindings.families IN ACCESS EXCLUSIVE MODE",
+      );
+      await Promise.all([
+        write.request(scope, blocked, "unavailable"),
+        verify(unaffected.family, "unavailable"),
+      ]);
+      const waiting = await blocker.query(`SELECT count(*)::integer AS n FROM pg_catalog.pg_locks
+        WHERE NOT granted AND relation IN ('heimdall_bindings.epochs'::regclass,'heimdall_bindings.families'::regclass)`);
+      assert.equal(
+        waiting.rows[0].n,
+        0,
+        "A worker retained a blocked statement after reporting failure",
+      );
+    } finally {
+      try {
+        await blocker.query("ROLLBACK");
+      } finally {
+        blocker.release();
+      }
+    }
+    await verify(unaffected.family);
     const inFlight = await begin();
     const delayedLogin = await fixture.login(other, fixture.web, flowHash(inFlight));
     const clientCutoff = await write.request(scope, blocked);
@@ -223,7 +292,7 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     await write.request(scope, a);
     await write.request(scope, b);
     await write.request(scope, bind(keyA, "alias"), "conflict");
-    const make = async (key, credentialId, expected, executionId = randomUUID()) => {
+    const prepare = async (key, credentialId, executionId = randomUUID()) => {
       const { flow } = await write.request(scope, { op: "begin", credentialId, executionId });
       const minted = await fixture.mint(key, flowHash(flow));
       const order = {
@@ -234,6 +303,10 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
         evidence: minted.evidence,
         expiresAt: Date.now() + 600000,
       };
+      return { minted, order };
+    };
+    const make = async (key, credentialId, expected, executionId) => {
+      const { minted, order } = await prepare(key, credentialId, executionId);
       const family = await write.request(scope, order, expected);
       return { minted, family, order };
     };
@@ -282,7 +355,26 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     const rotation = { ...bind(keyC, "slot-c"), op: "rotate", previousId: "slot-b" };
     await write.request(scope, { ...rotation, agentId: "other" }, "conflict");
     await verify(second.family);
-    await write.request(scope, rotation);
+    await pool.query(
+      "CREATE TRIGGER reject_receipt BEFORE INSERT ON heimdall_bindings.receipts FOR EACH ROW EXECUTE FUNCTION heimdall_bindings.fail_receipt()",
+    );
+    try {
+      await write.request(scope, rotation, "audit_unavailable");
+      await verify(second.family);
+      await make(keyC, "slot-c", denied);
+    } finally {
+      await pool.query("DROP TRIGGER reject_receipt ON heimdall_bindings.receipts");
+    }
+    const late = await prepare(keyB, "slot-b");
+    const rotatedReceipt = await raceRotation(
+      pool,
+      () => write.request(scope, rotation),
+      () => read.request(scope, late.order, denied),
+    );
+    assert.deepEqual(await read.request(scope, rotation), {
+      revision: rotatedReceipt.revision,
+      replayed: true,
+    });
     await verify(second.family, denied);
     await make(keyB, "slot-b", denied);
     const rotated = await make(keyC, "slot-c");
@@ -293,6 +385,16 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
       request("revoke", { targetType: "execution", targetId: rotated.family.executionId }),
     );
     await verify(rotated.family, denied);
+    await verify(parallel.family);
+    const early = await prepare(keyC, "slot-c");
+    const stop = request("revoke", { targetType: "execution", targetId: early.order.executionId });
+    const stopped = await write.request(scope, stop);
+    await read.request(scope, early.order, denied);
+    await make(keyC, "slot-c", denied, early.order.executionId);
+    assert.deepEqual(await read.request(scope, stop), {
+      revision: stopped.revision,
+      replayed: true,
+    });
     await verify(parallel.family);
     await write.request(scope, request("revoke", { targetType: "agent", targetId: agentId }));
     await verify(parallel.family, denied);
@@ -316,8 +418,12 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
       credentialIsolation: true,
       executionIsolation: true,
       rotation: true,
+      rotationRace: true,
+      rotationRollback: true,
+      pendingExecutionRevoked: true,
       unboundRefused: true,
       outageClosed: true,
+      blockedStatementsReleased: true,
     };
   } finally {
     await Promise.all([write.close(), read.close()]);
@@ -333,7 +439,7 @@ async function prove(stack, paths, languages) {
     );
     assert.equal(
       digest(sql),
-      "2bc787933c8aa70acf3ffd28189f1a4170b600e86fec1abf4c240483ff068993",
+      "76fa6c7e94c1969b614e308cab42c7d2c0e82e8983472a3a57f4af016fa04789",
       "Unexpected binding schema. Use a new numbered migration",
     );
     await pool.query(sql);

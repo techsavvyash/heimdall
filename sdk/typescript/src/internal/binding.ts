@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { validateEndpoint, validClientId } from "./endpoints.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
 import { decodeIdentity, encodeIdentity } from "./identity-encoding.js";
-import { query, transaction } from "./postgres/query.js";
+import { readSnapshot, transaction } from "./postgres/query.js";
 
 // This internal port sits after provider verification and client authentication.
 // Never construct evidence or management authorization from a request body.
@@ -232,14 +232,19 @@ export class PostgresBindings {
     try {
       // Inspect denials after COMMIT. A rejected or replayed issue attempt
       // still consumes its one-time flow.
+      const execute = async (client: PoolClient) => {
+        // A disconnected application does not necessarily stop a blocked
+        // database statement. Bound the wait on the server as well.
+        await client.query(
+          "SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='4s'; SET LOCAL idle_in_transaction_session_timeout='5s'",
+        );
+        checkCancellation(signal);
+        return (await client.query<{ result: Row }>(sql, values)).rows;
+      };
       const rows =
         fields.op === "verify"
-          ? await query<{ result: Row }>(this.pool, sql, values, false, signal)
-          : await transaction(
-              this.pool,
-              async (client) => (await client.query<{ result: Row }>(sql, values)).rows,
-              signal,
-            );
+          ? await readSnapshot(this.pool, execute, signal, "read committed")
+          : await transaction(this.pool, execute, signal);
       return result(rows);
     } catch (error) {
       if (

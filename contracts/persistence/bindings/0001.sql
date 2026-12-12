@@ -42,6 +42,8 @@ CREATE TABLE heimdall_bindings.flows (
     PRIMARY KEY (scope, handle)
 );
 CREATE INDEX binding_flow_expiry ON heimdall_bindings.flows(scope,expires_at);
+CREATE INDEX binding_pending_execution ON heimdall_bindings.flows(scope,execution_id)
+    WHERE execution_id IS NOT NULL;
 CREATE TABLE heimdall_bindings.families (
     scope bytea NOT NULL REFERENCES heimdall_bindings.epochs,
     family_id text NOT NULL,
@@ -97,7 +99,9 @@ CREATE FUNCTION heimdall_bindings.current_binding(p_scope bytea, p_epoch bigint,
 RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
   SELECT NOT EXISTS (
     SELECT 1 FROM heimdall_bindings.barriers b
-    WHERE b.scope=p_scope AND b.epoch>p_epoch AND (
+    -- An execution ID names a single attempt. Cancellation is terminal
+    -- even if the provider has not returned and no family exists yet.
+    WHERE b.scope=p_scope AND (b.kind='execution' OR b.epoch>p_epoch) AND (
       (b.kind='product' AND b.target='*') OR
       (b.kind='client' AND b.target=p_client) OR
       (b.kind=p_kind AND b.target=CASE WHEN p_kind='human' THEN encode(sha256(convert_to(p_actor,'UTF8')),'hex') ELSE p_actor END) OR
@@ -185,6 +189,9 @@ BEGIN
               THEN RETURN denied;
             ELSIF category='execution' AND NOT EXISTS(
               SELECT 1 FROM heimdall_bindings.families WHERE scope=ns AND execution_id=target)
+              AND NOT EXISTS(
+              SELECT 1 FROM heimdall_bindings.flows WHERE scope=ns AND execution_id=target
+              AND expires_at>now_ms)
               THEN RETURN denied;
             END IF;
             UPDATE heimdall_bindings.epochs SET epoch=epoch+1 WHERE scope=ns RETURNING epoch INTO stamp;
