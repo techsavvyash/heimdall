@@ -141,6 +141,18 @@ export class SessionRuntime {
       live.expiresAt <= Date.now()
     )
       throw denied();
+    const principal = live.principal;
+    if (
+      principal &&
+      (principal.issuer !== scope.issuer ||
+        principal.subject !== subject ||
+        principal.productId !== scope.productId ||
+        principal.environment !== scope.environment ||
+        principal.kind !== kind ||
+        !millis(principal.expiresAt) ||
+        principal.expiresAt <= Date.now())
+    )
+      throw denied();
     return live;
   }
 
@@ -227,7 +239,7 @@ export class SessionRuntime {
       family.kind === "human" ? "human" : "machine",
       signal,
     );
-    const checked = await this.#check(scope, input, signal, family.revision);
+    const checked = await this.#check(scope, input, signal, family.revision, live.expiresAt);
     return {
       family: checked,
       live,
@@ -245,6 +257,7 @@ export class SessionRuntime {
     input: Use,
     signal: AbortSignal,
     expectedRevision?: number,
+    expectedAccessUntil?: number,
   ): Promise<Family> {
     const policy = await this.#fields(scope, input.workspaceId, signal);
     if (input.activity !== undefined && typeof input.activity !== "boolean") throw invalid();
@@ -256,6 +269,7 @@ export class SessionRuntime {
         op: "check",
         activity: input.activity,
         expectedRevision,
+        expectedAccessUntil,
       }),
       (bindings) => bindings.verify(input, signal),
     );

@@ -1,0 +1,122 @@
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+
+export const digest = (value) => createHash("sha256").update(value).digest("hex");
+const secret = () => randomBytes(32).toString("base64url");
+const scopeKey = (scope) =>
+  JSON.stringify([
+    scope.productId,
+    scope.environment,
+    scope.issuer,
+    scope.audience,
+    scope.clientId,
+  ]);
+const policyKey = (scope, workspace) => JSON.stringify([scopeKey(scope), workspace]);
+
+// The real provider tests run separately. This controllable provider port
+// marks the exact moments at which a refresh can be held across a cutoff.
+export async function withIssuerPort(run) {
+  const access = new Map();
+  const refresh = new Map();
+  const holds = new Map();
+  const accessHolds = new Map();
+  const rules = new Map();
+
+  function issue(scope, subject, kind = "human") {
+    const accessToken = secret();
+    const refreshToken = kind === "human" ? secret() : undefined;
+    const live = {
+      issuer: scope.issuer,
+      subject,
+      audience: [scope.audience],
+      clientId: kind === "human" ? scope.clientId : subject,
+      active: true,
+      expiresAt: Date.now() + 300000,
+    };
+    access.set(accessToken, { key: scopeKey(scope), live });
+    if (refreshToken) refresh.set(refreshToken, { key: scopeKey(scope), subject, used: false });
+    return { live, tokens: { accessToken, refreshToken } };
+  }
+
+  function hold(map, token) {
+    const arrived = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    map.set(token, { arrived, finish });
+    return { arrived: arrived.promise, release: finish.resolve };
+  }
+
+  async function waitForHeld(map, token) {
+    const pending = map.get(token);
+    if (pending) {
+      pending.arrived.resolve();
+      await pending.finish.promise;
+      map.delete(token);
+    }
+  }
+
+  async function respond(path, input) {
+    if (path === "/policy") {
+      const rule = rules.get(policyKey(input, input.workspaceId)) ?? null;
+      return rule === "outage" ? [503, null] : [200, rule];
+    }
+    const key = scopeKey(input.scope);
+    if (path === "/verify") {
+      const stored = access.get(input.token);
+      await waitForHeld(accessHolds, input.token);
+      return stored?.key === key ? [200, stored.live] : [401, null];
+    }
+    if (path === "/refresh") {
+      const stored = refresh.get(input.token);
+      if (stored?.key !== key || stored.used) return [401, null];
+      stored.used = true;
+      await waitForHeld(holds, input.token);
+      const next = issue(input.scope, stored.subject);
+      return [
+        200,
+        {
+          evidence: {
+            ...next.live,
+            kind: "human",
+            source: "refresh",
+            proofId: digest(input.token),
+          },
+          tokens: next.tokens,
+        },
+      ];
+    }
+    return [404, null];
+  }
+
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const [status, body] = await respond(
+        request.url,
+        JSON.parse(Buffer.concat(chunks).toString("utf8")),
+      );
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    } catch {
+      response.writeHead(503).end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    return await run({
+      address: `http://127.0.0.1:${server.address().port}`,
+      issue,
+      holdRefresh: (token) => hold(holds, token),
+      holdAccess: (token) => hold(accessHolds, token),
+      setRule: (scope, workspace, rule) => rules.set(policyKey(scope, workspace), rule),
+      inactivate: (token) => {
+        access.get(token).live.active = false;
+      },
+    });
+  } finally {
+    for (const { finish } of [...holds.values(), ...accessHolds.values()]) finish.resolve();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}

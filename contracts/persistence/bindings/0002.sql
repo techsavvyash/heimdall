@@ -9,6 +9,7 @@ CREATE TABLE heimdall_bindings.session_records (
     last_seen bigint NOT NULL CHECK (last_seen <= last_activity),
     idle_ms bigint NOT NULL CHECK (idle_ms > 0),
     absolute_until bigint NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     closed_at bigint,
     device_label text CHECK (octet_length(device_label) <= 256),
     PRIMARY KEY (scope,family_id),
@@ -30,7 +31,8 @@ CREATE TABLE heimdall_bindings.session_workspace_activity (
 
 -- Retain resolved revisions so a workspace cannot revive a session if a
 -- tighter rule already expired it before being superseded. A resolver must
--- return the revision even for a configured rule with no overrides.
+-- return the revision even for a configured rule with no overrides. When a
+-- revision is missing, existing workspace evidence must be reauthenticated.
 CREATE TABLE heimdall_bindings.session_workspace_rules (
     scope bytea NOT NULL REFERENCES heimdall_bindings.epochs,
     client_id text NOT NULL,
@@ -39,6 +41,8 @@ CREATE TABLE heimdall_bindings.session_workspace_rules (
     authentication_age bigint CHECK (authentication_age > 0),
     idle_ms bigint CHECK (idle_ms > 0),
     effective_at bigint NOT NULL,
+    observed_at timestamptz NOT NULL,
+    revision_gap boolean NOT NULL,
     superseded_at bigint CHECK (superseded_at >= effective_at),
     PRIMARY KEY (scope,client_id,workspace_id,revision)
 );
@@ -69,7 +73,7 @@ $$;
 
 -- Called under the primary epoch lock. Returning false never advances activity.
 CREATE FUNCTION heimdall_bindings.session_workspace_allowed(ns bytea, f heimdall_bindings.families,
-    s heimdall_bindings.session_records, ws text, rule jsonb, now_ms bigint)
+    s heimdall_bindings.session_records, ws text, rule jsonb, now_ms bigint, decision_at timestamptz)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog AS $$
 DECLARE
     prior heimdall_bindings.session_workspace_rules;
@@ -94,19 +98,21 @@ BEGIN
     END IF;
     IF prior.revision IS NULL OR rev>prior.revision THEN
         INSERT INTO heimdall_bindings.session_workspace_rules(scope,client_id,workspace_id,revision,
-            authentication_age,idle_ms,effective_at)
-          VALUES(ns,f.client_id,ws,rev,age,idle_limit,now_ms);
+            authentication_age,idle_ms,effective_at,observed_at,revision_gap)
+          VALUES(ns,f.client_id,ws,rev,age,idle_limit,now_ms,decision_at,
+              rev>coalesce(prior.revision,0)+1);
     END IF;
     SELECT w.last_activity INTO last_ms FROM heimdall_bindings.session_workspace_activity w
       WHERE w.scope=ns AND w.family_id=f.family_id AND w.workspace_id=ws;
     RETURN NOT EXISTS (
         SELECT 1 FROM heimdall_bindings.session_workspace_rules h
           WHERE h.scope=ns AND h.client_id=f.client_id AND h.workspace_id=ws
-            AND (h.superseded_at IS NULL OR h.superseded_at>f.issued_at)
-            AND ((h.authentication_age IS NOT NULL AND
-                    (s.authenticated_at IS NULL OR s.authenticated_at+h.authentication_age<=coalesce(h.superseded_at,now_ms)))
-                OR (last_ms IS NOT NULL AND h.idle_ms IS NOT NULL AND
-                    last_ms+h.idle_ms<=coalesce(h.superseded_at,now_ms)))
+            AND ((h.revision_gap AND s.recorded_at<h.observed_at)
+                OR ((h.superseded_at IS NULL OR h.superseded_at>f.issued_at)
+                    AND ((h.authentication_age IS NOT NULL AND
+                        (s.authenticated_at IS NULL OR s.authenticated_at+h.authentication_age<=coalesce(h.superseded_at,now_ms)))
+                    OR (last_ms IS NOT NULL AND h.idle_ms IS NOT NULL AND
+                        last_ms+h.idle_ms<=coalesce(h.superseded_at,now_ms)))))
     );
 END
 $$;
@@ -120,6 +126,7 @@ DECLARE
     client text := b->>'clientId';
     ws text := r->>'workspaceId';
     now_ms bigint;
+    decision_at timestamptz;
     actor text := r->>'actor';
     target text := r->>'target';
     selector text := r->>'selector';
@@ -153,7 +160,8 @@ BEGIN
         INSERT INTO heimdall_bindings.epochs(scope) VALUES(ns) ON CONFLICT DO NOTHING;
     END IF;
     PERFORM 1 FROM heimdall_bindings.epochs e WHERE e.scope=ns FOR UPDATE;
-    now_ms := floor(extract(epoch FROM clock_timestamp())*1000)::bigint;
+    decision_at := clock_timestamp();
+    now_ms := floor(extract(epoch FROM decision_at)*1000)::bigint;
 
     IF op='list' THEN
         SELECT coalesce(jsonb_agg(i.info ORDER BY i.issued_at,i.family_id),'[]'::jsonb) INTO result
@@ -209,10 +217,10 @@ BEGIN
             last_activity,last_seen,idle_ms,absolute_until,device_label)
           VALUES(ns,f.family_id,r->>'envelope',authenticated,f.issued_at,f.issued_at,idle_limit,f.expires_at,r->>'deviceLabel')
           RETURNING * INTO s;
-        IF NOT heimdall_bindings.session_workspace_allowed(ns,f,s,ws,r->'rule',now_ms) THEN
-            -- The provider proof and flow stay consumed, and no usable family
-            -- remains. Keep enough state for a stable failure on every reader.
-            UPDATE heimdall_bindings.session_records SET closed_at=now_ms WHERE scope=ns AND family_id=f.family_id;
+        IF NOT heimdall_bindings.session_workspace_allowed(ns,f,s,ws,r->'rule',now_ms,decision_at) THEN
+            -- Preserve the consumed proof and execution binding. A failed
+            -- admission keeps no credentials and has no managed session.
+            DELETE FROM heimdall_bindings.session_records WHERE scope=ns AND family_id=f.family_id;
             RETURN reauth;
         END IF;
         IF ws IS NOT NULL THEN
@@ -234,6 +242,7 @@ BEGIN
     IF NOT FOUND THEN RETURN denied; END IF;
     IF r ? 'expectedRevision' AND (r->>'expectedRevision')::bigint<>f.revision
         THEN RETURN '{"code":"conflict"}'; END IF;
+    IF r ? 'expectedAccessUntil' AND (r->>'expectedAccessUntil')::bigint<=now_ms THEN RETURN denied; END IF;
     IF s.closed_at IS NOT NULL THEN RETURN reauth; END IF;
     IF least(s.absolute_until,f.issued_at+(r->>'absoluteMs')::bigint)<=now_ms THEN
         UPDATE heimdall_bindings.session_records SET closed_at=now_ms WHERE scope=ns AND family_id=f.family_id;
@@ -248,7 +257,7 @@ BEGIN
           SET idle_ms=least(idle_ms,idle_limit),absolute_until=least(absolute_until,f.issued_at+(r->>'absoluteMs')::bigint)
           WHERE scope=ns AND family_id=f.family_id;
     END IF;
-    IF NOT heimdall_bindings.session_workspace_allowed(ns,f,s,ws,r->'rule',now_ms) THEN RETURN reauth; END IF;
+    IF NOT heimdall_bindings.session_workspace_allowed(ns,f,s,ws,r->'rule',now_ms,decision_at) THEN RETURN reauth; END IF;
 
     result := heimdall_bindings.apply(b);
     IF result ? 'code' THEN RETURN result; END IF;

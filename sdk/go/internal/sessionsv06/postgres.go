@@ -15,21 +15,22 @@ type projection struct {
 	Version int             `json:"version"`
 	Op      string          `json:"op"`
 	ClientLimits
-	WorkspaceID      string         `json:"workspaceId,omitempty"`
-	Rule             *WorkspaceRule `json:"rule,omitempty"`
-	ExpectedRevision int64          `json:"expectedRevision,omitempty"`
-	Activity         bool           `json:"activity,omitempty"`
-	Envelope         string         `json:"envelope,omitempty"`
-	AuthenticatedAt  int64          `json:"authenticatedAt,omitempty"`
-	DeviceLabel      string         `json:"deviceLabel,omitempty"`
-	Actor            string         `json:"actor,omitempty"`
-	Selector         string         `json:"selector,omitempty"`
-	Target           string         `json:"target,omitempty"`
-	OperationID      string         `json:"operationId,omitempty"`
-	Admin            bool           `json:"admin,omitempty"`
-	Limit            int            `json:"limit,omitempty"`
-	AfterTime        int64          `json:"afterTime"`
-	AfterID          string         `json:"afterId"`
+	WorkspaceID         string         `json:"workspaceId,omitempty"`
+	Rule                *WorkspaceRule `json:"rule,omitempty"`
+	ExpectedAccessUntil int64          `json:"expectedAccessUntil,omitempty"`
+	ExpectedRevision    int64          `json:"expectedRevision,omitempty"`
+	Activity            bool           `json:"activity,omitempty"`
+	Envelope            string         `json:"envelope,omitempty"`
+	AuthenticatedAt     int64          `json:"authenticatedAt,omitempty"`
+	DeviceLabel         string         `json:"deviceLabel,omitempty"`
+	Actor               string         `json:"actor,omitempty"`
+	Selector            string         `json:"selector,omitempty"`
+	Target              string         `json:"target,omitempty"`
+	OperationID         string         `json:"operationId,omitempty"`
+	Admin               bool           `json:"admin,omitempty"`
+	Limit               int            `json:"limit,omitempty"`
+	AfterTime           int64          `json:"afterTime"`
+	AfterID             string         `json:"afterId"`
 }
 
 func applySession(ctx context.Context, db *sql.DB, p projection) ([]byte, error) {
