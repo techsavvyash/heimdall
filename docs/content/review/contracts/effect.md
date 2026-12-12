@@ -78,7 +78,7 @@ sequenceDiagram
 | Run a program with the layer | The service owns its scoped work. The product retains ownership of the connection pool and other supplied resources |
 | Call `can` or `require` | A confirmed denial is `false` from `can` or `forbidden` from `require`. Authentication, audit and dependency failures stay typed failures |
 | Cancel an in-flight request | Cancellation reaches the work. An interrupt waits for required finalization. A dispatched write can still have an unknown outcome |
-| Receive `outcome_unknown` | Keep the operation identifier and follow [[review/contracts/state|recovery]]. Avoid automatic retries with another operation identifier |
+| Receive `outcome_unknown` | Keep the operation identifier and follow [recovery](review/contracts/state). Avoid automatic retries with another operation identifier |
 | Close the scope | Outstanding work is interrupted and joined. Create another scope before new work |
 | Encounter a programming defect | Effect retains a defect. Treat the request as failed. Never turn it into a successful permission check |
 

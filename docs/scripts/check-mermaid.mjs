@@ -28,11 +28,21 @@ for (const path of (await readdir(root, { recursive: true })).sort()) {
   const source = await readFile(url, "utf8");
   const location = fileURLToPath(url);
   if (built) {
-    if (!source.includes('<code class="mermaid"')) continue;
+    if (!source.includes('<code class="mermaid"') && !source.includes("[[")) continue;
     const page = new JSDOM(source);
     const diagrams = page.window.document.querySelectorAll("code.mermaid");
     for (const [index, diagram] of [...diagrams].entries()) {
       await check(diagram.textContent, `${location} (diagram ${index + 1})`);
+    }
+    // Markdown tables can split a wiki link at its alias separator before
+    // Quartz has a chance to resolve it. Code samples may include array literals.
+    if (source.includes("[[")) {
+      const article = page.window.document.querySelector("article");
+      article?.querySelectorAll("pre, code, script, style").forEach((element) => element.remove());
+      if (article?.textContent.includes("[[")) {
+        failures++;
+        console.error(location + " contains an unresolved wiki link");
+      }
     }
     page.window.close();
     continue;
