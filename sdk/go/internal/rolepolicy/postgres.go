@@ -61,6 +61,14 @@ func dbContext(ctx context.Context, scope Scope) (context.Context, context.Cance
 	return bounded, cancel, nil
 }
 func (p *Postgres) Load(ctx context.Context, scope Scope) (Snapshot, error) {
+	return p.load(ctx, scope, false)
+}
+
+func (p *Postgres) LoadMaintenance(ctx context.Context, scope Scope) (Snapshot, error) {
+	return p.load(ctx, scope, true)
+}
+
+func (p *Postgres) load(ctx context.Context, scope Scope, maintenance bool) (Snapshot, error) {
 	ctx, cancel, err := dbContext(ctx, scope)
 	if err != nil {
 		return Snapshot{}, err
@@ -85,7 +93,7 @@ func (p *Postgres) Load(ctx context.Context, scope Scope) (Snapshot, error) {
 	if !lifecycle.Valid {
 		return Snapshot{}, contract.ErrNotFound
 	}
-	if lifecycle.String != "active" || !revision.Valid || !revisionPattern.MatchString(revision.String) ||
+	if (lifecycle.String != "active" && !(maintenance && lifecycle.String == "suspended")) || !revision.Valid || !revisionPattern.MatchString(revision.String) ||
 		!blocked.Valid || (bindingJSON == nil) != (stateJSON == nil) {
 		return Snapshot{}, contract.ErrUnavailable
 	}
@@ -110,11 +118,37 @@ func (p *Postgres) Ready(ctx context.Context, scope Scope, binding Binding) erro
 	if err != nil {
 		return err
 	}
-	if snap.Blocked || snap.Binding == nil || *snap.Binding != binding || snap.State == nil {
+	if snap.Blocked {
+		return contract.ErrUnavailable
+	}
+	return requirePinned(snap, binding)
+}
+
+func requirePinned(snap Snapshot, binding Binding) error {
+	if snap.Binding == nil || *snap.Binding != binding || snap.State == nil {
 		return contract.ErrUnavailable
 	}
 	return nil
 }
+
+func (p *Postgres) RequireBinding(ctx context.Context, scope Scope, binding Binding, revision string) error {
+	if !validBinding(binding) || !revisionPattern.MatchString(revision) {
+		return contract.ErrInvalidArgument
+	}
+	snap, err := p.LoadMaintenance(ctx, scope)
+	if err != nil {
+		return err
+	}
+	if err := requirePinned(snap, binding); err != nil {
+		return err
+	}
+	// The operation's own lifecycle/gate rules still apply. Check its CAS snapshot.
+	if snap.WorkspaceRevision != revision {
+		return contract.ErrConflict
+	}
+	return nil
+}
+
 func (p *Postgres) Find(ctx context.Context, scope Scope, id string) (*JournalEntry, error) {
 	if !digestPattern.MatchString(id) {
 		return nil, contract.ErrInvalidArgument
@@ -212,8 +246,10 @@ func (p *Postgres) Begin(ctx context.Context, scope Scope, workspaceRevision str
 	return p.transaction(ctx, operation.ID, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx,
 			`UPDATE heimdall_managed.workspaces SET mutation_blocked=true
-			 WHERE (product_id,environment,workspace_id)=($1,$2,$3) AND lifecycle='active' AND
-			  NOT mutation_blocked AND revision=$4::bigint AND `+readiness, append(keys, workspaceRevision)...)
+			 WHERE (product_id,environment,workspace_id)=($1,$2,$3)
+			  AND (lifecycle='active' OR ($5::boolean AND lifecycle='suspended'))
+			  AND NOT mutation_blocked AND revision=$4::bigint AND `+readiness,
+			append(keys, workspaceRevision, operation.Action == Initialize || operation.Action == Migrate)...)
 		if err := single(result, err, contract.ErrConflict); err != nil {
 			return err
 		}

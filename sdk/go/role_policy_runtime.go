@@ -95,6 +95,9 @@ func (r *rolePolicyRuntime) Allows(ctx context.Context, workspaceID string) (boo
 	err := r.store.Ready(ctx, r.scope(workspaceID), r.input.Definition.Binding)
 	return err == nil, err
 }
+func (r *rolePolicyRuntime) RequireBinding(ctx context.Context, workspaceID, revision string) error {
+	return r.store.RequireBinding(ctx, r.scope(workspaceID), r.input.Definition.Binding, revision)
+}
 func (r *rolePolicyRuntime) MembershipTuple(ctx context.Context, user, workspaceID string) (*rolepolicy.Tuple, error) {
 	if len(r.input.Definition.Mapping.CustomPermissions) == 0 {
 		return nil, nil

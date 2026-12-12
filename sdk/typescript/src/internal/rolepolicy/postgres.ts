@@ -58,7 +58,12 @@ function decodeJournal(
     return unavailable();
   return { operation, receipt };
 }
-async function load(pool: Pool, scope: Scope, signal?: AbortSignal): Promise<Snapshot> {
+async function load(
+  pool: Pool,
+  scope: Scope,
+  signal?: AbortSignal,
+  maintenance = false,
+): Promise<Snapshot> {
   const rows = await query<{
     ready: boolean;
     lifecycle: string | null;
@@ -80,7 +85,7 @@ async function load(pool: Pool, scope: Scope, signal?: AbortSignal): Promise<Sna
   if (rows.length !== 1 || !row || row.ready !== true) return unavailable();
   if (row.lifecycle === null) throw new HeimdallError("not_found");
   if (
-    row.lifecycle !== "active" ||
+    (row.lifecycle !== "active" && !(maintenance && row.lifecycle === "suspended")) ||
     typeof row.revision !== "string" ||
     !/^[1-9][0-9]{0,18}$/.test(row.revision) ||
     typeof row.mutation_blocked !== "boolean" ||
@@ -96,14 +101,34 @@ async function load(pool: Pool, scope: Scope, signal?: AbortSignal): Promise<Sna
   };
 }
 
-export function postgresRolePolicyStore(pool: Pool): Store {
+function requirePinned(snapshot: Snapshot, binding: Binding): void {
+  if (!sameBinding(snapshot.binding, binding) || !snapshot.state) unavailable();
+}
+
+export function postgresRolePolicyStore(pool: Pool): Store & {
+  requireBinding(
+    scope: Scope,
+    binding: Binding,
+    revision: string,
+    signal: AbortSignal,
+  ): Promise<void>;
+} {
   return {
     load: (scope, signal) => load(pool, scope, signal),
+    loadMaintenance: (scope, signal) => load(pool, scope, signal, true),
     async ready(scope, binding, signal) {
       if (!validBinding(binding)) throw new HeimdallError("invalid_argument");
       const snapshot = await load(pool, scope, signal);
-      if (snapshot.blocked || !sameBinding(snapshot.binding, binding) || !snapshot.state)
-        unavailable();
+      if (snapshot.blocked) unavailable();
+      requirePinned(snapshot, binding);
+    },
+    async requireBinding(scope, binding, revision, signal) {
+      if (!validBinding(binding) || !/^[1-9][0-9]{0,18}(?![\s\S])/.test(revision))
+        throw new HeimdallError("invalid_argument");
+      const snapshot = await load(pool, scope, signal, true);
+      requirePinned(snapshot, binding);
+      // The operation's own lifecycle/gate rules still apply. Scope the check to its CAS snapshot.
+      if (snapshot.workspaceRevision !== revision) throw new HeimdallError("conflict");
     },
     async find(scope, id, signal) {
       if (!hexDigest(id)) throw new HeimdallError("invalid_argument");
@@ -121,15 +146,17 @@ export function postgresRolePolicyStore(pool: Pool): Store {
     },
     async begin(scope, workspaceRevision, operation, signal) {
       const keys = scopeValues(scope);
+      const maintenance = operation.action === "initialize" || operation.action === "migrate";
       try {
         await transaction(
           pool,
           async (tx) => {
             const updated = await tx.query(
               `UPDATE heimdall_managed.workspaces SET mutation_blocked=true
-             WHERE (product_id,environment,workspace_id)=($1,$2,$3) AND lifecycle='active' AND
-               NOT mutation_blocked AND revision=$4::bigint AND ${readiness}`,
-              [...keys, workspaceRevision],
+             WHERE (product_id,environment,workspace_id)=($1,$2,$3)
+               AND (lifecycle='active' OR ($5::boolean AND lifecycle='suspended'))
+               AND NOT mutation_blocked AND revision=$4::bigint AND ${readiness}`,
+              [...keys, workspaceRevision, maintenance],
             );
             if (updated.rowCount !== 1) throw new HeimdallError("conflict");
             const inserted = await tx.query(

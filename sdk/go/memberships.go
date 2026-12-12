@@ -61,6 +61,26 @@ type membershipRuntime struct {
 	gate                 IdentityGate
 	model                *modelbinding.PinnedModel
 	workspace            func(context.Context, string) (*postgres.ManagedWorkspace, error)
+	requireRoleBinding   func(context.Context, string, string) error
+}
+
+func (r *membershipRuntime) workspaceForMutation(ctx context.Context, workspaceID string, pending, retiring bool) (*postgres.ManagedWorkspace, error) {
+	workspace, err := r.workspace(ctx, workspaceID)
+	if err != nil || workspace == nil {
+		return nil, err
+	}
+	if workspace.MutationBlocked != pending {
+		return nil, ErrUnavailable
+	}
+	if workspace.Lifecycle != "active" && !(retiring && workspace.Lifecycle == "suspended") {
+		return nil, nil
+	}
+	if r.requireRoleBinding != nil {
+		if err := r.requireRoleBinding(ctx, workspaceID, workspace.Revision); err != nil {
+			return nil, err
+		}
+	}
+	return workspace, nil
 }
 
 func (t *Tenant) Memberships() *Memberships {
@@ -256,8 +276,8 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 			}
 			return true, nil
 		}
-		workspace, err := port.workspace(operation, workspaceID)
-		if err != nil || workspace == nil || (workspace.Lifecycle != "active" && !(retiring && workspace.Lifecycle == "suspended")) || workspace.MutationBlocked != (existing != nil) {
+		workspace, err := port.workspaceForMutation(operation, workspaceID, existing != nil, retiring)
+		if err != nil || workspace == nil {
 			return false, err
 		}
 		plan := intent

@@ -67,6 +67,13 @@ func (t *Tenant) setLifecycle(ctx context.Context, actor *Principal, action, lif
 			if err != nil {
 				return false, err
 			}
+			if check := c.membership.requireRoleBinding; check != nil && before != nil &&
+				(before.Lifecycle == "active" || before.Lifecycle == "suspended") &&
+				!(action == "resume" && before.MutationBlocked) {
+				if err := check(operation, t.id, before.Revision); err != nil {
+					return false, err
+				}
+			}
 			return c.workspaceLifecycle(operation, actor, t.id, action)
 		})
 	if err != nil {
