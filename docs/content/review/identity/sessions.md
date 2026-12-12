@@ -119,6 +119,35 @@ The session status confirms the local cutoff and reports `providerCleanup` separ
 
 `sessions.retryProviderCleanup(actor, clientId, { signal })` and `Sessions().RetryProviderCleanup(ctx, actor, clientID)` process one bounded batch for a registered client. The caller needs separate product authorization for that client. Providers receive the exact sealed refresh credential through the issuing client's OAuth revocation endpoint. Deploy `contracts/persistence/bindings/0003.sql` with the matching database grants before enabling this runtime.
 
+### Provider cleanup after a cutoff
+
+The SDK separates two facts. A committed barrier establishes which requests Heimdall will refuse. A second result records whether the SDK could retire the affected grants at the issuer. These results can differ when a refresh request completes upstream and its reply is lost.
+
+```mermaid
+sequenceDiagram
+    participant Product
+    participant SDK as Heimdall SDK
+    participant DB as PostgreSQL
+    participant ID as ZITADEL
+    Product->>SDK: Authorized revoke with operation key
+    SDK->>DB: Commit cutoff and scoped receipt
+    DB-->>SDK: Durable revision
+    Note over DB: All replicas refuse affected families
+    SDK->>DB: Read matching pre-cutoff refresh grants
+    alt Latest replacement is available
+        SDK->>ID: Revoke using the registered client
+        ID-->>SDK: Result for this grant
+        SDK->>DB: Record confirmed result or pending retry
+    else Refresh reply was lost
+        SDK->>DB: Keep the uncertainty visible
+    end
+    SDK-->>Product: Local status and provider cleanup status
+```
+
+A refresh can be in flight when revocation commits. The worker records any received successor in encrypted storage against that exact reservation before completing the rotation. The cutoff prevents a late result from reopening the family. A successful response for an old token cannot prove the successor was retired. A retry uses the original operation's scope and revision so it preserves logins created after the cutoff. Client maintenance requires separate authorization and durable audit.
+
+See [[guides/v06-identity|the integration guide]] for the three cleanup outcomes and examples in all SDK entry points.
+
 ## Member directory
 
 The candidate exposes authorized workspace membership pages and optional display-name enrichment. Configure the human-only profile for the current bound identity deployment. Mixed human and agent directories require trusted agent bindings in the later agent phase. Products choose how to search, filter, sort and present directory data.

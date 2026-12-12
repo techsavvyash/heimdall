@@ -1,6 +1,7 @@
 {
   "organizationId": "org-a",
   "roles": ["viewer"],
+  "cleanupWithPendingEnrollment": "conflict",
   "cases": [
     {
       "id": "initial-after-record",

@@ -20,6 +20,7 @@ const read = (name: string) =>
 const fixture = read("directory-enrollment-admission-v1") as {
   organizationId: string;
   roles: string[];
+  cleanupWithPendingEnrollment: string;
   cases: {
     id: string;
     prepared: boolean;
@@ -168,6 +169,46 @@ test.skipIf(!process.env.HEIMDALL_TEST_DIRECTORY_DB)(
         const pending = await begin(fresh, id + "-fresh", id + "-fresh");
         expect(pending).toMatchObject({ state: "pending", generation: 1, dispatchCount: 0 });
         await expect(begin(fresh, id + "-fresh", id + "-retry")).resolves.toEqual(pending);
+
+        // The other ordering matters too. An unresolved journal has already
+        // reserved this workspace, even before it can record a graph result.
+        await identities.recordDirectoryDeactivation(
+          issuer,
+          subject,
+          organizationId,
+          "inactive",
+          3,
+          signal,
+        );
+        const [paused] = await cleanup.pending(null, 1, signal);
+        expect(paused?.subject).toBe(subject);
+        await expect(cleanup.complete(subject, paused!.revision, signal)).rejects.toMatchObject({
+          code: fixture.cleanupWithPendingEnrollment,
+        });
+        await expectConflict(prepare(subject, paused!.revision, signal));
+        expect(await identities.isIdentityDenied(issuer, subject, signal)).toBe(true);
+
+        // A zero-dispatch operation may be cancelled safely. An uncertain one
+        // keeps the existing managed recovery gate.
+        const at = pending.updatedAt + 1;
+        await operations.advance(
+          pending.operationId,
+          createIntent.actor,
+          pending.generation,
+          "cancel",
+          {
+            eventId: id + "-cancel",
+            requestId: id + "-cancel",
+            policyVersion: allocation.policyVersion,
+            occurredAt: at,
+            recordedAt: at,
+            nextAttemptAt: at,
+          },
+          signal,
+        );
+        await cleanup.complete(subject, paused!.revision, signal);
+        await prepare(subject, paused!.revision, signal);
+        await release({ subject, revision: paused!.revision, enrollments: [] }, signal);
       }
     } finally {
       vi.unstubAllGlobals();

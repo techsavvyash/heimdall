@@ -225,6 +225,10 @@ For SCIM, use organization-scoped writer and reader credentials separately. The 
 
 The product binds accounts by issuer and subject. Independent directories keep separate accounts. After a workspace switch, establish the target account's session when required and evaluate that subject's own memberships. Use the verified target issuer, subject, client and workspace evidence at every check. [[design/enterprise-contract|Enterprise contract]]
 
+### Finish directory cleanup before reactivation
+
+In managed mode, grant the lifecycle worker `USAGE` on `heimdall_managed` and `SELECT` on `heimdall_managed.operations`. Both SDKs check for unfinished membership changes to the same subject before acknowledging cleanup. A conflict keeps the identity denied. Reconcile the pending operation through the managed recovery path, then retry cleanup for the same revision. A confirmed pre-dispatch cancellation is safe to retry. An uncertain graph write keeps the workspace blocked until the outcome is resolved.
+
 ## Authorize every request and manage sessions
 
 - Recover the credential for the verified client and call `authenticate` or `Authenticate` on each protected request. Pass that request's principal to the target workspace's `require` or `Require` before reading or writing business data. Use the permission declared in your manifest. Apply this backend check even when the UI displays a product role.
@@ -234,6 +238,33 @@ The product binds accounts by issuer and subject. Independent directories keep s
 - Supply a stable idempotency key for each intended revocation. A confirmed result establishes the durable local cutoff. The next protected request or refresh in that scope fails, while authorized work from before the cutoff may finish. Separate client, product and environment scopes keep their independent sessions. Replaying the receipt preserves newer sign-ins.
 
 The device and browser flows use backend-bound handles. Standalone bearer ingress and older readers that bypass the authoritative cutoff are incompatible with this profile. Use the member directory for separately authorized workspace-scoped membership reads. Membership removal and session revocation address different scopes. [[review/identity/sessions|Sessions and members]]
+
+## Confirm the local cutoff and reconcile issuer cleanup
+
+When an authorized operator revokes a session, the committed cutoff takes effect across replicas immediately. The SDK also attempts to revoke the matching refresh grant in ZITADEL. Store the operation key with the product request. If a response is lost, repeat the same command with the same key and authorized actor. A later login remains valid.
+
+| Result | Product response |
+| --- | --- |
+| `status = confirmed` | Report that Heimdall has signed out the affected sessions. Read the separate cleanup field before reporting anything about the issuer. |
+| `providerCleanup = confirmed` | The SDK received a successful response for each known current refresh grant in this operation, or no such grants needed cleanup. |
+| `providerCleanup = pending` | A dependency failed, a rotation is still in progress or a batch has more work. Retry with backoff. |
+| `providerCleanup = unknown` | The issuer may have rotated a token without returning its successor. Keep the local cutoff in force and record an unresolved issuer outcome. A late, verified successor can allow a later retry to resolve it. |
+
+A product may run a bounded maintenance pass for one registered client. Require a fresh verified principal and explicitly allow the `retryProviderCleanup` action in the deployment's session management policy. Each call processes up to eight matching families. The operation can include multiple users. It never restores access or returns a refresh token.
+
+```ts
+const state = await auth.sessions!.retryProviderCleanup(operator, clientId, { signal })
+```
+
+```ts
+const state = yield* service.sessions!.retryProviderCleanup(operator, clientId)
+```
+
+```go
+state, err := auth.Sessions().RetryProviderCleanup(ctx, operator, clientID)
+```
+
+Schedule retries through the product's existing job runner. Do not broaden a failed single-session cleanup to a global sign-out. The [[review/identity/sessions|session contract]] explains the boundary and the immutable cutoff.
 
 ## Candidate coverage
 
