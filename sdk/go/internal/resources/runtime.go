@@ -236,7 +236,7 @@ func (r *Runtime) Evaluate(ctx context.Context, ref ResourceRef, evaluatePolicy 
 	if !present {
 		return false, contract.ErrUnavailable
 	}
-	consult := Consult{Resource: resource, Relation: func(relation, user string, lifetime int64, historical bool) (bool, error) {
+	consult := Consult{Resource: resource, NowMillis: instant, CreatorRelation: def.CreatorRelation, Relation: func(relation, user string, lifetime int64, historical bool) (bool, error) {
 		return r.relation(ctx, resource, def, record, relation, user, lifetime, instant, historical)
 	}}
 	allowed, err := evaluatePolicy(consult)
