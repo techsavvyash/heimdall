@@ -97,45 +97,17 @@ helm upgrade --install heimdall ./deploy/helm/heimdall \
 
 ## In-memory product tests
 
-**Required in both SDKs** Developers must be able to test their application code in memory without starting ZITADEL, OpenFGA or PostgreSQL. The separate testing entry points and examples below are proposed API shapes. Give each test its own state. Provide a manifest, scoped identities, memberships, client context, fake clock and injected dependency failures. No production token parser accepts test identity strings. Never switch to this implementation by environment fallback.
+TypeScript and Go provide isolated in-memory fixtures for product tests. Configure
+predefined manifest roles, workspace memberships, independent human clients,
+authentication labels and a deterministic clock. Inject the fixture workspace
+into the same application service used by the production handler. Shared
+behavioral cases cover authentication, role visibility, permission checks,
+snapshots, time boundaries and dependency failures.
 
-```typescript
-const fake = createTestHeimdall({ manifest, members, clock })
-const actor = await fake.authenticate("reader", { signal })
-const allowed = await fake.tenant("north").can(actor, "document.read", { signal })
-```
-
-```go
-fake := heimdalltest.New(t, manifest, members, clock)
-actor, err := fake.Authenticate(ctx, "reader")
-if err != nil { t.Fatal(err) }
-allowed, err := fake.Tenant("north").Can(ctx, actor, "document.read")
-if err != nil || !allowed { t.Fatal("reader should have access") }
-```
-
-### Test a protected product operation
-
-Suppose the product manifest grants a reader document.read but withholds document.publish. Inject the test SDK into the same application service used by the real handler. The product supplies the service and repository spy. Verify both the refusal and the absence of a write.
-
-```typescript
-const save = vi.fn()
-const documents = createDocumentService(fake.tenant("north"), { save })
-await expect(documents.publish(actor, "doc-1", { signal }))
-  .rejects.toMatchObject({ code: "forbidden" })
-expect(save).not.toHaveBeenCalled()
-```
-
-```go
-repo := &recordingRepository{}
-documents := newDocumentService(fake.Tenant("north"), repo)
-err = documents.Publish(ctx, actor, "doc-1")
-if !errors.Is(err, ErrForbidden) { t.Fatalf("expected product denial, got %v", err) }
-if repo.writes != 0 { t.Fatal("a denied request wrote data") }
-```
-
-Here forbidden and ErrForbidden are the example product's errors. Repeat with an authorized publisher and expect one write. Then simulate a dependency failure and verify the product returns an unavailable error and performs no write.
-
-Run common behavioral fixtures for authenticate, roles, can, require, snapshots, denial and error distinctions. Require unsupported policy constructs to fail explicitly. Test doubles cannot certify issuer validation, database durability, graph consistency or provider revocation. Those require real integration tests.
+See [[guides/v06-testing|Test a protected application service in memory]] for
+both package entry points, runnable test patterns and the supported policy
+profile. Use the real integration profiles for issuer validation, provider
+revocation, graph behavior and durable storage.
 
 ## Upgrade and distribution
 

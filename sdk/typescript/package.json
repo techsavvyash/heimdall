@@ -19,6 +19,10 @@
       "types": "./dist/effect.d.ts",
       "import": "./dist/effect.js"
     },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    },
     "./sessionstoretest": {
       "types": "./dist/sessionstoretest.d.ts",
       "import": "./dist/sessionstoretest.js"

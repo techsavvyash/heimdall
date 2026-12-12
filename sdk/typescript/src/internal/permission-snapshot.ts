@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { snapshotAuditLimit } from "./audit-batch.js";
 import {
   bounded,
   commitAuditBatch,
@@ -37,19 +36,6 @@ type Call = {
   appendBatch?: AuditAppendBatch;
   now: () => number;
 };
-
-export function snapshotActions(source: SnapshotSource, requested: readonly string[] | undefined) {
-  if (requested === undefined) return Object.keys(source.permissions).sort();
-  if (!Array.isArray(requested) || requested.length > snapshotAuditLimit)
-    throw new HeimdallError("invalid_argument");
-  const actions = Array.from(requested as readonly string[]);
-  if (
-    new Set(actions).size !== actions.length ||
-    actions.some((p) => typeof p !== "string" || !Object.hasOwn(source.permissions, p))
-  )
-    throw new HeimdallError("invalid_argument");
-  return actions;
-}
 
 function requested(call: Call, permission: string, requestId: string, revision?: string) {
   const at = call.now();

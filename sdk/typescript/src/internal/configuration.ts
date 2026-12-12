@@ -215,26 +215,31 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
-// No file reads or network access: installed SDKs do not depend on checkout paths.
+// Installed SDKs do not depend on checkout paths.
+function parseJSON(value: string): unknown {
+  if (typeof value !== "string" || !value.isWellFormed() || Buffer.byteLength(value) > 1048576)
+    return invalid();
+  try {
+    return JSON.parse(value);
+  } catch {
+    return invalid();
+  }
+}
+
+export function parseManifest(manifestJSON: string) {
+  const manifest = parseJSON(manifestJSON);
+  validateManifestShape(manifest);
+  return manifest as Parameters<typeof compileTenantModel>[0];
+}
+
 export function parseDeployment(configJSON: string, manifestJSON: string) {
   try {
-    if (
-      typeof configJSON !== "string" ||
-      typeof manifestJSON !== "string" ||
-      !configJSON.isWellFormed() ||
-      !manifestJSON.isWellFormed() ||
-      Buffer.byteLength(configJSON) > 1048576 ||
-      Buffer.byteLength(manifestJSON) > 1048576
-    )
-      invalid();
-    const config: unknown = JSON.parse(configJSON);
-    const manifest: unknown = JSON.parse(manifestJSON);
+    const config = parseJSON(configJSON);
     validateDeploymentShape(config);
-    validateManifestShape(manifest);
     const c = config as DeploymentConfig;
-    const m = manifest as Parameters<typeof compileTenantModel>[0];
-    const artifact = compileTenantModel(m, c);
-    return freeze({ config: c, manifest: m, artifact });
+    const manifest = parseManifest(manifestJSON);
+    const artifact = compileTenantModel(manifest, c);
+    return freeze({ config: c, manifest, artifact });
   } catch {
     throw new HeimdallError("invalid_argument");
   }
