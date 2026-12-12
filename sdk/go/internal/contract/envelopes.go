@@ -49,7 +49,7 @@ type RecordScope struct{ ProductID, Environment, Kind, RecordKey string }
 
 func recordAAD(s RecordScope, id string) ([]byte, error) {
 	if !validToken(s.ProductID, 64) || !validToken(s.Environment, 64) || !validToken(s.RecordKey, 128) ||
-		(s.Kind != "session" && s.Kind != "login") {
+		(s.Kind != "session" && s.Kind != "login" && s.Kind != "membership_cursor") {
 		return nil, ErrInvalidArgument
 	}
 	return []byte(strings.Join([]string{"heimdall.record.v1", id, s.ProductID, s.Environment, s.Kind, s.RecordKey}, "|")), nil

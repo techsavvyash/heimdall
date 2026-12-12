@@ -50,6 +50,7 @@ type Memberships struct {
 }
 
 type membershipRuntime struct {
+	directory            *membershipDirectory
 	ownerRole            string
 	authorizeImport      MembershipImportPolicy
 	authorizeOwnerImport MembershipImportPolicy

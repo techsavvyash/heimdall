@@ -40,7 +40,7 @@ class KeyRing {
 type RecordScope = {
   productId: string;
   environment: string;
-  kind: "session" | "login";
+  kind: "session" | "login" | "membership_cursor";
   recordKey: string;
 };
 
@@ -49,7 +49,7 @@ function aad(scope: RecordScope, keyId: string): Buffer {
     !token(scope.productId, 64) ||
     !token(scope.environment, 64) ||
     !token(scope.recordKey) ||
-    !["session", "login"].includes(scope.kind)
+    !["session", "login", "membership_cursor"].includes(scope.kind)
   ) {
     throw new HeimdallError("invalid_argument");
   }

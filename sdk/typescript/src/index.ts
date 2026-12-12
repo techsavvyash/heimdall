@@ -54,6 +54,13 @@ export type {
   Memberships,
 } from "./internal/managed-memberships.js";
 
+export type {
+  Member,
+  MemberPage,
+  MemberQuery,
+  MembershipDirectoryOptions,
+} from "./internal/membership-directory.js";
+
 export type { ReconcileOptions, ReconcileResult } from "./internal/reconcile-operations.js";
 
 export type { TenantSSOPolicySource } from "./internal/audited-authentication.js";

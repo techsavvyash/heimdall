@@ -9,6 +9,11 @@ import {
   operation,
   scopedOperation,
 } from "./internal/effect-runtime.js";
+import type {
+  MemberPage,
+  MemberQuery,
+  MembershipDirectoryOptions,
+} from "./internal/membership-directory.js";
 import type { Memberships } from "./internal/managed-memberships.js";
 import type { WorkspaceOnboarding } from "./internal/managed-onboarding.js";
 import type { ReconcileOptions, ReconcileResult } from "./internal/reconcile-operations.js";
@@ -25,7 +30,14 @@ import {
 } from "./runtime.js";
 
 export { HeimdallError };
-export type { Principal, RuntimeOptions, SessionOptions };
+export type {
+  MemberPage,
+  MemberQuery,
+  MembershipDirectoryOptions,
+  Principal,
+  RuntimeOptions,
+  SessionOptions,
+};
 
 type RequestOptions = { signal: AbortSignal };
 type ScopedCall<Call> = Call extends (
@@ -38,7 +50,14 @@ type DiscoveryList<Discovery extends ResourceDiscovery | WorkspaceDiscovery> = (
   options?: Omit<Parameters<Discovery["list"]>[1], "signal">,
 ) => Effect.Effect<Awaited<ReturnType<Discovery["list"]>>, HeimdallError>;
 
-export type EffectMemberships = { [Key in keyof Memberships]: ScopedCall<Memberships[Key]> };
+export type EffectMemberships = {
+  [Key in Exclude<keyof Memberships, "list">]: ScopedCall<Memberships[Key]>;
+} & {
+  list(
+    actor: Principal,
+    query?: Omit<MemberQuery, "signal">,
+  ): Effect.Effect<MemberPage, HeimdallError>;
+};
 
 export interface EffectWorkspaceDiscovery {
   list: DiscoveryList<WorkspaceDiscovery>;
@@ -220,6 +239,10 @@ export function makeHeimdall(
                   suspend: lift(suspend),
                   resume: lift(resume),
                   memberships: Object.freeze({
+                    list: (actor: Principal, query?: Omit<MemberQuery, "signal">) =>
+                      run((signal) =>
+                        domainPromise(() => memberships.list(actor, { ...query, signal })),
+                      ),
                     add: lift(memberships.add, recoveryId),
                     assignRoles: lift(memberships.assignRoles, recoveryId),
                     remove: lift(memberships.remove, recoveryId),

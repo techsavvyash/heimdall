@@ -13,6 +13,11 @@ import {
   type WorkspaceRetirementPolicy,
   type WorkspaceRetirementStatus,
 } from "./internal/managed-memberships.js";
+import {
+  createMembershipDirectory,
+  type MembershipDirectoryOptions,
+  type MemberQuery,
+} from "./internal/membership-directory.js";
 import type { ManagedWorkspace, WorkspaceRecords } from "./internal/postgres/workspaces.js";
 import { managedOnboarding } from "./internal/managed-onboarding.js";
 import type {
@@ -78,6 +83,7 @@ export type RuntimeOptions = {
   resourceAccess?: ResourceAccess;
   authorizeWorkspaceCreation?: WorkspaceCreationPolicy;
   authorizeMembershipImport?: MembershipImportPolicy;
+  membershipDirectory?: MembershipDirectoryOptions;
   authorizeOwnerImport?: MembershipImportPolicy;
   authorizeWorkspaceLifecycle?: WorkspaceLifecyclePolicy;
   authorizeWorkspaceRetirement?: WorkspaceRetirementPolicy;
@@ -352,6 +358,17 @@ function configureRuntime(
   const snapshotExport = exportReader?.withSnapshot.bind(exportReader);
   const freshnessMs = options.identityFreshnessMs ?? 60000;
   const profile = config.transportProfile ?? "production";
+  const directory =
+    options.membershipDirectory === undefined
+      ? undefined
+      : createMembershipDirectory(
+          options.membershipDirectory,
+          manifest.permissions,
+          config.issuer,
+          profile,
+        );
+  if (directory && (!operations || !workspace || !managed))
+    throw new HeimdallError("invalid_argument");
   return {
     config,
     manifest,
@@ -378,6 +395,7 @@ function configureRuntime(
     snapshotExport,
     freshnessMs,
     profile,
+    directory,
   };
 }
 
@@ -416,6 +434,7 @@ export function initializeRuntime(
       snapshotExport,
       freshnessMs,
       profile,
+      directory,
     } = yield* domainSync(() => configureRuntime(configJSON, manifestJSON, options, signal));
     yield* providerPromise(() => bounded(ready, signal), signal);
     const metadata = yield* providerPromise(
@@ -640,6 +659,7 @@ export function initializeRuntime(
           authorizeImport,
           manifest.multipleOwners ? { authorizeImport: authorizeOwnerImport } : undefined,
           authorizeRetirement,
+          directory && managed ? { policy: directory, allows: managed.allows } : undefined,
         );
       const setLifecycle = async (
         actor: Principal,
@@ -691,6 +711,15 @@ export function initializeRuntime(
         ...(administration
           ? {
               ...administration,
+              memberships: Object.freeze({
+                ...administration.memberships,
+                list: (actor: Principal, query: MemberQuery) =>
+                  runRequest(query, (signal) =>
+                    domainPromise(() =>
+                      administration.memberships.list(actor, { ...query, signal }),
+                    ),
+                  ),
+              }),
               suspend: (actor: Principal, call: { signal: AbortSignal }) =>
                 setLifecycle(actor, "suspend", call),
               resume: (actor: Principal, call: { signal: AbortSignal }) =>

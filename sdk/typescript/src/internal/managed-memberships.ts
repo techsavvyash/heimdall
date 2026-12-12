@@ -1,3 +1,9 @@
+import {
+  membershipList,
+  type MemberPage,
+  type MemberQuery,
+  type MembershipDirectory,
+} from "./membership-directory.js";
 import { encodeIdentity } from "./identity-encoding.js";
 import { randomUUID } from "node:crypto";
 import type { IdentityGate, Principal } from "../runtime.js";
@@ -61,6 +67,7 @@ type RetireWorkspace = (
   call: Call,
 ) => Promise<WorkspaceRetirementStatus>;
 export type Memberships = Readonly<{
+  list(actor: Principal, query: MemberQuery): Promise<MemberPage>;
   /** Import exact direct roles using a verified operator bearer and deployment policy. */
   importMember(
     operatorBearer: string,
@@ -111,7 +118,7 @@ export function managedMemberships(
     environment: string;
     issuer: string;
     manifestVersion: number;
-    openfga: { modelId: string };
+    openfga: { storeId: string; modelId: string };
   },
   ownerRole: string,
   policyVersion: string,
@@ -123,6 +130,10 @@ export function managedMemberships(
   authorizeImport?: MembershipImportPolicy,
   ownership?: { authorizeImport: MembershipImportPolicy | undefined },
   authorizeRetirement?: WorkspaceRetirementPolicy,
+  directory?: {
+    policy: MembershipDirectory;
+    allows(id: string, signal: AbortSignal): Promise<boolean>;
+  },
 ): { memberships: Memberships; retire: RetireWorkspace } {
   async function mutate(
     kind:
@@ -336,6 +347,16 @@ export function managedMemberships(
   }
   const execute = async (...args: Parameters<typeof mutate>) => (await mutate(...args))!;
   const memberships: Memberships = Object.freeze({
+    list: membershipList(
+      workspaceId,
+      config,
+      policyVersion,
+      ownerRole,
+      workspaces,
+      auth,
+      model,
+      directory,
+    ),
     async importMember(operatorBearer, input, call) {
       if (!(call?.signal instanceof AbortSignal)) throw new HeimdallError("invalid_argument");
       const signal = AbortSignal.any([call.signal, AbortSignal.timeout(30_000)]);

@@ -36,17 +36,18 @@ type membershipImportFixture struct {
 }
 
 type runtimeHarness struct {
-	checks           atomic.Int64
-	writes           atomic.Int64
-	owners           atomic.Int64
-	providerFault    atomic.Value
-	config, manifest []byte
-	options          heimdall.Options
-	token            string
-	issue            func(string) string
-	importFixture    membershipImportFixture
-	mu               sync.Mutex
-	events           []map[string]any
+	directoryProfiles atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+	checks            atomic.Int64
+	writes            atomic.Int64
+	owners            atomic.Int64
+	providerFault     atomic.Value
+	config, manifest  []byte
+	options           heimdall.Options
+	token             string
+	issue             func(string) string
+	importFixture     membershipImportFixture
+	mu                sync.Mutex
+	events            []map[string]any
 }
 
 func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeHarness {
@@ -119,6 +120,9 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	pinnedKey := os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA_KEY")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if serve := h.directoryProfiles.Load(); serve != nil && (*serve)(w, r) {
+			return
+		}
 		if pinned.URL != "" && strings.HasPrefix(r.URL.Path, "/stores/") {
 			fault := h.providerFault.Load()
 			if strings.HasSuffix(r.URL.Path, "/read") && fault == "before_dispatch" {
@@ -322,7 +326,7 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 			_ = r.ParseForm()
 			claims := jwt.MapClaims{}
 			if _, _, err := jwt.NewParser().ParseUnverified(r.Form.Get("token"), claims); err == nil {
-				if sub, _ := claims.GetSubject(); sub != "" && (sub == h.importFixture.Target || sub == h.importFixture.Operator) {
+				if sub, _ := claims.GetSubject(); sub != "" && (failure == "membership-directory" || sub == h.importFixture.Target || sub == h.importFixture.Operator) {
 					subject = sub
 				}
 			}

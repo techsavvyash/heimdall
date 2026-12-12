@@ -59,6 +59,7 @@ type Options struct {
 	AuthorizeManagedExport       ManagedExportPolicy
 	AuthorizeWorkspaceCreation   WorkspaceCreationPolicy
 	AuthorizeMembershipImport    MembershipImportPolicy
+	MembershipDirectory          *MembershipDirectoryOptions
 	AuthorizeOwnerImport         MembershipImportPolicy
 	AuthorizeWorkspaceLifecycle  WorkspaceLifecyclePolicy
 	AuthorizeWorkspaceRetirement WorkspaceRetirementPolicy
@@ -194,6 +195,10 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if profile == "" {
 		profile = "production"
 	}
+	directory, err := newMembershipDirectory(options.MembershipDirectory, deployment.Manifest().Permissions, cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
 	metadata, err := identity.DiscoverOIDC(ctx, cfg.Issuer, profile)
 	if err != nil {
 		return nil, err
@@ -280,7 +285,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			client.membership = &membershipRuntime{
 				ownerRole: deployment.Manifest().OwnerRole, authorizeImport: options.AuthorizeMembershipImport,
 				multipleOwners: deployment.Manifest().MultipleOwners, authorizeOwnerImport: options.AuthorizeOwnerImport,
-				gate: gate, model: model, workspace: managed.Workspace,
+				gate: gate, model: model, workspace: managed.Workspace, directory: directory,
 			}
 		}
 		client.onboarding = &WorkspaceOnboarding{
@@ -291,7 +296,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	} else if options.AuthorizeWorkspaceCreation != nil {
 		return nil, ErrInvalidArgument
 	}
-	if options.AuthorizeWorkspaceLifecycle != nil && client.membership == nil {
+	if (options.AuthorizeWorkspaceLifecycle != nil || directory != nil) && client.membership == nil {
 		return nil, ErrInvalidArgument
 	}
 	client.tenantCheck = func(ctx context.Context, tenant string, actor *Principal, permission string) (bool, error) {

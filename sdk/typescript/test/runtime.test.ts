@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import {
   recoverMembership,
   recoverOwnershipTransfer,
@@ -22,7 +23,7 @@ import { Heimdall as HeimdallService, makeHeimdall } from "../src/effect.js";
 import { createHeimdall, HeimdallError, auditEventDigest as auditDigest } from "../src/index.js";
 import type { RuntimeOptions } from "../src/index.js";
 import { revokeDirectoryGrant } from "../src/index.js";
-import { encodeIdentity } from "../src/internal/identity-encoding.js";
+import { decodeIdentity, encodeIdentity } from "../src/internal/identity-encoding.js";
 import { compileTenantModel } from "../src/internal/tenant-model.js";
 import { OperationRecords, type ManagedOperation } from "../src/internal/postgres/operations.js";
 import { parseIntent } from "../src/internal/operations.js";
@@ -71,8 +72,9 @@ function setup(failure = "", environment = "production", usePinnedResource = tru
   metadata.jwks_uri = token.issuer + "/keys";
   if (failure === "issuer") metadata.issuer += "/";
   if (failure === "introspection") metadata.introspection_endpoint = token.issuer + "/unexpected";
-  const importKey =
-    environment === "onboarding-ts" ? generateKeyPairSync("rsa", { modulusLength: 2048 }) : null;
+  const importKey = ["onboarding-ts", "directory-ts"].includes(environment)
+    ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+    : null;
   const extraSubjects = new Map<string, string>();
   const issue = (subject: string) => {
     const body = [
@@ -2478,3 +2480,368 @@ async function verifyWorkspaceRetirement(
     ),
   ).rejects.toMatchObject({ code: "23505" });
 }
+
+test("managed member directories authorize each page and keep enrichment scoped", async () => {
+  const fixture = read("membership-directory.json");
+  const s = setup("", "directory-ts");
+  const graphURL = process.env.HEIMDALL_TEST_MEMBER_DIRECTORY_OPENFGA;
+  const graphKey = process.env.HEIMDALL_TEST_MEMBER_DIRECTORY_OPENFGA_KEY ?? "fixture-key";
+  const graphCall = (path: string, input: unknown, signal?: AbortSignal | null) =>
+    s.realFetch(graphURL + path, {
+      method: "POST",
+      headers: { authorization: "Bearer " + graphKey, "content-type": "application/json" },
+      ...(signal ? { signal } : {}),
+      body: JSON.stringify(input),
+    });
+  if (graphURL) {
+    const store = await graphCall("/stores", { name: "membership-directory-ts" });
+    assert.equal(store.status, 201);
+    const { id: storeId } = await store.json();
+    const model = await graphCall("/stores/" + storeId + "/authorization-models", s.artifact.model);
+    assert.equal(model.status, 201);
+    const { authorization_model_id: modelId } = await model.json();
+    s.config.openfga = { url: graphURL, storeId, modelId };
+    s.config.transportProfile = "loopback";
+    s.manifest.clients.web = { ...s.manifest.clients.web, transportProfile: "loopback" };
+    s.options.credentials.openfgaKey = async () => graphKey;
+  }
+  const store = "/stores/" + s.config.openfga.storeId;
+  type Tuple = { user: string; relation: string; object: string };
+  const relation = (role: string) => s.artifact.roles[role]!.assignment;
+  const tuple = (
+    subject: string,
+    relationName: string,
+    workspace = fixture.workspaceId,
+    issuer = s.config.issuer,
+  ): Tuple => ({
+    user: encodeIdentity(issuer, subject),
+    relation: relationName,
+    object: "workspace:" + workspace,
+  });
+  const tuples: Tuple[] = [
+    tuple(fixture.reader, "member"),
+    tuple(fixture.reader, relation("admin")),
+    tuple(fixture.reader, relation("owner")),
+    tuple(fixture.secondReader, "member"),
+    tuple(fixture.secondReader, relation("admin")),
+    tuple(fixture.secondReader, relation("approver")),
+    tuple(fixture.agent, "member"),
+    tuple(fixture.agent, relation("viewer")),
+    tuple(fixture.ownerWithoutMemberTuple, relation("owner")),
+    tuple("foreign", "member", fixture.workspaceId, fixture.foreignIssuer),
+    tuple("sibling-only", "member", fixture.siblingWorkspaceId),
+    tuple(fixture.reader, "member", fixture.siblingWorkspaceId),
+    tuple(fixture.reader, relation("owner"), fixture.siblingWorkspaceId),
+    tuple("stale-role", relation("viewer")),
+  ];
+  if (graphURL) {
+    const result = await graphCall(store + "/write", {
+      authorization_model_id: s.config.openfga.modelId,
+      writes: { tuple_keys: tuples },
+    });
+    assert.equal(result.status, 200);
+  }
+  const remove = async (target: Tuple) => {
+    if (graphURL) {
+      const reply = await graphCall(store + "/write", {
+        authorization_model_id: s.config.openfga.modelId,
+        deletes: { tuple_keys: [target] },
+      });
+      assert.equal(reply.status, 200);
+    }
+    const index = tuples.findIndex((current) => JSON.stringify(current) === JSON.stringify(target));
+    expect(index).toBeGreaterThanOrEqual(0);
+    tuples.splice(index, 1);
+  };
+  const provider = globalThis.fetch;
+  let profileReads = 0;
+  let graphReads = 0;
+  let profileFault = false;
+  let graphFault = false;
+  let kindFault = false;
+  let blocked = false;
+  let strictSSO = false;
+  let revoked = false;
+  let auditFault = false;
+  const profileToken = "directory-profile-test-token";
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (
+      url.pathname.startsWith("/v2/users/") &&
+      new Headers(init?.headers).get("authorization") === "Bearer " + profileToken
+    ) {
+      profileReads++;
+      const subject = url.pathname.split("/").at(-1)!;
+      if (profileFault) return new Response(null, { status: 503 });
+      const name = fixture.expected[subject]?.displayName;
+      if (name === undefined) return new Response(null, { status: 404 });
+      return Response.json({
+        user: {
+          userId: subject,
+          human: { profile: { displayName: name } },
+          email: "never-expose@example.test",
+          details: { resourceOwner: "never-expose-org" },
+        },
+      });
+    }
+    if (!url.pathname.startsWith("/stores/")) return provider(input, init);
+    graphReads++;
+    if (graphFault && url.pathname.endsWith("/read")) return new Response(null, { status: 503 });
+    if (graphURL) {
+      return url.pathname.endsWith("/authorization-models/" + s.config.openfga.modelId)
+        ? s.realFetch(url, init)
+        : graphCall(url.pathname, JSON.parse(String(init?.body)), init?.signal);
+    }
+    if (url.pathname.endsWith("/read")) {
+      const {
+        tuple_key: key,
+        consistency,
+        page_size,
+        continuation_token,
+      } = JSON.parse(String(init?.body));
+      assert.equal(consistency, "HIGHER_CONSISTENCY");
+      const matches = tuples.filter(
+        (row) =>
+          row.object === key.object &&
+          (!key.user || key.user === row.user) &&
+          (!key.relation || key.relation === row.relation),
+      );
+      const offset = Number(continuation_token ?? 0);
+      const next = offset + page_size;
+      return Response.json({
+        tuples: matches.slice(offset, next).map((key) => ({ key })),
+        continuation_token: next < matches.length ? String(next) : "",
+      });
+    }
+    if (url.pathname.endsWith("/check")) {
+      const {
+        tuple_key: key,
+        consistency,
+        authorization_model_id,
+      } = JSON.parse(String(init?.body));
+      assert.equal(consistency, "HIGHER_CONSISTENCY");
+      assert.equal(authorization_model_id, s.config.openfga.modelId);
+      const grants = tuples.filter((row) => row.object === key.object && row.user === key.user);
+      const permission = Object.keys(s.artifact.permissions).find(
+        (name) => s.artifact.permissions[name] === key.relation,
+      );
+      const allowed =
+        grants.some((row) => row.relation === "member") &&
+        Object.keys(s.artifact.roles).some(
+          (role) =>
+            s.manifest.roles[role].includes(permission) &&
+            grants.some((row) => row.relation === relation(role)),
+        );
+      return Response.json({ allowed });
+    }
+    return provider(input, init);
+  });
+
+  const pool = new Pool();
+  try {
+    s.options.storage.environment = s.config.environment;
+    s.options.storage.managed = {
+      allows: async () => !blocked,
+      workspace: async (id) => ({
+        productId: "ledger",
+        environment: s.config.environment,
+        workspaceId: id,
+        schemaVersion: 1,
+        name: id,
+        revision: "1",
+        lifecycle: "active",
+        mutationBlocked: blocked,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+      operations: (binding) => new OperationRecords(pool, binding, []),
+      source: () => {
+        throw new Error("the directory reads from OpenFGA");
+      },
+    };
+    s.options.storage.identity.check = async () => revoked;
+    s.options.tenantSSOPolicy = async (tenant) =>
+      strictSSO && tenant === fixture.workspaceId
+        ? {
+            organizationId: "north-org",
+            providerId: "north-sso",
+            policyVersion: "p2",
+            protocol: "saml",
+            maxAgeMs: 60_000,
+          }
+        : null;
+    const append = s.options.storage.appendAudit;
+    s.options.storage.appendAudit = async (event, signal) => {
+      if (auditFault && event.outcome === "allow") throw new Error("audit outage");
+      return append(event, signal);
+    };
+    s.options.membershipDirectory = {
+      permission: fixture.permission,
+      activeKeyId: "directory",
+      keys: { directory: Buffer.alloc(32, 7) },
+      resolveKind: async (id) => {
+        if (kindFault) throw new Error("registration unavailable");
+        return id.subject === fixture.agent ? "agent" : "human";
+      },
+      zitadel: {
+        displayNamePermission: fixture.displayNamePermission,
+        token: async (scope) => {
+          expect(scope).toEqual({
+            productId: "ledger",
+            environment: s.config.environment,
+            workspaceId: fixture.workspaceId,
+          });
+          return profileToken;
+        },
+      },
+    };
+    const signal = new AbortController().signal;
+    const open = (policy = "p1") =>
+      createHeimdall(
+        JSON.stringify(s.config),
+        JSON.stringify(s.manifest),
+        { ...s.options, policyVersion: policy },
+        { signal },
+      );
+    const runtime = await open();
+    const readerBearer = s.issue(fixture.reader);
+    const reader = await runtime.tokens.verify(readerBearer, { signal });
+    const other = await runtime.tokens.verify(s.issue(fixture.secondReader), { signal });
+    const directory = runtime.tenant(fixture.workspaceId).memberships!;
+    const plain = { limit: fixture.limit, signal };
+    const enriched = { ...plain, include: ["displayName"] as const };
+
+    const walk = async (query: typeof plain | typeof enriched) => {
+      const seen = new Map<string, unknown>();
+      let cursor = "";
+      let continuedFromEmpty = false;
+      for (let step = 0; step < 20; step++) {
+        const page = await directory.list(reader, { ...query, cursor });
+        expect(Object.keys(page).sort()).toEqual(["items", "nextCursor"]);
+        expect(page.items.length).toBeLessThanOrEqual(fixture.limit);
+        for (const item of page.items) {
+          const identity = decodeIdentity(item.principal);
+          expect(identity.issuer).toBe(s.config.issuer);
+          expect(seen.has(identity.subject)).toBe(false);
+          const expectedName =
+            "include" in query ? fixture.expected[identity.subject]?.displayName : undefined;
+          expect(item).toEqual({
+            principal: item.principal,
+            kind: fixture.expected[identity.subject]?.kind,
+            status: "active",
+            directRoles: fixture.expected[identity.subject]?.roles,
+            ...(expectedName === undefined ? {} : { displayName: expectedName }),
+          });
+          seen.set(identity.subject, item);
+        }
+        if (!page.nextCursor) break;
+        if (!page.items.length) continuedFromEmpty = true;
+        expect(page.nextCursor).not.toContain(s.config.openfga.modelId);
+        cursor = page.nextCursor;
+      }
+      expect([...seen.keys()].sort()).toEqual(Object.keys(fixture.expected).sort());
+      expect(continuedFromEmpty).toBe(true);
+    };
+    await walk(plain);
+    expect(profileReads).toBe(0);
+    await walk(enriched);
+    expect(profileReads).toBe(3);
+    const initial = await directory.list(reader, enriched);
+    const cursor = initial.nextCursor!;
+    expect(cursor).toBeTruthy();
+    const failure = (code: string) => expect.objectContaining({ code });
+    const beforeFailures = profileReads;
+    await expect(directory.list(other, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.copiedCursor),
+    );
+    await expect(
+      runtime.tenant(fixture.siblingWorkspaceId).memberships!.list(reader, { ...enriched, cursor }),
+    ).rejects.toEqual(failure(fixture.errors.differentScope));
+    await expect(directory.list(reader, { ...plain, cursor })).rejects.toEqual(
+      failure(fixture.errors.changedFields),
+    );
+    await expect(directory.list(reader, { ...enriched, cursor, limit: 2 })).rejects.toEqual(
+      failure(fixture.errors.changedLimit),
+    );
+    await expect(
+      directory.list(reader, { ...enriched, cursor: cursor.slice(0, -2) + "!!" }),
+    ).rejects.toEqual(failure(fixture.errors.tamperedCursor));
+    const nextRuntime = await open("p2");
+    const nextReader = await nextRuntime.tokens.verify(readerBearer, { signal });
+    await expect(
+      nextRuntime
+        .tenant(fixture.workspaceId)
+        .memberships!.list(nextReader, { ...enriched, cursor }),
+    ).rejects.toEqual(failure(fixture.errors.changedPolicy));
+    vi.mocked(Date.now).mockReturnValue(token.now + 900_000);
+    const refreshedReader = await runtime.tokens.verify(readerBearer, { signal });
+    await expect(directory.list(refreshedReader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.expiredCursor),
+    );
+    vi.mocked(Date.now).mockReturnValue(token.now);
+    expect(profileReads).toBe(beforeFailures);
+
+    revoked = true;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.revokedIdentity),
+    );
+    revoked = false;
+    strictSSO = true;
+    const beforeSSO = graphReads;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.newSSOPolicy),
+    );
+    expect(graphReads).toBe(beforeSSO);
+    strictSSO = false;
+    blocked = true;
+    const calls = graphReads;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.blockedWorkspace),
+    );
+    expect(graphReads).toBe(calls);
+    blocked = false;
+    graphFault = true;
+    await expect(directory.list(reader, plain)).rejects.toEqual(
+      failure(fixture.errors.graphOutage),
+    );
+    graphFault = false;
+    kindFault = true;
+    await expect(directory.list(reader, plain)).rejects.toEqual(failure(fixture.errors.noKind));
+    kindFault = false;
+    expect(profileReads).toBe(beforeFailures);
+    profileFault = true;
+    await expect(directory.list(reader, enriched)).rejects.toEqual(
+      failure(fixture.errors.profileOutage),
+    );
+    profileFault = false;
+    auditFault = true;
+    await expect(directory.list(reader, plain)).rejects.toEqual(
+      failure(fixture.errors.auditOutage),
+    );
+    auditFault = false;
+    await expect(directory.list(reader, { ...plain, signal: AbortSignal.abort() })).rejects.toEqual(
+      failure(fixture.errors.cancelled),
+    );
+
+    await remove(tuple(fixture.reader, relation("owner")));
+    const beforeDenied = profileReads;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.profileDenied),
+    );
+    await expect(directory.list(reader, plain)).resolves.toMatchObject({
+      items: expect.any(Array),
+    });
+    await remove(tuple(fixture.reader, "member"));
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.directoryDenied),
+    );
+    expect(profileReads).toBe(beforeDenied);
+    const receipts = s.events.filter((event) => event.action === "membership.list");
+    expect(receipts.map((event) => event.outcome)).toEqual(
+      expect.arrayContaining(["requested", "allow", "deny", "invalid", "unavailable"]),
+    );
+    expect(receipts.every((event) => JSON.stringify(event.attributes) === "{}")).toBe(true);
+  } finally {
+    await pool.end();
+  }
+}, 30_000);
