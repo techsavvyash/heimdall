@@ -44,7 +44,11 @@ function loginCredential(key, issuer) {
   return data + "." + sign("RSA-SHA256", Buffer.from(data), key).toString("base64url");
 }
 
-export async function createDemoClient(settings, pool, { authorizeWorkspaceCreation } = {}) {
+export async function createDemoClient(
+  settings,
+  pool,
+  { authorizeWorkspaceCreation, signal } = {},
+) {
   const { config, manifest } = settings;
   const storageKey = Buffer.from(settings.key, "base64");
   if (storageKey.length !== 32 || storageKey.toString("base64") !== settings.key)
@@ -53,6 +57,7 @@ export async function createDemoClient(settings, pool, { authorizeWorkspaceCreat
   if (loginKey.asymmetricKeyType !== "rsa" || loginKey.asymmetricKeyDetails.modulusLength < 2048)
     throw new Error("Invalid Documents login key");
 
+  const startup = AbortSignal.timeout(5000);
   return createHeimdall(
     JSON.stringify(config),
     JSON.stringify(manifest),
@@ -90,7 +95,8 @@ export async function createDemoClient(settings, pool, { authorizeWorkspaceCreat
                   "workspace.operation.read",
                   "workspace.operation.resume",
                   "membership.add_member",
-                  "membership.assign_roles",
+                  "membership.remove_member",
+                  "roles.list",
                 ]
               : []),
           ],
@@ -98,6 +104,6 @@ export async function createDemoClient(settings, pool, { authorizeWorkspaceCreat
       ],
       ...(authorizeWorkspaceCreation ? { authorizeWorkspaceCreation } : {}),
     },
-    { signal: AbortSignal.timeout(5000) },
+    { signal: signal ? AbortSignal.any([startup, signal]) : startup },
   );
 }
