@@ -1,6 +1,7 @@
 # Disposable upstream customer directory for CI. No production image inherits it.
 FROM heimdall-qualification:local
 USER 0:0
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apk add --no-cache bash curl openjdk21-jdk openssl \
     && curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
        -o /tmp/enterprise.tar.gz https://github.com/keycloak/keycloak/releases/download/26.8.2/keycloak-26.8.2.tar.gz \

@@ -59,7 +59,7 @@ jobs:
         run: pnpm run test:functional
 
   identity:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -75,7 +75,9 @@ jobs:
           cache: false
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium for product sign-in and native callbacks
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Read mixed human and agent pages from the pinned authorization service
+        run: sh tests/integration/membership-directory-local.sh
       - name: Check session policy and recovery under contested writes
         run: pnpm run test:sessions
       - name: Verify the pinned issuer and public SDK identity matrix
