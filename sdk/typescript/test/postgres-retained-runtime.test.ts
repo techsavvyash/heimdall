@@ -26,11 +26,12 @@ const bases = () =>
     string,
     Record<string, unknown>
   >;
-function snapshotChildren() {
+function snapshotChildren(permissions = ["invoice.read", "invoice.approve"]) {
   const parentDecisionId = randomUUID();
   const requestId = randomUUID();
-  return ["invoice.read", "invoice.approve"].map((permission) => ({
-    ...bases().request!,
+  const request = bases().request!;
+  return permissions.map((permission) => ({
+    ...request,
     target: { type: "workspace", id: "tenant-1" },
     action: permission,
     permission,
@@ -191,6 +192,56 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
       assert.deepEqual(
         await Promise.all(completed.map((event) => port.resolveReceipt(event))),
         terminalReceipts,
+      );
+
+      const oversized = snapshotChildren(
+        Array.from({ length: 257 }, (_, index) => "invoice.action_" + index),
+      );
+      await assert.rejects(port.appendBatch(oversized, batchSignal), { code: "invalid_argument" });
+      const oversizedIds = oversized.map((event) => event.eventId);
+      const rejectedRows = await admin.query(
+        "SELECT event_id FROM heimdall.audit_events WHERE product_id=$1 AND environment=$2 AND event_id=ANY($3::text[])",
+        ["ledger", "production", oversizedIds],
+      );
+      assert.deepEqual(rejectedRows.rows, []);
+
+      const maxRequests = oversized.slice(0, 256);
+      const maxRequested = await port.appendBatch(maxRequests, batchSignal);
+      assert.deepEqual(
+        maxRequested.map((receipt) => receipt.eventId),
+        maxRequests.map((event) => event.eventId),
+      );
+      const maxCompletions = [...maxRequests].reverse().map((event, index) => ({
+        ...event,
+        eventId: randomUUID(),
+        eventType: "heimdall.authorization.completed",
+        outcome: index % 2 === 0 ? "allow" : "deny",
+      }));
+      const maxCompleted = await port.appendBatch(maxCompletions, batchSignal);
+      assert.deepEqual(
+        maxCompleted.map((receipt) => receipt.eventId),
+        maxCompletions.map((event) => event.eventId),
+      );
+
+      // Read every receipt from the committed source and retained decision index.
+      const maxReceipts = [...maxRequested, ...maxCompleted];
+      const { rows: maxReadback } = await admin.query(
+        `SELECT e.product_id AS "productId", e.environment, e.event_id AS "eventId",
+           e.recorded_at::text AS "recordedAt", encode(e.payload_digest,'hex') AS "payloadDigest"
+         FROM unnest($3::text[]) WITH ORDINALITY AS batch(wanted_id, position)
+         JOIN heimdall.audit_events e ON e.product_id=$1 AND e.environment=$2 AND e.event_id=batch.wanted_id
+         JOIN heimdall_retention.event_identities i USING(product_id,environment,event_id)
+         JOIN heimdall_retention.decision_identities d USING(product_id,environment,decision_id)
+         WHERE i.payload_digest=e.payload_digest AND i.recorded_at=e.recorded_at
+           AND d.resolution='completed'
+           AND (i.kind='request' AND d.request_event_id=e.event_id AND d.requested_at=e.recorded_at
+             OR i.kind='terminal' AND d.terminal_event_id=e.event_id AND d.resolved_at=e.recorded_at)
+         ORDER BY batch.position`,
+        ["ledger", "production", maxReceipts.map((receipt) => receipt.eventId)],
+      );
+      assert.deepEqual(
+        maxReadback,
+        maxReceipts.map((receipt) => ({ ...receipt, recordedAt: String(receipt.recordedAt) })),
       );
 
       await expect(port.append(bases().ordinary!, AbortSignal.abort())).rejects.toThrow(
