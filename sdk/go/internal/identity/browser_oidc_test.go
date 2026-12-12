@@ -26,6 +26,10 @@ func TestBrowserOIDCExchange(t *testing.T) {
 		ClientID, ClientSecret, Audience, Subject, Code, Nonce, Verifier string
 		Cases, FederationCases                                           []struct{ Name, Error string }
 		FederatedSession                                                 FederatedSessionBinding
+		RegisteredAudienceCases                                          []struct {
+			Name, AuthorizedParty, Error string
+			Claims, Registrations        []string
+		}
 	}
 	raw, err := os.ReadFile("../../../../contracts/fixtures/browser-oidc.json")
 	if err != nil || json.Unmarshal(raw, &f) != nil {
@@ -194,6 +198,19 @@ func TestBrowserOIDCExchange(t *testing.T) {
 			}
 			if posts.Load()-before != want {
 				t.Fatal("incorrect exchange count")
+			}
+		})
+	}
+	for _, scenario := range f.RegisteredAudienceCases {
+		t.Run(scenario.Name, func(t *testing.T) {
+			token := sign(server.URL, jwt.MapClaims{"sub": f.Subject, "aud": scenario.Claims, "azp": scenario.AuthorizedParty, "nonce": f.Nonce})
+			verified, err := browser.verifier.VerifyIDToken(ctx, token, f.ClientID, f.Nonce, "access", "zitadel-api", nil, scenario.Registrations...)
+			if scenario.Error == "" {
+				if err != nil || verified.Subject() != f.Subject {
+					t.Fatal("registered audiences denied", err)
+				}
+			} else if !errors.Is(err, contract.NewError(contract.Code(scenario.Error), "")) {
+				t.Fatal("unexpected audience result", err)
 			}
 		})
 	}

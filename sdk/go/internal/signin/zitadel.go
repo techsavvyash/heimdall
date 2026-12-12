@@ -437,7 +437,7 @@ func (p *ZitadelProvider) Exchange(ctx context.Context, input ExchangeInput) (Lo
 		return LoginTokens{}, err
 	}
 	id, err := p.verifier.VerifyIDToken(ctx, tokens.IDToken, input.Client.ClientID, input.Nonce, tokens.AccessToken,
-		p.config.ZitadelAPIAudience, &input.Session)
+		p.config.ZitadelAPIAudience, &input.Session, p.registeredAudiences()...)
 	if err != nil {
 		return LoginTokens{}, err
 	}
@@ -445,6 +445,16 @@ func (p *ZitadelProvider) Exchange(ctx context.Context, input ExchangeInput) (Lo
 		return LoginTokens{}, contract.ErrUnauthenticated
 	}
 	return LoginTokens{VerifiedIdentity{id.Issuer(), id.Subject()}, id.AuthenticatedAt(), tokens.AccessToken, tokens.RefreshToken}, nil
+}
+
+// ZITADEL includes all applications in the project audience. The authorized
+// party must remain the exact client even when its registered peers appear.
+func (p *ZitadelProvider) registeredAudiences() []string {
+	values := make([]string, 0, len(p.clients)+1)
+	for clientID := range p.clients {
+		values = append(values, clientID)
+	}
+	return append(values, p.config.Introspection.ClientID)
 }
 
 func (p *ZitadelProvider) Observe(ctx context.Context, token, clientID string) (ObservedAccess, error) {

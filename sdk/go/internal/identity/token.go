@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -202,6 +203,7 @@ type FederatedSessionBinding struct {
 type idTokenBinding struct {
 	audience, nonce, accessToken, apiAudience string
 	federation                                *FederatedSessionBinding
+	registeredAudiences                       []string
 }
 
 func (v *TokenVerifier) Verify(ctx context.Context, raw string) (*VerifiedToken, error) {
@@ -209,8 +211,8 @@ func (v *TokenVerifier) Verify(ctx context.Context, raw string) (*VerifiedToken,
 }
 
 // VerifyIDToken verifies a login response. A login token is never an API bearer.
-func (v *TokenVerifier) VerifyIDToken(ctx context.Context, raw, audience, nonce, accessToken, apiAudience string, federation *FederatedSessionBinding) (*VerifiedToken, error) {
-	return v.verify(ctx, raw, &idTokenBinding{audience, nonce, accessToken, apiAudience, federation})
+func (v *TokenVerifier) VerifyIDToken(ctx context.Context, raw, audience, nonce, accessToken, apiAudience string, federation *FederatedSessionBinding, registeredAudiences ...string) (*VerifiedToken, error) {
+	return v.verify(ctx, raw, &idTokenBinding{audience, nonce, accessToken, apiAudience, federation, registeredAudiences})
 }
 
 func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBinding) (*VerifiedToken, error) {
@@ -303,7 +305,8 @@ func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBi
 		}
 		seen := make(map[string]bool, len(audiences))
 		for _, value := range audiences {
-			if seen[value] || (value != audience && value != v.config.Audience && (login.apiAudience == "" || value != login.apiAudience)) {
+			if seen[value] || (value != audience && value != v.config.Audience &&
+				(login.apiAudience == "" || value != login.apiAudience) && !slices.Contains(login.registeredAudiences, value)) {
 				return nil, contract.ErrUnauthenticated
 			}
 			seen[value] = true

@@ -186,6 +186,7 @@ export class TokenVerifier {
     signal?: AbortSignal,
     apiAudience?: string,
     federation?: FederatedSessionBinding,
+    registeredAudiences: readonly string[] = [],
   ): Promise<Token> {
     return this.verifySigned(token, signal, {
       audience,
@@ -193,6 +194,7 @@ export class TokenVerifier {
       accessToken,
       apiAudience,
       federation,
+      registeredAudiences,
     });
   }
 
@@ -205,6 +207,7 @@ export class TokenVerifier {
       accessToken: string;
       apiAudience: string | undefined;
       federation: FederatedSessionBinding | undefined;
+      registeredAudiences: readonly string[];
     },
   ): Promise<Token> {
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
@@ -261,9 +264,11 @@ export class TokenVerifier {
           new Set(audiences).size !== audiences.length ||
           audiences.some(
             (audience) =>
-              audience !== login.audience &&
-              audience !== this.config.audience &&
-              audience !== login.apiAudience,
+              typeof audience !== "string" ||
+              (audience !== login.audience &&
+                audience !== this.config.audience &&
+                audience !== login.apiAudience &&
+                !login.registeredAudiences.includes(audience)),
           ) ||
           ((audiences.length > 1 || Object.hasOwn(payload, "azp")) &&
             payload.azp !== login.audience) ||
