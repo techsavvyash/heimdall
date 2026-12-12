@@ -281,17 +281,42 @@ func (r *Runtime) Refresh(ctx context.Context, clientID string, input Use) (bind
 	}
 	// Any possible dispatch consumes the attempt. The old family stays
 	// closed on a lost reply because replaying its predecessor can be unsafe.
+	predecessor := digest(previous.RefreshToken)
+	var captured string
+	capture := func(ctx context.Context, tokens ProviderTokens) error {
+		if r.options.RevokeRefresh == nil {
+			return nil
+		}
+		if !validTokens(tokens) || tokens.RefreshToken == "" || tokens.RefreshToken == previous.RefreshToken {
+			return contract.ErrUnauthenticated
+		}
+		stored := previous
+		stored.ProviderTokens = tokens
+		envelope, err := sealTokens(r.options.Cipher, scope, reserved.FamilyID, reserved.Revision+1, stored)
+		if err != nil {
+			return err
+		}
+		fingerprint := digest(tokens.RefreshToken)
+		if err := r.captureSuccessor(ctx, scope, reserved, predecessor, fingerprint, envelope); err != nil {
+			return err
+		}
+		captured = fingerprint
+		return nil
+	}
 	exchanged, err := dependency(ctx, func(ctx context.Context) (RefreshedTokens, error) {
-		return r.options.ExchangeRefresh(ctx, scope, previous.RefreshToken)
+		return r.options.ExchangeRefresh(ctx, scope, previous.RefreshToken, capture)
 	})
 	if err != nil {
 		return binding.Family{}, err
 	}
 	evidence, tokens := exchanged.Evidence, exchanged.Tokens
 	if evidence.Kind != binding.HumanEvidence || evidence.Subject != previous.ProviderSubject ||
-		evidence.ProofID != digest(previous.RefreshToken) || !validTokens(tokens) ||
+		evidence.ProofID != predecessor || !validTokens(tokens) ||
 		tokens.RefreshToken == "" || tokens.RefreshToken == previous.RefreshToken {
 		return binding.Family{}, contract.ErrUnauthenticated
+	}
+	if r.options.RevokeRefresh != nil && captured != digest(tokens.RefreshToken) {
+		return binding.Family{}, contract.ErrUnavailable
 	}
 	live, err := r.live(ctx, scope, tokens.AccessToken, previous.ProviderSubject, binding.HumanEvidence)
 	if err != nil {

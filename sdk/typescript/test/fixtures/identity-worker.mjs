@@ -144,6 +144,10 @@ async function command(q, call) {
     case "revokeAll":
     case "revokeByClient":
       return run(app.sessions[q.op](actor, q.target, { ...call, idempotencyKey: q.key }));
+    case "retryProviderCleanup":
+      return {
+        providerCleanup: await run(app.sessions.retryProviderCleanup(actor, q.target, call)),
+      };
     case "create":
       return run(app.onboarding.create(actor, { name: q.name, idempotencyKey: q.key }, call));
   }

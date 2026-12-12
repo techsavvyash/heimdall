@@ -18,6 +18,7 @@ import type {
   ManagementRequest,
   Page,
   PageQuery,
+  ProviderCleanupStatus,
   WorkspacePolicy,
 } from "../sessions-v06/types.js";
 
@@ -35,7 +36,9 @@ export type SessionStatus = Readonly<{
   status: "confirmed";
   revision: number;
   replayed: boolean;
+  providerCleanup: ProviderCleanupStatus;
 }>;
+export type { ProviderCleanupStatus } from "../sessions-v06/types.js";
 type Change = (
   actor: Principal,
   target: string,
@@ -46,6 +49,11 @@ export type SessionControls = Readonly<{
   revoke: Change;
   revokeAll: Change;
   revokeByClient: Change;
+  retryProviderCleanup(
+    actor: Principal,
+    clientId: string,
+    request: Call,
+  ): Promise<ProviderCleanupStatus>;
   refresh(credential: SessionCredential, request: Call): Promise<IssuedSession>;
 }>;
 export type SessionIdentity = Readonly<{ issuer: string; subject: string }>;
@@ -90,6 +98,7 @@ export type Ports = Readonly<{
   ownerRole: string;
   roles: ReadonlySet<string>;
   tokenEndpoint: string;
+  revocationEndpoint: string;
   clientSecret(signal: AbortSignal): Promise<string>;
   tenantSSO: TenantSSOPolicySource | undefined;
   storage: BoundSessionStore;

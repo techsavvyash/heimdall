@@ -7,6 +7,7 @@ export type {
   SignIn,
   BoundIdentity,
   SessionStatus,
+  ProviderCleanupStatus,
   SessionIdentity,
   EnrollmentClaim,
 } from "./internal/identity-runtime/types.js";

@@ -65,7 +65,14 @@ async function dispatch(command: Command, signal: AbortSignal) {
     },
     cipher: new RecordCipher(command.key ?? "initial", keys),
     verifyAccess: (scope, token, inner) => call("/verify", { scope, token }, inner),
-    exchangeRefresh: (scope, token, inner) => call("/refresh", { scope, token }, inner),
+    async exchangeRefresh(scope, token, inner, capture) {
+      const result = await call("/refresh", { scope, token }, inner);
+      await capture(result.tokens);
+      return result;
+    },
+    async revokeRefresh(scope, token, inner) {
+      await call("/revoke", { scope, token }, inner);
+    },
     authorizeManagement: async (_scope, actor) => actor.principal === "operator",
   });
   const bindings = new PostgresBindings(pool, { ...deployment, clientId });
@@ -107,6 +114,10 @@ async function dispatch(command: Command, signal: AbortSignal) {
       return runtime.revokeAll(command.actor, command.target, command.operationId, signal);
     case "revokeByClient":
       return runtime.revokeByClient(command.actor, command.target, command.operationId, signal);
+    case "cleanupOperation":
+      return runtime.cleanupOperation(command.operationId, signal);
+    case "retryProviderCleanup":
+      return runtime.retryProviderCleanup(command.actor, clientId, signal);
     case "observeDirectory":
       return createDirectoryDeactivation(pool, options)(command.target, signal);
     case "prepareDirectoryReactivation":

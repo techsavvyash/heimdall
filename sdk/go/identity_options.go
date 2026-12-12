@@ -135,7 +135,7 @@ func newBoundIdentity(ctx context.Context, c *Client, opts Options, cfg configur
 	if err != nil {
 		return nil, err
 	}
-	if err = b.configureSessions(metadata, clients); err != nil {
+	if err = b.configureSessions(ctx, metadata, clients); err != nil {
 		return nil, err
 	}
 	store, err := signin.NewPostgresStore(b.storage.DB)

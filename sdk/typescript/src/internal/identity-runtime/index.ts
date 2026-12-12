@@ -3,6 +3,7 @@ import { bounded } from "../cancellation.js";
 import { encodeIdentity } from "../identity-encoding.js";
 import { checkCancellation, HeimdallError } from "../errors.js";
 import type { SessionRuntime } from "../sessions-v06/runtime.js";
+import { checkRefreshCleanup } from "../sessions-v06/cleanup.js";
 import { EnrollmentOperation } from "../managed-memberships.js";
 import { digest, normalizePolicy } from "../sign-in/enrollment.js";
 import { SignIn } from "../sign-in/flow.js";
@@ -201,6 +202,7 @@ export async function createBoundIdentity(
   signal: AbortSignal,
 ): Promise<BoundIdentity> {
   const { storage, scope } = ports;
+  await checkRefreshCleanup(storage.pool, scope, signal);
   const [clientSecret, loginCredential] = await Promise.all([
     bounded(ports.clientSecret, signal),
     bounded(options.loginCredential, signal),

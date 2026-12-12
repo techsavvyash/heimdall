@@ -99,7 +99,7 @@ func TestPostgresSessionAdmissionAndCutoffs(t *testing.T) {
 		VerifyAccess: func(_ context.Context, _ binding.Scope, token string) (LiveAccess, error) {
 			return issuedTokens[token], nil
 		},
-		ExchangeRefresh: func(_ context.Context, scope binding.Scope, previous string) (RefreshedTokens, error) {
+		ExchangeRefresh: func(_ context.Context, scope binding.Scope, previous string, _ CaptureRefresh) (RefreshedTokens, error) {
 			proof := newEvidence(scope, binding.RefreshExchange)
 			proof.ProofID = digest(previous)
 			token := randomLabel()

@@ -912,6 +912,7 @@ export function initializeRuntime(
                   roles: new Set(Object.keys(manifest.roles)),
                   ownerRole: manifest.ownerRole,
                   tokenEndpoint: metadata.token_endpoint,
+                  revocationEndpoint: metadata.revocation_endpoint,
                 },
                 identity,
                 signal,

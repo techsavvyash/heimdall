@@ -60,12 +60,15 @@ type RefreshedTokens struct {
 	Tokens   ProviderTokens
 }
 
+type CaptureRefresh func(context.Context, ProviderTokens) error
+
 type Options struct {
 	Clients             map[string]ClientLimits
 	Workspace           *WorkspacePolicy
 	Cipher              *contract.RecordCipher
 	VerifyAccess        func(context.Context, binding.Scope, string) (LiveAccess, error)
-	ExchangeRefresh     func(context.Context, binding.Scope, string) (RefreshedTokens, error)
+	ExchangeRefresh     func(context.Context, binding.Scope, string, CaptureRefresh) (RefreshedTokens, error)
+	RevokeRefresh       func(context.Context, binding.Scope, string) error
 	AuthorizeManagement func(context.Context, Deployment, Actor, ManagementRequest) (bool, error)
 }
 
@@ -100,6 +103,13 @@ type ManagementRequest struct {
 	Action string
 	Target string
 }
+type ProviderCleanupStatus string
+
+const (
+	ProviderCleanupConfirmed ProviderCleanupStatus = "confirmed"
+	ProviderCleanupPending   ProviderCleanupStatus = "pending"
+	ProviderCleanupUnknown   ProviderCleanupStatus = "unknown"
+)
 
 type PageQuery struct {
 	Limit  int

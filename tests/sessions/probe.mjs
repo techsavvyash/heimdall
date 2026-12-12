@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { digest, withIssuerPort } from "./issuer.mjs";
 import { withLab, worker } from "./lab.mjs";
+import { verifyProviderCleanup } from "./cleanup.mjs";
 
 const { deployment: fixture, clients } = JSON.parse(
   await readFile(
@@ -529,6 +530,20 @@ async function pair(lab, issuer, writer, reader) {
     );
     const records = await clocks(enterprise);
     assert.equal(records.envelope.includes(evidence.providerSessionId), false);
+    await verifyProviderCleanup({
+      lab,
+      issuer,
+      first,
+      second,
+      deployment,
+      send,
+      value,
+      refuse,
+      issue,
+      using,
+      actor,
+      operator,
+    });
   } finally {
     await Promise.allSettled([first.stop(), second.stop()]).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;

@@ -223,6 +223,7 @@ function productAuthorizationScope(event: AuditEvent): boolean {
       "sessions.revoke",
       "sessions.revoke_all",
       "sessions.revoke_by_client",
+      "sessions.retry_provider_cleanup",
       "enrollment.public",
     ].includes(event.action ?? "") &&
     event.permission === event.action &&

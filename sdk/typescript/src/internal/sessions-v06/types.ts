@@ -49,7 +49,9 @@ export type Options = Readonly<{
     scope: BindingScope,
     refreshToken: string,
     signal: AbortSignal,
+    capture: (tokens: ProviderTokens) => Promise<void>,
   ): Promise<{ evidence: ProviderEvidence; tokens: ProviderTokens }>;
+  revokeRefresh?(scope: BindingScope, refreshToken: string, signal: AbortSignal): Promise<void>;
   authorizeManagement?(
     scope: Deployment,
     actor: Actor,
@@ -76,7 +78,7 @@ export type Used = {
 // Actor must come from the facade's current verified principal, never an HTTP field.
 export type Actor = Readonly<{ principal: string }>;
 export type ManagementRequest = Readonly<{
-  action: "list" | "revoke" | "revokeAll" | "revokeByClient";
+  action: "list" | "revoke" | "revokeAll" | "revokeByClient" | "retryProviderCleanup";
   target: string;
 }>;
 export type PageQuery = { limit?: number; cursor?: string };
@@ -91,6 +93,7 @@ export type SessionInfo = Readonly<{
 }>;
 export type Page = { sessions: readonly SessionInfo[]; nextCursor?: string | undefined };
 export type Receipt = { revision: number; replayed: boolean };
+export type ProviderCleanupStatus = "confirmed" | "pending" | "unknown";
 
 export class ReauthenticationRequired extends HeimdallError {
   constructor() {

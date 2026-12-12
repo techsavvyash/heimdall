@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import type { Principal } from "../../runtime.js";
-import { createTokenEndpoint } from "../browser-oidc.js";
+import { createRefreshRevocationEndpoint, createTokenEndpoint } from "../browser-oidc.js";
 import { encodeIdentity, decodeIdentity } from "../identity-encoding.js";
 import { HeimdallError, checkCancellation } from "../errors.js";
 import { SessionRuntime } from "../sessions-v06/runtime.js";
@@ -34,7 +34,14 @@ export function configureSessions(
   const endpoints = new Map(
     clients.map((c) => [
       c.clientId,
-      createTokenEndpoint(ports.tokenEndpoint, c.clientId, c.clientSecret),
+      {
+        tokens: createTokenEndpoint(ports.tokenEndpoint, c.clientId, c.clientSecret),
+        revoke: createRefreshRevocationEndpoint(
+          ports.revocationEndpoint,
+          c.clientId,
+          c.clientSecret,
+        ),
+      },
     ]),
   );
   const verifyAccess: Options["verifyAccess"] = async (scope, access, signal) => {
@@ -67,10 +74,11 @@ export function configureSessions(
         }
       : {}),
     verifyAccess,
-    async exchangeRefresh(scope, refresh, signal) {
+    async exchangeRefresh(scope, refresh, signal, capture) {
       const endpoint = endpoints.get(scope.clientId);
       if (!endpoint) return denied();
-      const tokens = await endpoint.refresh(refresh, signal);
+      const tokens = await endpoint.tokens.refresh(refresh, signal);
+      await capture(tokens);
       const { issuer, subject, clientId, audience, expiresAt } = await verifyAccess(
         scope,
         tokens.accessToken,
@@ -90,6 +98,11 @@ export function configureSessions(
         },
         tokens,
       };
+    },
+    async revokeRefresh(scope, refresh, signal) {
+      const endpoint = endpoints.get(scope.clientId);
+      if (!endpoint) return denied();
+      await endpoint.revoke(refresh, signal);
     },
   });
   auth.enableBoundSessions(async (handle, clientId, activity, signal) => {
@@ -147,6 +160,7 @@ export function controls(
       revoke: "sessions.revoke",
       revokeAll: "sessions.revoke_all",
       revokeByClient: "sessions.revoke_by_client",
+      retryProviderCleanup: "sessions.retry_provider_cleanup",
     }[request.action];
     const permitted = await ports.auth.checkPermission(
       actor,
@@ -161,13 +175,14 @@ export function controls(
     return who;
   };
   const mutation =
-    (action: Exclude<ManagementRequest["action"], "list">): SessionControls["revoke"] =>
+    (action: "revoke" | "revokeAll" | "revokeByClient"): SessionControls["revoke"] =>
     async (actor, target, call) => {
       const signal = requestSignal(call);
       const operationId = call.idempotencyKey;
       const who = await authorize(actor, { action, target }, signal);
       const receipt = await runtime[action](who, target, operationId, signal);
-      return { operationId, status: "confirmed", ...receipt };
+      const providerCleanup = await runtime.cleanupOperation(operationId, signal);
+      return { operationId, status: "confirmed", ...receipt, providerCleanup };
     };
   const sessions: SessionControls = {
     async list(actor, subject, query) {
@@ -179,6 +194,15 @@ export function controls(
     revoke: mutation("revoke"),
     revokeAll: mutation("revokeAll"),
     revokeByClient: mutation("revokeByClient"),
+    async retryProviderCleanup(actor, clientId, call) {
+      const signal = requestSignal(call);
+      const who = await authorize(
+        actor,
+        { action: "retryProviderCleanup", target: clientId },
+        signal,
+      );
+      return runtime.retryProviderCleanup(who, clientId, signal);
+    },
     async refresh(credential, call) {
       const signal = requestSignal(call);
       if (!credential || !secretBytes(credential.handle)) return denied();

@@ -109,7 +109,8 @@ func evidencePrincipal(scope Scope, evidence Evidence, kind EvidenceKind, source
 	return encoded, nil
 }
 
-func secretDigest(secret string) (string, error) {
+// SecretDigest fingerprints an opaque binding secret in its canonical encoding.
+func SecretDigest(secret string) (string, error) {
 	if len(secret) != base64.RawURLEncoding.EncodedLen(32) {
 		return "", contract.ErrUnauthenticated
 	}

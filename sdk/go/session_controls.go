@@ -10,11 +10,20 @@ import (
 type SessionPageQuery = sessionsv06.PageQuery
 type SessionInfo = sessionsv06.SessionInfo
 type SessionPage = sessionsv06.Page
+type ProviderCleanupStatus = sessionsv06.ProviderCleanupStatus
+
+const (
+	ProviderCleanupConfirmed = sessionsv06.ProviderCleanupConfirmed
+	ProviderCleanupPending   = sessionsv06.ProviderCleanupPending
+	ProviderCleanupUnknown   = sessionsv06.ProviderCleanupUnknown
+)
+
 type SessionStatus struct {
-	OperationID string `json:"operationId"`
-	Status      string `json:"status"`
-	Revision    int64  `json:"revision"`
-	Replayed    bool   `json:"replayed"`
+	OperationID     string                `json:"operationId"`
+	Status          string                `json:"status"`
+	Revision        int64                 `json:"revision"`
+	Replayed        bool                  `json:"replayed"`
+	ProviderCleanup ProviderCleanupStatus `json:"providerCleanup"`
 }
 type SessionControls struct{ b *boundIdentity }
 
@@ -40,7 +49,7 @@ func (s *SessionControls) authorize(ctx context.Context, actor *Principal, reque
 		return sessionsv06.Actor{}, err
 	}
 	who := sessionsv06.Actor{Principal: principal}
-	action := map[string]string{"list": "sessions.list", "revoke": "sessions.revoke", "revokeAll": "sessions.revoke_all", "revokeByClient": "sessions.revoke_by_client"}[request.Action]
+	action := map[string]string{"list": "sessions.list", "revoke": "sessions.revoke", "revokeAll": "sessions.revoke_all", "revokeByClient": "sessions.revoke_by_client", "retryProviderCleanup": "sessions.retry_provider_cleanup"}[request.Action]
 	allowed, err := auth.CheckPermission(ctx, actor, "", action, b.cfg.OpenFGA.ModelID, b.cfg.ManifestVersion, func(ctx context.Context) (bool, error) {
 		return b.sessions.CanManage(ctx, who, request)
 	})
@@ -78,7 +87,10 @@ func (s *SessionControls) change(ctx context.Context, actor *Principal, action, 
 	if err != nil {
 		return SessionStatus{}, err
 	}
-	return SessionStatus{OperationID: idempotencyKey, Status: "confirmed", Revision: receipt.Revision, Replayed: receipt.Replayed}, nil
+	return SessionStatus{
+		OperationID: idempotencyKey, Status: "confirmed", Revision: receipt.Revision, Replayed: receipt.Replayed,
+		ProviderCleanup: runtime.CleanupOperation(ctx, idempotencyKey),
+	}, nil
 }
 
 func (s *SessionControls) Revoke(ctx context.Context, actor *Principal, sessionID, idempotencyKey string) (SessionStatus, error) {
@@ -90,6 +102,16 @@ func (s *SessionControls) RevokeAll(ctx context.Context, actor *Principal, subje
 func (s *SessionControls) RevokeByClient(ctx context.Context, actor *Principal, clientID, idempotencyKey string) (SessionStatus, error) {
 	return s.change(ctx, actor, "revokeByClient", clientID, idempotencyKey)
 }
+
+// RetryProviderCleanup processes one bounded batch for an explicitly authorized client.
+func (s *SessionControls) RetryProviderCleanup(ctx context.Context, actor *Principal, clientID string) (ProviderCleanupStatus, error) {
+	who, err := s.authorize(ctx, actor, SessionManagementRequest{Action: "retryProviderCleanup", Target: clientID})
+	if err != nil {
+		return "", err
+	}
+	return s.b.sessions.RetryProviderCleanup(ctx, who, clientID)
+}
+
 func (s *SessionControls) Refresh(ctx context.Context, credential SessionCredential) (IssuedSession, error) {
 	if s == nil || s.b == nil || ctx == nil {
 		return IssuedSession{}, ErrInvalidArgument

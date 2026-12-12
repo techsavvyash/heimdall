@@ -137,8 +137,8 @@ func (b *BrowserOIDC) Refresh(ctx context.Context, refreshToken string) (string,
 
 // TokenEndpoint exchanges grants against the same issuer selected during discovery.
 type TokenEndpoint struct {
-	url, clientID, secret string
-	client                *http.Client
+	url, revocationURL, clientID, secret string
+	client                               *http.Client
 }
 
 func NewTokenEndpoint(metadata OIDCMetadata, clientID, secret string) (*TokenEndpoint, error) {
@@ -150,7 +150,13 @@ func NewTokenEndpoint(metadata OIDCMetadata, clientID, secret string) (*TokenEnd
 	if !sameOrigin(issuer, target) {
 		return nil, contract.ErrInvalidArgument
 	}
-	return &TokenEndpoint{metadata.TokenEndpoint, clientID, secret, &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	if metadata.RevocationEndpoint != "" {
+		revocation, err := url.Parse(metadata.RevocationEndpoint)
+		if err != nil || contract.ValidateEndpoint(metadata.RevocationEndpoint, "loopback") != nil || !sameOrigin(issuer, revocation) {
+			return nil, contract.ErrInvalidArgument
+		}
+	}
+	return &TokenEndpoint{metadata.TokenEndpoint, metadata.RevocationEndpoint, clientID, secret, &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func (b *TokenEndpoint) Exchange(ctx context.Context, code, redirectURI, verifier string) (tokenResponse, error) {
@@ -193,31 +199,9 @@ func (b *TokenEndpoint) Refresh(ctx context.Context, refreshToken string) (acces
 func (b *TokenEndpoint) requestTokens(ctx context.Context, form url.Values) (tokenResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := contract.CheckCancellation(ctx); err != nil {
+	response, err := b.requestForm(ctx, b.url, form)
+	if err != nil {
 		return tokenResponse{}, err
-	}
-	if b.secret == "" {
-		form.Set("client_id", b.clientID)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.url, strings.NewReader(form.Encode()))
-	if err != nil {
-		return tokenResponse{}, contract.ErrUnavailable
-	}
-	req.GetBody = nil
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	formEncode := func(value string) string {
-		return strings.NewReplacer("~", "%7E", "%2A", "*").Replace(url.QueryEscape(value))
-	}
-	if b.secret != "" {
-		req.SetBasicAuth(formEncode(b.clientID), formEncode(b.secret))
-	}
-	response, err := b.client.Do(req)
-	if err != nil {
-		if err := contract.CheckCancellation(ctx); err != nil {
-			return tokenResponse{}, err
-		}
-		return tokenResponse{}, contract.ErrUnavailable
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusBadRequest {
@@ -247,4 +231,56 @@ func (b *TokenEndpoint) requestTokens(ctx context.Context, form url.Values) (tok
 		return tokenResponse{}, contract.ErrUnavailable
 	}
 	return tokens, nil
+}
+
+// RevokeRefresh submits the exact credential from one bound session. The
+// caller decides whether the response proves that its latest rotation is known.
+func (b *TokenEndpoint) RevokeRefresh(ctx context.Context, refreshToken string) error {
+	if b.revocationURL == "" || !visibleToken(refreshToken, 16384) {
+		return contract.ErrUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	response, err := b.requestForm(ctx, b.revocationURL, url.Values{"token": {refreshToken}, "token_type_hint": {"refresh_token"}})
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if err := contract.CheckCancellation(ctx); err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusOK {
+		return contract.ErrUnavailable
+	}
+	return nil
+}
+
+func (b *TokenEndpoint) requestForm(ctx context.Context, endpoint string, form url.Values) (*http.Response, error) {
+	if err := contract.CheckCancellation(ctx); err != nil {
+		return nil, err
+	}
+	if b.secret == "" {
+		form.Set("client_id", b.clientID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, contract.ErrUnavailable
+	}
+	req.GetBody = nil
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	formEncode := func(value string) string {
+		return strings.NewReplacer("~", "%7E", "%2A", "*").Replace(url.QueryEscape(value))
+	}
+	if b.secret != "" {
+		req.SetBasicAuth(formEncode(b.clientID), formEncode(b.secret))
+	}
+	response, err := b.client.Do(req)
+	if err != nil {
+		if err := contract.CheckCancellation(ctx); err != nil {
+			return nil, err
+		}
+		return nil, contract.ErrUnavailable
+	}
+	return response, nil
 }

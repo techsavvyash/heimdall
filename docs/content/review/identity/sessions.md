@@ -141,6 +141,10 @@ These are independent operations. Self-service requires verified ownership. Mana
 
 **Combined removal** If explicitly requested and separately authorized, journal both steps. Block target workspace access first, apply the product revocation barrier, reconcile the graph mutation and report each outcome. Never report atomic cross-system success or undo a revocation during recovery.
 
+The session status confirms the local cutoff and reports `providerCleanup` separately. `confirmed` covers known refresh grants in the cutoff's cohort. `pending` means the same operation or a maintenance call can continue cleanup. `unknown` means a provider response to a refresh rotation was lost, so revoking the predecessor cannot establish the fate of the successor. Every status keeps the local cutoff in force. Fresh sign-ins and unaffected families remain independent.
+
+`sessions.retryProviderCleanup(actor, clientId, { signal })` and `Sessions().RetryProviderCleanup(ctx, actor, clientID)` process one bounded batch for a registered client. The caller needs separate product authorization for that client. Providers receive the exact sealed refresh credential through the issuing client's OAuth revocation endpoint. Deploy `contracts/persistence/bindings/0003.sql` with the matching database grants before enabling this runtime.
+
 ## Member directory
 
 **Required in both SDKs** List humans and agents in one authorized workspace directory. Provide stable pagination and optional authorized identity enrichment. Products choose how to search, filter, sort and present directory data. The examples below propose a query contract for review.
