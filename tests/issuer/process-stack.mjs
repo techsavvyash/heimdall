@@ -65,8 +65,17 @@ async function runCallback(callback, stack, signal) {
 // Single-container fixture. Endpoints and credentials are generated for each invocation.
 export async function withProcessIssuer(
   callback,
-  { signal, enterpriseDirectory = false, databaseAdmin: needsAdmin = false } = {},
+  {
+    signal,
+    enterpriseDirectory = false,
+    enterpriseCertificate,
+    databaseAdmin: needsAdmin = false,
+  } = {},
 ) {
+  assert(
+    !enterpriseCertificate || enterpriseDirectory,
+    "Enterprise trust requires an enterprise lab",
+  );
   const serviceExit = new AbortController();
   signal = AbortSignal.any([signal ?? AbortSignal.timeout(240_000), serviceExit.signal]);
   signal.throwIfAborted();
@@ -147,6 +156,7 @@ export async function withProcessIssuer(
       env: {
         ...toolEnvironment,
         ...settings,
+        ...(enterpriseCertificate ? { SSL_CERT_FILE: enterpriseCertificate } : {}),
         ...(enterpriseDirectory
           ? isolatedEnterpriseNetwork(enterpriseProcessAddress, "process")
           : {}),

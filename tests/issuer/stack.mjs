@@ -49,8 +49,12 @@ async function removeDockerResources(run) {
 
 export async function withIssuer(
   callback,
-  { externalURL, enterpriseDirectory = false, signal } = {},
+  { externalURL, enterpriseDirectory = false, enterpriseCertificate, signal } = {},
 ) {
+  assert(
+    !enterpriseCertificate || enterpriseDirectory,
+    "Enterprise trust requires an enterprise lab",
+  );
   signal?.throwIfAborted();
   const requested = externalURL === undefined ? null : new URL(externalURL);
   assert(
@@ -125,6 +129,7 @@ export async function withIssuer(
         bootstrap: "/bootstrap",
       }),
       ...outbound,
+      ...(enterpriseCertificate ? { SSL_CERT_FILE: "/enterprise-test-ca.pem" } : {}),
     };
     await docker(
       [
@@ -141,6 +146,12 @@ export async function withIssuer(
         `127.0.0.1:${port}:8080`,
         "--mount",
         `type=bind,src=${bootstrap},dst=/bootstrap`,
+        ...(enterpriseCertificate
+          ? [
+              "--mount",
+              `type=bind,src=${enterpriseCertificate},dst=/enterprise-test-ca.pem,readonly`,
+            ]
+          : []),
         ...Object.keys(settings).flatMap((key) => ["--env", key]),
         issuerImages.zitadel,
         "start-from-init",

@@ -11,6 +11,8 @@ import {
 } from "../../issuer/enterprise-network.mjs";
 import { getLoopbackPort, password, waitFor } from "../../issuer/lifecycle.mjs";
 
+import { trustedFixtureFetch } from "./tls.mjs";
+
 const execute = promisify(execFile);
 export const keycloakVersion = "26.8.2";
 
@@ -27,7 +29,7 @@ async function shutdown(service) {
 }
 
 // The caller supplies a verified 26.8.2 distribution. Keep all writable state under the trial directory.
-export async function withKeycloak(callback, { home, network = "process", signal }) {
+export async function withKeycloak(callback, { home, network = "process", signal, tls }) {
   assert(
     typeof home === "string" && home.length > 0,
     "Set HEIMDALL_TEST_KEYCLOAK_HOME to the verified Keycloak distribution",
@@ -54,9 +56,10 @@ export async function withKeycloak(callback, { home, network = "process", signal
     );
     const port = await getLoopbackPort();
     const listen = network === "process" ? enterpriseProcessAddress : "127.0.0.1";
-    const origin = "http://" + listen + ":" + port;
-    const publicOrigin =
-      network === "docker" ? "http://" + enterpriseDockerHost + ":" + port : origin;
+    const scheme = tls ? "https://" : "http://";
+    const origin = scheme + listen + ":" + port;
+    const publicOrigin = network === "docker" ? scheme + enterpriseDockerHost + ":" + port : origin;
+    const fetchFixture = trustedFixtureFetch(origin, tls?.caBytes);
     const administrator = "enterprise-fixture";
     const secret = password();
     const child = spawn(
@@ -65,7 +68,14 @@ export async function withKeycloak(callback, { home, network = "process", signal
         "start-dev",
         "--db=dev-mem",
         "--http-host=" + listen,
-        "--http-port=" + port,
+        ...(tls
+          ? [
+              "--http-enabled=false",
+              "--https-port=" + port,
+              "--https-certificate-file=" + tls.certificate,
+              "--https-certificate-key-file=" + tls.privateKey,
+            ]
+          : ["--http-port=" + port]),
         "--hostname=" + publicOrigin,
       ],
       {
@@ -89,10 +99,13 @@ export async function withKeycloak(callback, { home, network = "process", signal
           "Keycloak exited before readiness",
         );
         try {
-          const response = await fetch(origin + "/realms/master/.well-known/openid-configuration", {
-            redirect: "error",
-            signal: AbortSignal.timeout(2_000),
-          });
+          const response = await fetchFixture(
+            origin + "/realms/master/.well-known/openid-configuration",
+            {
+              redirect: "error",
+              signal: AbortSignal.timeout(2_000),
+            },
+          );
           await response.body?.cancel();
           return response.ok;
         } catch {
@@ -104,17 +117,20 @@ export async function withKeycloak(callback, { home, network = "process", signal
       signal,
     );
 
-    const tokenResponse = await fetch(origin + "/realms/master/protocol/openid-connect/token", {
-      method: "POST",
-      body: new URLSearchParams({
-        grant_type: "password",
-        client_id: "admin-cli",
-        username: administrator,
-        password: secret,
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
+    const tokenResponse = await fetchFixture(
+      origin + "/realms/master/protocol/openid-connect/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "password",
+          client_id: "admin-cli",
+          username: administrator,
+          password: secret,
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
     assert.equal(tokenResponse.status, 200, "Keycloak administrator login failed");
     const { access_token: token } = await tokenResponse.json();
     assert(
@@ -122,7 +138,7 @@ export async function withKeycloak(callback, { home, network = "process", signal
       "Keycloak administrator did not authenticate",
     );
     async function api(method, path, body) {
-      const response = await fetch(origin + path, {
+      const response = await fetchFixture(origin + path, {
         method,
         headers: {
           authorization: "Bearer " + token,
@@ -135,7 +151,7 @@ export async function withKeycloak(callback, { home, network = "process", signal
       assert(response.ok, "Keycloak fixture configuration refused, HTTP " + response.status);
       return response.status === 204 || response.status === 201 ? undefined : response.json();
     }
-    return await callback({ origin, publicOrigin, api });
+    return await callback({ origin, publicOrigin, api, fetch: fetchFixture });
   } finally {
     try {
       await shutdown(service);

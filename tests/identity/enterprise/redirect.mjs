@@ -93,7 +93,7 @@ export function federationRedirect({
       assert(upstream || target.origin === issuer, "Unexpected federation navigation");
       const jar = cookies.get(target.origin) ?? new Map();
       const url = upstream ? new URL(target.pathname + target.search, keycloak.origin) : target;
-      const response = await fetch(url, {
+      const response = await (upstream ? keycloak.fetch : fetch)(url, {
         method: form ? "POST" : "GET",
         headers: {
           cookie: [...jar].map(([name, value]) => name + "=" + value).join("; "),
