@@ -1,0 +1,191 @@
+// An installed-consumer boundary. No imports from the SDK implementation.
+import { createInterface } from "node:readline";
+import { createHeimdall, HeimdallError } from "@techsavvyash/heimdall-sdk";
+import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
+import { createManagedPostgresStorage } from "@techsavvyash/heimdall-sdk/postgres";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import pg from "pg";
+
+const pool = new pg.Pool({
+  connectionString: process.env.HEIMDALL_BINDING_DATABASE_URL,
+  max: 5,
+  statement_timeout: 5000,
+  connectionTimeoutMillis: 3000,
+});
+pool.on("error", () => {});
+const principals = new Map();
+let app;
+let service;
+let authority;
+let settings;
+const fail = () => {
+  throw new HeimdallError("unavailable");
+};
+const publicPolicy = { revision: "v1", methods: ["password"], enrollment: { kind: "public" } };
+function makeOptions(s, legacy) {
+  const { productId, environment } = s.config;
+  const storage = createManagedPostgresStorage(pool, {
+    productId,
+    environment,
+    auditSinks: ["siem"],
+    ...(!legacy
+      ? { boundSessions: { activeKeyId: "test", keys: { test: Buffer.from(s.key, "base64") } } }
+      : {}),
+  });
+  const identity = {
+    clients: s.clients,
+    loginCredential: async () => s.loginToken,
+    zitadelAPIAudience: s.zitadelAPIAudience,
+    ...(s.federationCallbackUri ? { federationCallbackUri: s.federationCallbackUri } : {}),
+    ...(s.flowLifetimeMs ? { flowLifetimeMs: s.flowLifetimeMs } : {}),
+    ...(s.registration ? { registration: s.registration } : {}),
+    ...(s.recovery ? { recovery: s.recovery } : {}),
+    policy: async (scope) => {
+      if (settings.policyDown) fail();
+      return settings.policies?.[scope.workspaceId] ?? settings.policy ?? publicPolicy;
+    },
+    workspace: {
+      authenticationAge: { minMs: 100, maxMs: 28800000 },
+      idle: { minMs: 100, maxMs: 28800000 },
+      async resolve(scope) {
+        if (settings.policyDown) fail();
+        return settings.rules?.[scope.workspaceId] ?? null;
+      },
+    },
+    async verifyInvitation(_, ref) {
+      return ref === settings.invitationRef ? settings.invitation : undefined;
+    },
+    async readDirectory() {
+      if (settings.directoryDown) fail();
+      return settings.directory ?? { state: "missing" };
+    },
+    async claimEnrollment({ admission, recipient }) {
+      if (
+        !settings.sponsor ||
+        recipient.subject !== settings.expectedRecipient ||
+        !admission.idempotencyKey
+      )
+        return null;
+      if (settings.changeOnClaim) settings.policy = settings.changeOnClaim;
+      return { issuer: s.config.issuer, subject: settings.sponsor };
+    },
+    async authorizeManagement(_, actor) {
+      return actor.subject === s.operator;
+    },
+  };
+  return {
+    storage,
+    policyVersion: "identity-v1",
+    identityFreshnessMs: 0,
+    credentials: { clientSecret: async () => s.clientSecret, openfgaKey: async () => s.openfgaKey },
+    ...(legacy ? {} : { identity }),
+    authorizeWorkspaceCreation: async (actor) => actor.subject === s.operator,
+    membershipDirectory: {
+      permission: "members.manage",
+      activeKeyId: "member",
+      keys: { member: Buffer.from(s.cursorKey, "base64") },
+      humanOnly: true,
+      zitadel: {
+        displayNamePermission: "members.manage",
+        token: async () => {
+          if (settings.enrichmentDown) fail();
+          return s.adminToken;
+        },
+      },
+    },
+  };
+}
+async function command(q, call) {
+  if (q.op === "ready" || q.op === "init") {
+    const s = q.options;
+    const options = makeOptions(s, q.legacy);
+    if (q.op === "ready") {
+      await options.storage.ready(call.signal);
+      return { ready: true };
+    }
+    if (q.effect) {
+      service = ManagedRuntime.make(
+        Heimdall.layer(JSON.stringify(s.config), JSON.stringify(s.manifest), options),
+      );
+      app = await service.runPromise(Heimdall);
+    } else
+      app = await createHeimdall(
+        JSON.stringify(s.config),
+        JSON.stringify(s.manifest),
+        options,
+        call,
+      );
+    authority = s.config.issuer;
+    return { ready: true };
+  }
+  const run = (action) => (service ? service.runPromise(action, { signal: call.signal }) : action);
+  const actor = principals.get(q.actor);
+  switch (q.op) {
+    case "begin":
+      return run(app.signIn.begin(q.input, call));
+    case "advance":
+      return run(app.signIn.advance(q.input, call));
+    case "verify": {
+      const who = await run(app.tokens.verify(q.raw, call));
+      return { subject: who.subject };
+    }
+    case "authenticate": {
+      const p = await run(
+        app.authenticate(q.credential, { ...call, activity: q.activity === true }),
+      );
+      principals.set(q.actor, p);
+      return { issuer: p.issuer, subject: p.subject, kind: p.kind, clientId: p.clientId };
+    }
+    case "refresh":
+      return run(app.sessions.refresh(q.credential, call));
+    case "list":
+      return run(app.sessions.list(actor, q.target, { ...call, ...q.page }));
+    case "revoke":
+    case "revokeAll":
+    case "revokeByClient":
+      return run(app.sessions[q.op](actor, q.target, { ...call, idempotencyKey: q.key }));
+    case "create":
+      return run(app.onboarding.create(actor, { name: q.name, idempotencyKey: q.key }, call));
+  }
+  const workspace = await run(app.tenant(q.workspace));
+  switch (q.op) {
+    case "can":
+      return { allowed: await run(workspace.can(actor, q.permission, call)) };
+    case "roles":
+      return { roles: await run(workspace.roles(actor, call)) };
+    case "members":
+      return run(workspace.memberships.list(actor, { ...call, ...q.page }));
+    case "add":
+    case "assignRoles":
+    case "remove":
+      return run(
+        workspace.memberships[q.op](
+          actor,
+          {
+            target: { issuer: authority, subject: q.target },
+            ...(q.roles ? { roles: q.roles } : {}),
+            idempotencyKey: q.key,
+          },
+          call,
+        ),
+      );
+    default:
+      throw new Error("unknown command");
+  }
+}
+try {
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { scope, request } = JSON.parse(line);
+    settings = scope ?? {};
+    try {
+      const ok = await command(request, { signal: AbortSignal.timeout(18000) });
+      process.stdout.write(JSON.stringify({ ok }) + "\n");
+    } catch (error) {
+      const category = error instanceof HeimdallError ? error.code : "unexpected";
+      process.stdout.write(JSON.stringify({ error: category }) + "\n");
+    }
+  }
+} finally {
+  await service?.dispose();
+  await pool.end();
+}

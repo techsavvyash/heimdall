@@ -36,8 +36,8 @@ function docker(args, env = {}) {
     timeout: 120000,
   }).trim();
 }
-export async function withLab(processMode, run) {
-  if (processMode) return withProcessIssuer(run);
+export async function withLab(processMode, run, options) {
+  if (processMode) return withProcessIssuer(run, options);
   const password = randomBytes(24).toString("hex");
   const container = docker(
     [
@@ -74,7 +74,7 @@ export async function withLab(processMode, run) {
       }
       throw new Error("Binding lab database startup timed out");
     });
-    return await withIssuer((stack) => run({ ...stack, databaseURL }));
+    return await withIssuer((stack) => run({ ...stack, databaseURL }), options);
   } finally {
     docker(["rm", "-f", "-v", container]);
   }
