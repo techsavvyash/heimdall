@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { evidence } from "../acceptance/evidence.mjs";
-import { exercise } from "./documents-browser.mjs";
+import { exercise, verifyLaunchers } from "./documents-browser.mjs";
 import { empty, products, restore, save } from "./products.mjs";
 
 const stack = process.env.HEIMDALL_DEMO_STACK;
@@ -38,6 +38,7 @@ async function run() {
   }
   assert.deepEqual(await restore(join(temp, "baseline.json")), { empty: true, stack });
   const upgrade = stage === "upgrade";
+  if (!upgrade) await verifyLaunchers(mark);
   mark("product setup and graph comparison");
   await products(temp, upgrade, async (state) => {
     const prior = upgrade ? await restore(sessions) : null;
