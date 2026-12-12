@@ -134,7 +134,7 @@ func (b *boundIdentity) configureSessions(ctx context.Context, metadata identity
 			return auditflow.BoundIdentity{}, ErrUnauthenticated
 		}
 		return auditflow.BoundIdentity{
-			Principal: principal, Enterprise: used.EnterpriseEvidence,
+			Principal: principal, Enterprise: used.EnterpriseEvidence, AuthenticatedAt: used.AuthenticatedAt,
 			Check: func(ctx context.Context, workspaceID string, authorized bool) error {
 				input := sessionsv06.Use{Handle: handle, WorkspaceID: workspaceID}
 				if authorized {

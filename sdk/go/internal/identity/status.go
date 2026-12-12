@@ -37,6 +37,7 @@ type StatusConfig struct {
 type SessionCheck func(ctx context.Context, workspaceID string, authorized bool) error
 
 type Principal struct {
+	authenticatedAt              int64
 	execution                    *ExecutionIdentity
 	sessionCheck                 SessionCheck
 	identity                     Identity
@@ -50,13 +51,20 @@ type Principal struct {
 }
 
 // BindSession keeps live authorization state separate from cached identity evidence.
-func (v *IdentityVerifier) BindSession(p *Principal, check SessionCheck) (*Principal, error) {
+func (v *IdentityVerifier) BindSession(p *Principal, check SessionCheck, authenticatedAt int64) (*Principal, error) {
 	if !v.Owns(p) || p.execution != nil || p.kind != "human" || p.clientID == "" || check == nil {
 		return nil, contract.ErrUnauthenticated
 	}
 	copy := *p
 	copy.sessionCheck = check
+	copy.authenticatedAt = authenticatedAt
 	return &copy, nil
+}
+func SessionAuthenticationTime(p *Principal) int64 {
+	if IsSessionBound(p) && p.execution == nil {
+		return p.authenticatedAt
+	}
+	return 0
 }
 func IsSessionBound(p *Principal) bool { return p != nil && p.sessionCheck != nil }
 

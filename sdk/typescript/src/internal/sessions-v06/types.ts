@@ -81,6 +81,7 @@ export type Issue = Execution & {
 };
 export type Use = Execution & { handle: string; workspaceId?: string; activity?: boolean };
 export type Used = {
+  authenticatedAt?: number;
   family: Family;
   live: LiveAccess;
   enterpriseEvidence?: EnterpriseEvidence | undefined;

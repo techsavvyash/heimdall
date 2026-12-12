@@ -60,8 +60,22 @@ import { parseDeployment } from "./internal/configuration.js";
 import { discoverOIDC } from "./internal/oidc-discovery.js";
 import type { PermissionDecision, SnapshotSource } from "./internal/permission-snapshot.js";
 import type { RolePolicy, WorkspaceRolePolicyOptions } from "./internal/role-policy.js";
+import { capturePreviousRolePolicyModels } from "./internal/role-policy-models.js";
 import { createRolePolicyRuntime } from "./internal/role-policy-runtime.js";
 import { policyAdministration } from "./internal/policy-administration.js";
+import { tenantGuard } from "./internal/tenant-guard.js";
+import {
+  captureResourceAccess,
+  createResourceAccess,
+  type ResourceConditions,
+} from "./internal/managed-resource-access.js";
+import type {
+  createResourceAdministration,
+  ResourceManagementOptions,
+  ResourceRecoveryInput,
+  ResourceMutationStatus,
+} from "./resource-administration.js";
+import type { ResourcePolicyOptions } from "./internal/resource-policy.js";
 import { PinnedModel } from "./internal/model-binding.js";
 import { AuditedAuthentication } from "./internal/audited-authentication.js";
 import { bounded } from "./internal/audited-decision.js";
@@ -111,6 +125,8 @@ export type RuntimeOptions = {
   policyVersion: string;
   tenantSSOPolicy?: TenantSSOPolicySource;
   resourceAccess?: ResourceAccess;
+  resourceManagement?: ResourceManagementOptions;
+  resourcePolicies?: ResourcePolicyOptions;
   authorizeWorkspaceCreation?: WorkspaceCreationPolicy;
   authorizeMembershipImport?: MembershipImportPolicy;
   membershipDirectory?: MembershipDirectoryOptions;
@@ -164,14 +180,14 @@ type LifecycleChange = (actor: Principal, options: { signal: AbortSignal }) => P
 export type ResourceRef = Readonly<{ workspaceId: string; type: string; id: string }>;
 /** A trusted, read-only check of the authoritative binding and active lifecycle. */
 export type ResourceAccess = (resource: ResourceRef, signal: AbortSignal) => Promise<boolean>;
-export type Resource = Readonly<{
-  can(actor: DecisionActor, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
-  require(
-    actor: DecisionActor,
-    permission: string,
-    options: { signal: AbortSignal },
-  ): Promise<void>;
-}>;
+type ResourceCall = ResourceConditions & { signal: AbortSignal };
+export type Resource = Partial<
+  ReturnType<ReturnType<typeof createResourceAdministration>["forResource"]>
+> &
+  Readonly<{
+    can(actor: DecisionActor, permission: string, options: ResourceCall): Promise<boolean>;
+    require(actor: DecisionActor, permission: string, options: ResourceCall): Promise<void>;
+  }>;
 export type ResourceSummary = { id: string; name: string };
 export type ResourceSource = {
   scan(
@@ -199,6 +215,12 @@ export type ResourceDiscovery = {
 
 export type Tenant = Partial<Handoffs> &
   Readonly<{
+    guard: ReturnType<typeof tenantGuard>;
+    recoverResource?(
+      actor: Principal,
+      input: ResourceRecoveryInput,
+      call: { signal: AbortSignal },
+    ): Promise<ResourceMutationStatus>;
     resource(type: string, id: string): Resource;
     createResourceDiscovery(
       type: string,
@@ -484,6 +506,23 @@ function configureRuntime(
     options.authority === undefined
       ? undefined
       : captureAuthority(options.authority, identity, known);
+  const resourceActivation = captureResourceAccess(
+    manifest,
+    artifact,
+    options.resourceManagement,
+    options.resourcePolicies,
+  );
+  if (
+    resourceActivation &&
+    (resourceAccess ||
+      !managed ||
+      !workspace ||
+      !operations ||
+      !boundSessions ||
+      !(authorityConfig || humanClients))
+  )
+    throw new HeimdallError("invalid_argument");
+  const modelForBinding = capturePreviousRolePolicyModels(deployment, options.rolePolicy, key);
   const roleOptions =
     options.rolePolicy === undefined
       ? undefined
@@ -549,6 +588,8 @@ function configureRuntime(
     boundSessions,
     authorityConfig,
     roleOptions,
+    resourceActivation,
+    modelForBinding,
     humanClients,
     profile,
     directory,
@@ -594,6 +635,8 @@ export function initializeRuntime(
       boundSessions,
       authorityConfig,
       roleOptions,
+      resourceActivation,
+      modelForBinding,
       humanClients,
       profile,
       directory,
@@ -649,6 +692,7 @@ export function initializeRuntime(
     });
     const rolesRuntime = yield* domainSync(() =>
       createRolePolicyRuntime({
+        ...(modelForBinding ? { modelForBinding } : {}),
         productId: config.productId,
         environment: config.environment,
         graph: model,
@@ -693,6 +737,36 @@ export function initializeRuntime(
       const allows = managed.allows;
       managed.allows = async (id, s) => (await allows(id, s)) && rolesRuntime.allows(id, s);
     }
+    const records =
+      resourceActivation && boundSessions && managed
+        ? yield* domainPromise(() =>
+            bounded(
+              (s) =>
+                createResourceAccess(
+                  resourceActivation,
+                  {
+                    auth: authentication,
+                    pool: boundSessions.pool,
+                    model,
+                    controls,
+                    allows: managed.allows,
+                    version: policyVersion,
+                    issuer: config.issuer,
+                    scope: {
+                      productId: config.productId,
+                      environment: config.environment,
+                      storeId: config.openfga.storeId,
+                      modelId: config.openfga.modelId,
+                      modelHash: artifact.modelHash,
+                      manifestVersion: config.manifestVersion,
+                    },
+                  },
+                  s,
+                ),
+              signal,
+            ),
+          )
+        : undefined;
     const onboarding =
       operations &&
       managedOnboarding(
@@ -806,15 +880,27 @@ export function initializeRuntime(
         permission: string,
         signal: AbortSignal,
         parent?: string,
+        conditions: ResourceConditions = {},
       ) => {
         if (
-          !resourceAccess ||
+          (!records && !resourceAccess) ||
           !knownResource(type, permission) ||
           typeof resourceId !== "string" ||
           !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(resourceId)
         )
           return Effect.fail(new HeimdallError("invalid_argument"));
         const ref = Object.freeze({ workspaceId: id, type, id: resourceId });
+        if (records)
+          return domainPromise(
+            async () =>
+              (await records.check(actor, ref, permission, conditions, signal, parent)).allowed,
+          );
+        if (
+          !resourceAccess ||
+          conditions.attributes !== undefined ||
+          conditions.incarnation !== undefined
+        )
+          return Effect.fail(new HeimdallError("invalid_argument"));
         return authentication.checkPermissionEffect(
           actor,
           id,
@@ -849,10 +935,18 @@ export function initializeRuntime(
         );
       };
       const resource = (type: string, resourceId: string) => {
-        const can = (actor: DecisionActor, permission: string, signal: AbortSignal) =>
-          checkResource(actor, type, resourceId, permission, signal);
-        const require = (actor: DecisionActor, permission: string, signal: AbortSignal) =>
-          requireAllowed(can(actor, permission, signal));
+        const can = (
+          actor: DecisionActor,
+          permission: string,
+          signal: AbortSignal,
+          conditions?: ResourceConditions,
+        ) => checkResource(actor, type, resourceId, permission, signal, undefined, conditions);
+        const require = (
+          actor: DecisionActor,
+          permission: string,
+          signal: AbortSignal,
+          conditions?: ResourceConditions,
+        ) => requireAllowed(can(actor, permission, signal, conditions));
         return { can, require };
       };
       const roles = (actor: Principal, signal: AbortSignal) =>
@@ -963,6 +1057,37 @@ export function initializeRuntime(
       };
       const rolePolicy = rolesRuntime?.tenant(id);
       const promise: Tenant = Object.freeze({
+        guard: tenantGuard({
+          auth: authentication,
+          scope: { productId: config.productId, environment: config.environment, workspaceId: id },
+          model,
+          modelId: config.openfga.modelId,
+          manifestVersion: config.manifestVersion,
+          permissions: artifact.permissions,
+          active: (s) => (managed ? managed.allows(id, s) : Promise.resolve(true)),
+          resource: async (actor, _request, check, parent, s) => {
+            if (!records || !check.resource) throw new HeimdallError("invalid_argument");
+            const { type, id: businessId, incarnation } = check.resource;
+            return records.check(
+              actor,
+              { workspaceId: id, type, id: businessId },
+              check.permission,
+              { incarnation, ...(check.attributes ? { attributes: check.attributes } : {}) },
+              s,
+              parent,
+              true,
+            );
+          },
+        }),
+        ...(records
+          ? {
+              recoverResource: (
+                actor: Principal,
+                input: ResourceRecoveryInput,
+                call: { signal: AbortSignal },
+              ) => records.administration.recover(id, actor, input, call),
+            }
+          : {}),
         ...(rolePolicy ? { rolePolicy } : {}),
         ...authority?.tenant(id),
         permissions: (actor: DecisionActor, call: { signal: AbortSignal }) =>
@@ -1001,10 +1126,13 @@ export function initializeRuntime(
         resource(type: string, resourceId: string): Resource {
           const access = resource(type, resourceId);
           return Object.freeze({
-            can: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
-              runRequest(call, (signal) => access.can(actor, permission, signal)),
-            require: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
-              runRequest(call, (signal) => access.require(actor, permission, signal)),
+            ...(records
+              ? records.administration.forResource({ workspaceId: id, type, id: resourceId })
+              : {}),
+            can: (actor: DecisionActor, permission: string, call: ResourceCall) =>
+              runRequest(call, (signal) => access.can(actor, permission, signal, call)),
+            require: (actor: DecisionActor, permission: string, call: ResourceCall) =>
+              runRequest(call, (signal) => access.require(actor, permission, signal, call)),
           });
         },
         createResourceDiscovery(
@@ -1014,7 +1142,7 @@ export function initializeRuntime(
         ) {
           const query = options?.queryKey;
           if (
-            !resourceAccess ||
+            (!records && !resourceAccess) ||
             !knownResource(type, permission) ||
             typeof options?.source?.scan !== "function" ||
             typeof query !== "string" ||
@@ -1179,6 +1307,7 @@ export function initializeRuntime(
         model,
         allows: managed.allows,
         resourceAccess,
+        ...(records ? { managedResource: records.live } : {}),
         profile,
         policyVersion,
         append,

@@ -43,11 +43,18 @@ func (p policyAdministration) verify(ctx context.Context, actor *Principal, work
 	return user, nil
 }
 
-func (p policyAdministration) enableRoles(ctx context.Context, client *Client, managed *ManagedStorage, db *sql.DB, options *WorkspaceRolePolicyOptions, artifact contract.TenantModel) error {
+func (p policyAdministration) enableRoles(ctx context.Context, client *Client, managed *ManagedStorage, db *sql.DB, options *WorkspaceRolePolicyOptions, artifact contract.TenantModel, previous func(context.Context, rolepolicy.Binding) (*modelbinding.PinnedModel, error)) error {
 	cfg := p.cfg
 	binding := rolepolicy.Binding{StoreID: cfg.OpenFGA.StoreID, ModelID: cfg.OpenFGA.ModelID, ModelHash: artifact.ModelHash, ManifestVersion: cfg.ManifestVersion}
+	var resolver func(context.Context, rolepolicy.Binding) (rolePolicyGraph, error)
+	if previous != nil {
+		resolver = func(ctx context.Context, binding rolepolicy.Binding) (rolePolicyGraph, error) {
+			return previous(ctx, binding)
+		}
+	}
 	runtime, err := newRolePolicyRuntime(rolePolicyRuntimeInput{
-		ProductID: cfg.ProductID, Environment: cfg.Environment, Definition: &rolepolicy.Definition{Binding: binding, Mapping: *artifact.RolePolicy},
+		ModelForBinding: resolver,
+		ProductID:       cfg.ProductID, Environment: cfg.Environment, Definition: &rolepolicy.Definition{Binding: binding, Mapping: *artifact.RolePolicy},
 		DB: db, Options: options, Graph: p.model,
 		VerifyActor: func(ctx context.Context, scope rolepolicy.Scope, actor *Principal, action rolepolicy.Action) (string, error) {
 			return p.verify(ctx, actor, scope.WorkspaceID, "role_policy."+string(action))

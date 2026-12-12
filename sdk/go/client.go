@@ -56,6 +56,8 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
+	ResourceManagement *ResourceManagementOptions
+	ResourcePolicies   map[string]ResourcePolicy
 	// PermissionBatchSize is the per-request OpenFGA limit. Zero selects 50.
 	PermissionBatchSize int
 	// ClientPolicies enables client limits on direct human sessions without task infrastructure.
@@ -106,6 +108,7 @@ type Sessions interface {
 }
 
 type Client struct {
+	records             *recordAccess
 	outboundGuard       func(string) (outbound.Scope, outbound.Authorize[*Principal])
 	snapshot            *auditflow.SnapshotSource
 	rolesRuntime        *rolePolicyRuntime
@@ -194,6 +197,14 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		return nil, err
 	}
 	options.Authority = authority
+	resourceConfig, err := captureResourceAccess(options, deployment.Manifest(), deployment.Artifact(), registry != nil)
+	if err != nil {
+		return nil, err
+	}
+	previousRoleModels, err := capturePreviousRolePolicyModels(deployment, options.RolePolicy, options.Credentials.OpenFGAKey)
+	if err != nil {
+		return nil, err
+	}
 	if (options.RolePolicy != nil) != (deployment.Artifact().RolePolicy != nil) {
 		return nil, ErrInvalidArgument
 	}
@@ -312,7 +323,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	}}
 	policy := policyAdministration{authentication, model, cfg, options.PolicyVersion}
 	if options.RolePolicy != nil {
-		if err := policy.enableRoles(ctx, client, managed, options.Storage.BoundSessions.DB, options.RolePolicy, deployment.Artifact()); err != nil {
+		if err := policy.enableRoles(ctx, client, managed, options.Storage.BoundSessions.DB, options.RolePolicy, deployment.Artifact(), previousRoleModels); err != nil {
 			return nil, err
 		}
 	}
@@ -372,6 +383,14 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		})
 	}
 
+	if resourceConfig != nil {
+		client.records, err = policy.enableResources(ctx, resourceConfig, options.Storage.BoundSessions.DB, managed, deployment.Artifact())
+		if err != nil {
+			return nil, err
+		}
+		client.resourceCheck = client.records.simple
+	}
+	policy.bindGuard(client, managed, deployment.Artifact(), client.records.prerequisite)
 	if access := options.ResourceAccess; access != nil {
 		client.resourceCheck = func(ctx context.Context, target ResourceRef, actor *Principal, permission, parent string) (bool, error) {
 			if !model.ResourcePermission(target.Type, permission) {
@@ -508,7 +527,11 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		}
 	}
 	if authority != nil {
-		client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed)
+		if client.records != nil {
+			client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed, client.records.live)
+		} else {
+			client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed)
+		}
 		if err != nil {
 			return nil, err
 		}

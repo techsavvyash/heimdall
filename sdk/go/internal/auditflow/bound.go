@@ -10,9 +10,10 @@ import (
 // BoundIdentity is produced only by the trusted session adapter. It contains
 // neither the caller credential nor any provider token.
 type BoundIdentity struct {
-	Principal  *identity.Principal
-	Check      identity.SessionCheck
-	Enterprise *contract.EnterpriseEvidence
+	AuthenticatedAt int64
+	Principal       *identity.Principal
+	Check           identity.SessionCheck
+	Enterprise      *contract.EnterpriseEvidence
 }
 
 type BoundResolver func(ctx context.Context, handle, clientID string, activity bool) (BoundIdentity, error)
@@ -55,7 +56,7 @@ func (a *Authentication) resolveSession(ctx context.Context, handle, clientID st
 	if session.Principal == nil || session.Principal.ClientID() != clientID || (a.clients != nil && !a.clients.Accepts(clientID, "human", "")) {
 		return nil, contract.ErrUnauthenticated
 	}
-	p, err := a.verifier.BindSession(session.Principal, session.Check)
+	p, err := a.verifier.BindSession(session.Principal, session.Check, session.AuthenticatedAt)
 	if err != nil {
 		return nil, err
 	}
