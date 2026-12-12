@@ -4,17 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	h "github.com/techsavvyash/heimdall/sdk/go"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/configuration"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"github.com/techsavvyash/heimdall/sdk/go/policy"
+	"time"
 )
 
 type policyConfig struct {
 	Document     json.RawMessage
 	Declarations policy.Declarations
 	Clients      []h.ClientPolicy
+	Invoice      *struct {
+		Document     json.RawMessage
+		Declarations policy.Declarations
+	}
 }
 type policyHost struct {
 	Connection                connection
-	Limits                    map[string]int64
+	Limits, Deadlines         map[string]int64
 	Records, Drained, Authors map[string]string
 }
 
@@ -49,7 +56,7 @@ func configurePolicies(opt *h.Options, s options) error {
 		CreatorRelations: map[string]string{"invoice": "author", "expense": "author"},
 		AuthorizeLifecycle: func(ctx context.Context, a *h.Principal, ref h.ResourceRef, incarnation, action string) (bool, error) {
 			author := settings(ctx).Authors[incarnation]
-			if ref.Type == "expense" && action == "initialize" && author != "" {
+			if action == "initialize" && author != "" {
 				return a.Identity().Subject == author, nil
 			}
 			return a.Identity().Subject == s.Operator, nil
@@ -73,12 +80,41 @@ func configurePolicies(opt *h.Options, s options) error {
 			return policy.Observation{Value: limit}, nil
 		},
 	}}}
+	if p.Invoice != nil {
+		invoice, err := policy.ParseJSON(p.Invoice.Document, p.Invoice.Declarations)
+		if err != nil {
+			return err
+		}
+		opt.ResourcePolicies["invoice"] = h.ResourcePolicy{
+			Policy: invoice,
+			Resolvers: map[string]policy.AttributeResolver{
+				"resource.deadline": func(ctx context.Context, lookup policy.Lookup) (policy.Observation, error) {
+					offset, ok := settings(ctx).Deadlines[lookup.Scope.ResourceIncarnation]
+					if !ok {
+						return policy.Observation{}, h.ErrUnavailable
+					}
+					at := time.UnixMilli(lookup.NowMillis + offset).UTC().Format("2006-01-02T15:04:05.000Z")
+					return policy.Observation{Value: at}, nil
+				},
+			},
+		}
+	}
 	return nil
 }
 
 func (w *worker) policyCommand(ctx context.Context, q request, actor *h.Principal) (any, error) {
-	if q.Op == "policy.contract" {
+	switch q.Op {
+	case "policy.contract":
 		return policyContract(ctx, q)
+	case "policy.compile-model":
+		manifest, err := configuration.ParseManifest(q.Input)
+		if err != nil {
+			return nil, err
+		}
+		return contract.CompileTenantModel(manifest, contract.Binding{
+			ProductID: manifest.ProductID, ClientKey: "web",
+			ManifestVersion: manifest.Version, TransportProfile: "loopback",
+		})
 	}
 	t := w.app.Tenant(q.Workspace)
 	p := t.RolePolicy()

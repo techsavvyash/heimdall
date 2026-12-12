@@ -9,9 +9,11 @@ const digest = () => createHash("sha256").update(randomUUID()).digest("hex");
 export async function withConnector(ctx, run) {
   const { host, secrets, workspace } = ctx;
   const calls = [];
+  let attempts = 0;
   const token = secret();
   secrets.add(token);
   const receiver = createServer(async (req, res) => {
+    attempts++;
     if (req.method !== "POST" || req.headers.authorization !== "Bearer " + token) {
       res.writeHead(401).end();
       return;
@@ -31,7 +33,7 @@ export async function withConnector(ctx, run) {
       account: randomUUID(),
     };
     const { id: connectionId, account: accountId } = host.connection;
-    const dispatch = async (p, actor, resource, expected, change = {}, settings = {}) => {
+    const prepare = (resource, change = {}, settings = {}) => {
       const first = {
         connectionId,
         connectionGeneration: 1,
@@ -42,17 +44,22 @@ export async function withConnector(ctx, run) {
         resource,
       };
       const input = { first, latest: { ...first, ...change }, approved: true, ...settings };
-      const before = calls.length;
-      const result = await p.call(
-        "policy.guard",
-        { actor, workspace, input, key: randomUUID() },
-        expected,
-      );
-      assert.equal(calls.length, before + (expected ? 0 : 1), "Unexpected connector side effect");
-      if (!expected)
-        assert.deepEqual(calls.at(-1), { effect: first, operation: result.operationId });
+      const key = randomUUID();
+      return async (p, actor, expected) => {
+        const before = attempts;
+        const accepted = calls.length;
+        const result = await p.call("policy.guard", { actor, workspace, input, key }, expected);
+        const delta = expected ? 0 : 1;
+        assert.equal(attempts, before + delta, "Unexpected connector dispatch attempt");
+        assert.equal(calls.length, accepted + delta, "Unexpected external side effect");
+        if (!expected)
+          assert.deepEqual(calls.at(-1), { effect: first, operation: result.operationId });
+        return { operationId: result?.operationId ?? key };
+      };
     };
-    return await run(dispatch);
+    const dispatch = (p, actor, resource, expected, change, settings) =>
+      prepare(resource, change, settings)(p, actor, expected);
+    return await run(dispatch, prepare);
   } finally {
     delete host.connection;
     receiver.closeAllConnections();
@@ -61,14 +68,38 @@ export async function withConnector(ctx, run) {
 }
 
 export async function outbound(ctx, rows, dispatch) {
-  const { a, b, humanExecution, reader, bind, auth, host } = ctx;
+  const { a, b, humanExecution, reader, bind, auth, host, lab, workspace, observe } = ctx;
+  const uses = async () =>
+    (
+      await lab.sql.query("SELECT count(*)::int AS uses FROM ledger.uses WHERE workspace_id=$1", [
+        workspace,
+      ])
+    ).rows[0].uses;
+  const before = await uses();
   const { resource } = rows.invoice;
+  const changedAccount = await dispatch(b, "reader", resource, "forbidden", {
+    accountId: randomUUID(),
+  });
+  assert.equal(await uses(), before);
+  observe("P6", "changed-connector-account", changedAccount.operationId, "forbidden", [
+    "no-dispatch",
+    "no-consumption",
+  ]);
+  const changedTarget = await dispatch(b, "reader", resource, "forbidden", {
+    destinationId: randomUUID(),
+  });
+  const changedFacts = await dispatch(b, "reader", resource, "forbidden", {
+    factsDigest: digest(),
+  });
+  assert.notEqual(changedTarget.operationId, changedFacts.operationId);
+  assert.equal(await uses(), before);
+  observe("P6", "changed-target-or-facts", changedFacts.operationId, "forbidden", [
+    "no-dispatch",
+    "no-consumption",
+  ]);
   for (const change of [
-    { accountId: randomUUID() },
-    { destinationId: randomUUID() },
     { connectionGeneration: 2 },
     { contentDigest: digest() },
-    { factsDigest: digest() },
     { resource: { ...resource, incarnation: randomUUID() } },
   ])
     await dispatch(b, "reader", resource, "forbidden", change);
@@ -93,7 +124,13 @@ export async function outbound(ctx, rows, dispatch) {
       "DROP TRIGGER reject_dispatch ON heimdall.audit_events; DROP FUNCTION public.reject_dispatch()",
     );
   }
-  await dispatch(a, "reader", resource, undefined, {}, { age: 360000 });
+  const sent = await dispatch(a, "reader", resource, undefined, {}, { age: 360000 });
+  assert.equal(await uses(), before);
+  observe("P6", "guarded-connector-success", sent.operationId, "authorized", [
+    "external-credentials",
+    "exactly-one-dispatch",
+    "no-sdk-consumption",
+  ]);
   const execution = humanExecution("reader", reader, {
     targets: [approve, target(resource.incarnation)],
   });
