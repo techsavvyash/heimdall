@@ -26,7 +26,7 @@ To run the Go app, stop the TypeScript app with Ctrl+C and run `pnpm run demo:go
 
 ### Helm in a disposable Kind cluster
 
-Use Docker, Kind 0.33, Helm, kubectl compatible with Kubernetes 1.35 and OpenSSL. Stop Compose first to free the same loopback ports. The launcher creates a dedicated Kind cluster and kubeconfig, provisions PostgreSQL in `heimdall-db` and installs the chart in `heimdall`. The initial install contains the ZITADEL operator account and infrastructure, with fixture provisioning disabled.
+Use Docker, Helm, Kind, OpenSSL and a kubectl version compatible with Kubernetes 1.35. The verified setup used Kind 0.31.0 and Helm 3.22.1 with the pinned Kubernetes 1.35.8 image. Stop Compose first to free the same loopback ports. The launcher creates a dedicated Kind cluster and kubeconfig, provisions PostgreSQL in `heimdall-db` and installs the chart in `heimdall`. The initial install contains the ZITADEL operator account and infrastructure, with fixture provisioning disabled.
 
 ```sh
 deploy/local/cluster/demo.sh start
