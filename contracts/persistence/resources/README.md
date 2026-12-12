@@ -2,6 +2,15 @@
 
 Install the checksum-pinned migration in a deployment-owned transaction after upgrading to [managed membership generations](../managed/README.md#membership-generations). Drain incompatible SDK readers and writers before enabling managed resource operations. The SDK checks primary readiness and never runs the migration.
 
+From `sdk/go`, set `HEIMDALL_MIGRATION_DATABASE_URL` to the deployment-owned application database and run the checksum-pinned installer.
+
+```sh
+go run ./cmd/heimdall-migrate --initialize-resources-schema --writers-drained --sql ../../contracts/persistence/resources/0001.sql
+go run ./cmd/heimdall-migrate --status resources
+```
+
+The installer requires the ready managed generation catalog and records the migration checksum in the same transaction as the new schema. The status command reads the catalog and verifies the resource uniqueness and gate operations. An exact reinstall verifies the existing receipt, including after a lost commit acknowledgement. Resolve an incompatible or unledgered schema before enabling the runtime.
+
 Use the normal managed workspace and audit privileges. Add the following grants for the application role. Deploy the TypeScript and Go reader and writer profile together.
 
 ```sql
