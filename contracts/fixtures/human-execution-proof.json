@@ -1,0 +1,54 @@
+{
+  "scope": {
+    "productId": "ledger",
+    "environment": "test",
+    "issuer": "https://issuer.example",
+    "audience": "api"
+  },
+  "workload": {
+    "actor": { "kind": "human", "issuer": "https://issuer.example", "subject": "maya" },
+    "clientId": "web",
+    "workspaceId": "north",
+    "audience": "api",
+    "workloadId": "workload",
+    "executionId": "execution",
+    "mode": "independent"
+  },
+  "cases": [
+    {
+      "name": "original session",
+      "handle": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "sender": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "expiresAt": 9007199254740000,
+      "digest": "6d27406e214776fc58fa94bdaa82c364158b62f5411daddfabb31723f9077270"
+    },
+    {
+      "name": "second session for same actor and client",
+      "handle": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+      "sender": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "expiresAt": 9007199254740000,
+      "digest": "b44e75e3ac898896a9eab9f1dbfbfcdd3cf0e018044e3ed5bed52848f14787c2"
+    },
+    {
+      "name": "changed sender",
+      "handle": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "sender": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ",
+      "expiresAt": 9007199254740000,
+      "digest": "fd415eda39fc567a465ea54593713689cb56d8c56e03ef05da4be9ddd4a9dcf2"
+    },
+    {
+      "name": "changed host assignment deadline",
+      "handle": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "sender": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "expiresAt": 9007199254740001,
+      "digest": "6d90e764a93411082aa02363ca0f63b490f21e2a6b6812c509a7b41ef2975876"
+    },
+    {
+      "name": "noncanonical sender",
+      "handle": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "sender": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgJ",
+      "expiresAt": 9007199254740000,
+      "error": "unauthenticated"
+    }
+  ]
+}
