@@ -283,6 +283,10 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 	tenant := w.app.Tenant(q.Workspace)
 	member := h.MembershipInput{Target: h.Identity{Issuer: w.issuer, Subject: q.Target}, IdempotencyKey: q.Key}
 	switch q.Op {
+	case "require":
+		return record{}, tenant.Require(ctx, actor, q.Permission)
+	case "timing":
+		return record{"validatedAt": actor.ValidatedAt(), "expiresAt": actor.ExpiresAt()}, nil
 	case "can":
 		allowed, err := tenant.Can(ctx, actor, q.Permission)
 		return record{"allowed": allowed}, err

@@ -66,6 +66,13 @@ try {
     join(work, "consumer.ts"),
     `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus, type ExecutionCredential, type ExecutionPrincipal, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
+import { createTestHeimdall, type TestHeimdallOptions } from '@techsavvyash/heimdall-sdk/testing';
+// @ts-expect-error Test factories are only available from the explicit testing entry.
+import { createTestHeimdall as leakedTestFactory } from '@techsavvyash/heimdall-sdk';
+declare const fixtures: TestHeimdallOptions;
+const stub = createTestHeimdall('manifest',fixtures);
+const testActor:Promise<Principal> = stub.authenticate('reader',{signal:new AbortController().signal});
+void testActor;
 declare const pool: Parameters<typeof createPostgresStorage>[0];
 const storage = createPostgresStorage(pool,{productId:'ledger',environment:'production',auditSinks:['siem']});
 void storage;
@@ -112,6 +119,10 @@ void forged;
   writeFileSync(
     join(work, "probe.mjs"),
     `import {createHeimdall,HeimdallError,auditEventDigest} from '@techsavvyash/heimdall-sdk';
+import * as production from '@techsavvyash/heimdall-sdk';
+import {createTestHeimdall} from '@techsavvyash/heimdall-sdk/testing';
+if ('createTestHeimdall' in production || typeof createTestHeimdall !== 'function')
+  throw new Error('testing entry point leaked or missing');
 import {createPostgresStorage} from '@techsavvyash/heimdall-sdk/postgres';
 import {verifySessionStore} from '@techsavvyash/heimdall-sdk/sessionstoretest';
 import {setupProduct,inspectModelRollout,recoverWorkspaceRetirement} from '@techsavvyash/heimdall-sdk/provisioning';
