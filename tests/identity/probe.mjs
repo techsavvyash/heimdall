@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { activate, withIdentityLab, openPair, login, clients, matrix } from "./lab.mjs";
 
 import { admissions } from "./admissions.mjs";
-import { timeouts } from "./timeout.mjs";
+import { qualifyTimeouts, timeouts } from "./timeout.mjs";
 import { cutoffs } from "./cutoffs.mjs";
 import { evidence } from "../acceptance/evidence.mjs";
 import { identityObserver } from "./evidence.mjs";
@@ -132,7 +132,9 @@ try {
             report("admissions");
             const subjects = await admissions(lab, a, b, record);
             report("timeouts");
-            const cli = await timeouts(lab, a, b, subjects);
+            const cli = record
+              ? await qualifyTimeouts(lab, a, b, subjects, record)
+              : await timeouts(lab, a, b, subjects);
             report("cutoffs");
             await cutoffs(lab, a, b, { ...subjects, cli });
             report("identity");

@@ -42,6 +42,7 @@ type controls struct {
 	Policy, ChangeOnClaim                     *h.SignInPolicy
 	Policies                                  map[string]*h.SignInPolicy
 	Rules                                     map[string]*h.WorkspaceSessionRule
+	ClientRules                               map[string]map[string]*h.WorkspaceSessionRule
 	InvitationRef, Sponsor, ExpectedRecipient string
 	Invitation                                *h.VerifiedInvitation
 	Directory                                 h.DirectoryObservation
@@ -146,10 +147,13 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 			Policy:          scope,
 			Workspace: &h.WorkspaceSessionPolicy{
 				AuthenticationAge: &h.SessionLimitRange{MinMs: 100, MaxMs: 28800000}, Idle: &h.SessionLimitRange{MinMs: 100, MaxMs: 28800000},
-				Resolve: func(ctx context.Context, _ h.SessionScope, workspace string) (*h.WorkspaceSessionRule, error) {
+				Resolve: func(ctx context.Context, scope h.SessionScope, workspace string) (*h.WorkspaceSessionRule, error) {
 					s := settings(ctx)
 					if s.PolicyDown {
 						return nil, h.ErrUnavailable
+					}
+					if rule := s.ClientRules[scope.ClientID][workspace]; rule != nil {
+						return rule, nil
 					}
 					return s.Rules[workspace], nil
 				}},

@@ -63,7 +63,11 @@ function makeOptions(s, legacy) {
       idle: { minMs: 100, maxMs: 28800000 },
       async resolve(scope) {
         if (settings.policyDown) fail();
-        return settings.rules?.[scope.workspaceId] ?? null;
+        return (
+          settings.clientRules?.[scope.clientId]?.[scope.workspaceId] ??
+          settings.rules?.[scope.workspaceId] ??
+          null
+        );
       },
     },
     async verifyInvitation(_, ref) {
