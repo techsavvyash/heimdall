@@ -97,7 +97,9 @@ func TestLiveAuthorityFixture(t *testing.T) {
 	var fixture struct {
 		Checks []struct {
 			Name, Purpose, Client, Actor, Subject, Audience, Target, Deny string
-			Allowed, Constrain, DisableResource                           bool
+			Initiator, Workspace, Environment                             string
+			Allowed, Constrain, DisableResource, Managed, ManagedDeny     bool
+			ManagedCalls                                                  int
 			Graph                                                         []string
 		}
 	}
@@ -135,18 +137,60 @@ func TestLiveAuthorityFixture(t *testing.T) {
 			if c.Purpose == "request" {
 				check.Authority = agent
 			}
+			if c.Initiator != "" {
+				initiator := human
+				switch c.Initiator {
+				case "foreign":
+					initiator.Issuer = "https://foreign.example"
+				case "other":
+					initiator.Subject = "manager"
+				}
+				check.Initiator = &initiator
+			}
 			if c.Audience != "" {
 				check.Audience = c.Audience
 			}
 			if c.Target != "" {
 				check.Target.ResourceType, check.Target.ResourceID = "document", "record"
-				if c.Target == "inactive" {
+				switch c.Target {
+				case "inactive":
 					check.Target.ResourceID = "retired"
+				case "incarnation":
+					check.Target.ResourceID = "incarnation-1"
 				}
 			}
-			allowed, err := a.Check(context.Background(), workspace, check)
-			if err != nil || allowed != c.Allowed || !slices.Equal(model.graph, c.Graph) {
-				t.Fatalf("allowed %v, graph %v, error %v", allowed, model.graph, err)
+			legacy, managed := 0, 0
+			if c.Managed {
+				a.options.ResourceAccess = func(context.Context, string, string, string) (bool, error) {
+					legacy++
+					return true, nil
+				}
+				a.options.ManagedResource = func(_ context.Context, workspaceID string, checked delegation.AuthorityCheck) (bool, error) {
+					managed++
+					expectIdentities := func(left, right *delegation.ActorRef) bool {
+						return (left == nil && right == nil) || (left != nil && right != nil && *left == *right)
+					}
+					if workspaceID != workspace.WorkspaceID || !expectIdentities(checked.Initiator, check.Initiator) ||
+						!expectIdentities(checked.Recipient, check.Recipient) {
+						t.Fatalf("managed workspace %q or check context %+v is wrong", workspaceID, checked)
+					}
+					checked.Initiator, checked.Recipient = check.Initiator, check.Recipient
+					if checked != check {
+						t.Fatalf("managed check %+v, want %+v", checked, check)
+					}
+					return !c.ManagedDeny, nil
+				}
+			}
+			selected := workspace
+			if c.Workspace != "" {
+				selected.WorkspaceID = c.Workspace
+			}
+			if c.Environment != "" {
+				selected.Environment = c.Environment
+			}
+			allowed, err := a.Check(context.Background(), selected, check)
+			if err != nil || allowed != c.Allowed || !slices.Equal(model.graph, c.Graph) || managed != c.ManagedCalls || legacy != 0 {
+				t.Fatalf("allowed %v, graph %v, managed calls %d, legacy calls %d, error %v", allowed, model.graph, managed, legacy, err)
 			}
 		})
 	}

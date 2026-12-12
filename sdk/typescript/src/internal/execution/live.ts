@@ -35,6 +35,11 @@ type LiveAuthorityOptions = {
     id: string,
     signal: AbortSignal,
   ) => BooleanResult;
+  managedResource?: (
+    workspaceId: string,
+    check: AuthorityCheck,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
   constrain?: (scope: WorkspaceScope, check: AuthorityCheck, signal: AbortSignal) => BooleanResult;
 };
 
@@ -68,7 +73,8 @@ function principal(issuer: string, actor: ActorRef): string | undefined {
 
 export function createLiveAuthority(options: LiveAuthorityOptions): LiveAuthority {
   if (!options) throw new HeimdallError("invalid_argument");
-  const { pool, registry, model, allows, active, resourceAccess, constrain } = options;
+  const { pool, registry, model, allows, active, resourceAccess, managedResource, constrain } =
+    options;
   const scope = { ...options.scope };
   if (
     !identifier(scope.productId, 64) ||
@@ -85,6 +91,7 @@ export function createLiveAuthority(options: LiveAuthorityOptions): LiveAuthorit
     typeof allows !== "function" ||
     typeof active !== "function" ||
     (resourceAccess !== undefined && typeof resourceAccess !== "function") ||
+    (managedResource !== undefined && typeof managedResource !== "function") ||
     (constrain !== undefined && typeof constrain !== "function")
   )
     throw new HeimdallError("invalid_argument");
@@ -120,38 +127,50 @@ export function createLiveAuthority(options: LiveAuthorityOptions): LiveAuthorit
     eligibility,
     async check(request: WorkspaceScope, input: AuthorityCheck, signal: AbortSignal) {
       checkCancellation(signal);
-      const selected = { ...request };
+      const selected = Object.freeze({ ...request });
       if (!scoped(selected) || input.audience !== scope.audience) return false;
       const { purpose, clientId } = input;
-      const actor = actorRef(input.actor);
-      const subject = actorRef(input.subject);
-      const authority = actorRef(input.authority);
-      const recipient = input.recipient === undefined ? undefined : actorRef(input.recipient);
-      const target = targetRef(input.target);
+      const actor = Object.freeze(actorRef(input.actor));
+      const subject = Object.freeze(actorRef(input.subject));
+      const authority = Object.freeze(actorRef(input.authority));
+      const recipient =
+        input.recipient === undefined ? undefined : Object.freeze(actorRef(input.recipient));
+      const initiator =
+        input.initiator === undefined ? undefined : Object.freeze(actorRef(input.initiator));
+      const target = Object.freeze(targetRef(input.target));
       const subjectKey = principal(scope.issuer, subject);
       const recipientKey = recipient && principal(scope.issuer, recipient);
+      if (
+        initiator !== undefined &&
+        (purpose !== "exercise" ||
+          !sameActor(actor, subject) ||
+          initiator.subject === actor.subject ||
+          !principal(scope.issuer, initiator))
+      )
+        return false;
+      const mode =
+        purpose === "independent"
+          ? "independent"
+          : initiator !== undefined
+            ? "instructed"
+            : purpose === "exercise" && !sameActor(actor, subject)
+              ? "delegated"
+              : undefined;
       if (
         !principal(scope.issuer, actor) ||
         !subjectKey ||
         !principal(scope.issuer, authority) ||
         (recipient !== undefined && !recipientKey) ||
-        !registry.accepts(
-          clientId,
-          actor.kind,
-          purpose === "independent"
-            ? "independent"
-            : purpose === "exercise" && !sameActor(actor, subject)
-              ? "delegated"
-              : undefined,
-        )
+        !registry.accepts(clientId, actor.kind, mode)
       )
         return false;
       const rule = registry.rule(clientId, target.permission, target.resourceType);
       if (!rule) return false;
       const { workspaceId } = selected;
       if (!(await liveBoolean(signal, () => allows(workspaceId, signal)))) return false;
-      if (target.resourceType !== undefined && target.resourceId !== undefined) {
-        const { resourceType, resourceId } = target;
+      const { resourceType, resourceId } = target;
+      const resource = resourceType !== undefined && resourceId !== undefined;
+      if (resource && managedResource === undefined) {
         if (
           resourceAccess === undefined ||
           !(await liveBoolean(signal, () =>
@@ -169,9 +188,9 @@ export function createLiveAuthority(options: LiveAuthorityOptions): LiveAuthorit
           break;
         case "exercise":
           if (recipient || !sameActor(subject, authority)) return false;
-          if (target.resourceType !== undefined && target.resourceId !== undefined) {
-            const { resourceType, resourceId } = target;
+          if (resource) {
             if (
+              managedResource === undefined &&
               !(await liveBoolean(signal, () =>
                 model.checkResource(
                   subjectKey,
@@ -207,24 +226,25 @@ export function createLiveAuthority(options: LiveAuthorityOptions): LiveAuthorit
         default:
           return false;
       }
+      const check: AuthorityCheck = Object.freeze({
+        purpose,
+        actor,
+        subject,
+        authority,
+        clientId,
+        audience: scope.audience,
+        target,
+        ...(recipient === undefined ? {} : { recipient }),
+        ...(initiator === undefined ? {} : { initiator }),
+      });
+      if (
+        resource &&
+        managedResource !== undefined &&
+        !(await liveBoolean(signal, () => managedResource(workspaceId, check, signal)))
+      )
+        return false;
       return (
-        constrain === undefined ||
-        liveBoolean(signal, () =>
-          constrain(
-            selected,
-            {
-              purpose,
-              actor,
-              subject,
-              authority,
-              clientId,
-              audience: scope.audience,
-              target,
-              ...(recipient === undefined ? {} : { recipient }),
-            },
-            signal,
-          ),
-        )
+        constrain === undefined || liveBoolean(signal, () => constrain(selected, check, signal))
       );
     },
   });

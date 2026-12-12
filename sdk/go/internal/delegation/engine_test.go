@@ -19,7 +19,7 @@ import (
 
 type fixtureStep struct {
 	Op, ID, Key, Actor, Recipient, Subject, ParentTask, Reference, Client, Audience string
-	Workspace, Target, ProofFrom, Purpose, Expected                                 string
+	Workspace, Target, ProofFrom, Purpose, Expected, Initiator                      string
 	Mode                                                                            Mode
 	Targets, WantLineage                                                            []string
 	ExpiresAt, Generation, Revision, Now                                            int64
@@ -160,6 +160,7 @@ func (f *fixtureLive) Check(_ context.Context, _ Scope, check AuthorityCheck) (b
 			(rule.Subject == "" || rule.Subject == check.Subject.Subject) &&
 			(rule.Actor == "" || rule.Actor == check.Actor.Subject) &&
 			(rule.Client == "" || rule.Client == check.ClientID) &&
+			(rule.Initiator == "" || (check.Initiator != nil && rule.Initiator == check.Initiator.Subject)) &&
 			(rule.Recipient == "" || (check.Recipient != nil && rule.Recipient == check.Recipient.Subject)) {
 			return rule.Allowed, nil
 		}

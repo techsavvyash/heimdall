@@ -219,6 +219,8 @@ func (e *Engine) exercise(ctx context.Context, scope Scope, evidence ExecutionEv
 		if err := e.request(ctx, scope, state.instruction, false); err != nil {
 			return err
 		}
+		initiator := state.instruction.Initiator.Actor
+		check.Initiator = &initiator
 	} else {
 		independent := check
 		independent.Purpose = "independent"

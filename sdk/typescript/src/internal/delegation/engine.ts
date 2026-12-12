@@ -502,7 +502,18 @@ export class Engine {
     } else {
       await requireAuthority(this.live, scope, { ...check, purpose: "independent" }, signal);
     }
-    await requireAuthority(this.live, scope, { ...check, purpose: "exercise" }, signal);
+    await requireAuthority(
+      this.live,
+      scope,
+      {
+        ...check,
+        purpose: "exercise",
+        ...(resolved.instruction === undefined
+          ? {}
+          : { initiator: resolved.instruction.initiator.actor }),
+      },
+      signal,
+    );
   }
 
   async #request(

@@ -63,6 +63,8 @@ type AuthorityCheck struct {
 	Subject   ActorRef
 	Authority ActorRef
 	Recipient *ActorRef
+	// Initiator identifies the verified requester of an instructed exercise.
+	Initiator *ActorRef
 	ClientID  string
 	Audience  string
 	Target    Target

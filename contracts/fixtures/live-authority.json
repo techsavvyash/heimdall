@@ -135,6 +135,160 @@
       "constrain": true,
       "allowed": false,
       "graph": ["operator:document:read"]
+    },
+    {
+      "name": "managed binding accepts an independent immutable target",
+      "purpose": "independent",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": true,
+      "graph": []
+    },
+    {
+      "name": "managed exercise evaluates the independent executor",
+      "purpose": "exercise",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": true,
+      "graph": []
+    },
+    {
+      "name": "managed delegated exercise keeps executor and root distinct",
+      "purpose": "exercise",
+      "client": "restricted",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": true,
+      "graph": [],
+      "actor": "agent"
+    },
+    {
+      "name": "managed instructed exercise carries the verified initiator",
+      "purpose": "exercise",
+      "client": "restricted",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": true,
+      "graph": [],
+      "actor": "agent",
+      "subject": "agent",
+      "initiator": "human"
+    },
+    {
+      "name": "managed delegation still checks delegation and recipient rights",
+      "purpose": "delegate",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": true,
+      "graph": ["operator:workspace:delegate_read", "agent:workspace:receive_read"]
+    },
+    {
+      "name": "managed instruction request still checks request and recipient rights",
+      "purpose": "request",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": true,
+      "graph": ["operator:workspace:request_read", "agent:workspace:receive_read"]
+    },
+    {
+      "name": "managed delegate requires the workspace right",
+      "purpose": "delegate",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 0,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": ["operator:workspace:delegate_read"],
+      "deny": "operator:workspace:delegate_read"
+    },
+    {
+      "name": "managed denial cannot fall back to legacy authority",
+      "purpose": "exercise",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "resource",
+      "allowed": false,
+      "graph": [],
+      "managedDeny": true
+    },
+    {
+      "name": "constraints can narrow managed resource decisions",
+      "purpose": "exercise",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 1,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": [],
+      "constrain": true
+    },
+    {
+      "name": "managed authority stops before a wrong workspace lookup",
+      "purpose": "exercise",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 0,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": [],
+      "workspace": "south"
+    },
+    {
+      "name": "managed authority stops before a wrong deployment lookup",
+      "purpose": "exercise",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 0,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": [],
+      "environment": "production"
+    },
+    {
+      "name": "managed instructed exercise requires same issuer",
+      "purpose": "exercise",
+      "client": "restricted",
+      "managed": true,
+      "managedCalls": 0,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": [],
+      "actor": "agent",
+      "subject": "agent",
+      "initiator": "foreign"
+    },
+    {
+      "name": "managed instructed exercise requires client mode",
+      "purpose": "exercise",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 0,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": [],
+      "initiator": "other"
+    },
+    {
+      "name": "request carries no exercise initiator",
+      "purpose": "request",
+      "client": "issuing",
+      "managed": true,
+      "managedCalls": 0,
+      "target": "incarnation",
+      "allowed": false,
+      "graph": [],
+      "initiator": "human"
     }
   ]
 }

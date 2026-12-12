@@ -31,6 +31,7 @@ type Dependencies = AuditOptions & {
   bound: Awaited<ReturnType<typeof createBoundIdentity>>;
   clientSecret: (signal: AbortSignal) => Promise<string>;
   resourceAccess: ResourceAccess | undefined;
+  managedResource?: NonNullable<Parameters<typeof createLiveAuthority>[0]["managedResource"]>;
 };
 
 function captureAgents(input: AgentOptions): AgentOptions {
@@ -136,7 +137,7 @@ export async function createAuthority(
   configuration: ReturnType<typeof captureAuthority>,
   signal: AbortSignal,
 ) {
-  const { pool, scope, bound, auth, resourceAccess } = ports;
+  const { pool, scope, bound, auth, resourceAccess, managedResource } = ports;
   const { options, registry, agentClients } = configuration;
   const store = new PostgresStore(pool);
   await checkMembershipGenerationReadiness(pool, signal);
@@ -174,12 +175,14 @@ export async function createAuthority(
       }
       return bound.activeHuman(actor.subject, workspaceId, s);
     },
-    ...(resourceAccess
-      ? {
-          resourceAccess: (workspaceId, type, id, s) =>
-            resourceAccess(Object.freeze({ workspaceId, type, id }), s),
-        }
-      : {}),
+    ...(managedResource
+      ? { managedResource }
+      : resourceAccess
+        ? {
+            resourceAccess: (workspaceId, type, id, s) =>
+              resourceAccess(Object.freeze({ workspaceId, type, id }), s),
+          }
+        : {}),
     ...(options.constrain ? { constrain: options.constrain } : {}),
   });
   const engine = new Engine(store, live, {

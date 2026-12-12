@@ -23,14 +23,15 @@ type Model interface {
 }
 
 type Options struct {
-	Scope          execution.Scope
-	DB             *sql.DB
-	Registry       *execution.Registry
-	Model          Model
-	Allows         func(context.Context, string) (bool, error)
-	Active         func(context.Context, delegation.ActorRef, string) (bool, error)
-	ResourceAccess func(context.Context, string, string, string) (bool, error)
-	Constrain      func(context.Context, delegation.Scope, delegation.AuthorityCheck) (bool, error)
+	Scope           execution.Scope
+	DB              *sql.DB
+	Registry        *execution.Registry
+	Model           Model
+	Allows          func(context.Context, string) (bool, error)
+	Active          func(context.Context, delegation.ActorRef, string) (bool, error)
+	ResourceAccess  func(context.Context, string, string, string) (bool, error)
+	ManagedResource func(context.Context, string, delegation.AuthorityCheck) (bool, error)
+	Constrain       func(context.Context, delegation.Scope, delegation.AuthorityCheck) (bool, error)
 }
 
 type Authority struct {
@@ -164,6 +165,14 @@ func (a *Authority) Check(ctx context.Context, scope delegation.Scope, check del
 		check.Recipient = &recipient
 		actors = append(actors, recipient)
 	}
+	if check.Initiator != nil {
+		initiator := *check.Initiator
+		if check.Purpose != "exercise" || check.Actor != check.Subject || initiator.Subject == check.Actor.Subject {
+			return false, nil
+		}
+		check.Initiator = &initiator
+		actors = append(actors, initiator)
+	}
 	principals := make([]string, len(actors))
 	for i, actor := range actors {
 		user, err := a.principal(actor)
@@ -181,6 +190,8 @@ func (a *Authority) Check(ctx context.Context, scope delegation.Scope, check del
 	mode := ""
 	if check.Purpose == "independent" {
 		mode = string(delegation.Independent)
+	} else if check.Initiator != nil {
+		mode = string(delegation.Instructed)
 	} else if check.Purpose == "exercise" && check.Actor != check.Subject {
 		mode = string(delegation.Delegated)
 	}
@@ -195,7 +206,7 @@ func (a *Authority) Check(ctx context.Context, scope delegation.Scope, check del
 	if allowed, err := liveRead(ctx, func() (bool, error) { return a.options.Allows(ctx, workspace) }); err != nil || !allowed {
 		return false, err
 	}
-	if resource {
+	if resource && a.options.ManagedResource == nil {
 		if a.options.ResourceAccess == nil {
 			return false, nil
 		}
@@ -207,8 +218,27 @@ func (a *Authority) Check(ctx context.Context, scope delegation.Scope, check del
 		}
 	}
 	allowed, err := a.checkGraph(ctx, workspace, check, rule, principals, resource)
-	if err != nil || !allowed || a.options.Constrain == nil {
+	if err != nil || !allowed {
 		return allowed, err
+	}
+	if resource && a.options.ManagedResource != nil {
+		// The policy adapter cannot mutate the context subsequently used by constraints.
+		selected := check
+		if check.Recipient != nil {
+			recipient := *check.Recipient
+			selected.Recipient = &recipient
+		}
+		if check.Initiator != nil {
+			initiator := *check.Initiator
+			selected.Initiator = &initiator
+		}
+		allowed, err := liveRead(ctx, func() (bool, error) { return a.options.ManagedResource(ctx, workspace, selected) })
+		if err != nil || !allowed {
+			return allowed, err
+		}
+	}
+	if a.options.Constrain == nil {
+		return true, nil
 	}
 	return liveRead(ctx, func() (bool, error) { return a.options.Constrain(ctx, scope, check) })
 }
@@ -228,6 +258,9 @@ func (a *Authority) checkGraph(ctx context.Context, workspace string, check dele
 			return false, nil
 		}
 		if resource {
+			if a.options.ManagedResource != nil {
+				return true, nil
+			}
 			return liveRead(ctx, func() (bool, error) {
 				return model.CheckResource(ctx, subject, workspace, target.ResourceType, target.ResourceID, target.Permission)
 			})
