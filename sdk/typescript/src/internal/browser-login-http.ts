@@ -1,4 +1,5 @@
 import { zitadelFederation } from "./zitadel-federation.js";
+import { browserWrite } from "./browser-storage.js";
 import {
   readEnterpriseEvidence,
   validateEnterpriseEvidence,
@@ -22,6 +23,7 @@ export async function createBrowserLoginHTTP(
   records: Pick<BrowserLoginRecords, "start" | "claim"> &
     Partial<Pick<BrowserLoginRecords, "startFederation" | "claimFederation">>,
   signal?: AbortSignal,
+  lifetime?: AbortSignal,
 ) {
   const { productId, environment, returnToKey, issuer, clientId, redirectUri } = config;
   if (
@@ -29,7 +31,7 @@ export async function createBrowserLoginHTTP(
     !scopeToken(config.audience, 128)
   )
     throw new HeimdallError("invalid_argument");
-  const oidc = await createBrowserOIDC(config, signal);
+  const oidc = await createBrowserOIDC(config, signal, lifetime);
   const callback = new URL(redirectUri);
   const secure = callback.protocol === "https:";
   const prefix = `${secure ? "__Host-" : ""}heimdall-${productId.length}-${productId}-${environment}-login-`;
@@ -93,10 +95,10 @@ export async function createBrowserLoginHTTP(
       issuer,
     }),
     refresh: oidc.refresh,
-    async start(request: Request) {
+    async start(request: Request, signal = request.signal) {
       if (request.method !== "GET" || new URL(request.url).origin !== callback.origin)
         throw new HeimdallError("invalid_argument");
-      const login = await records.start(target, request.signal);
+      const login = await browserWrite((operation) => records.start(target, operation), signal);
       return startResponse(
         login,
         oidc.authorizationURL(login.state, login.nonce, login.pkceChallenge),
@@ -109,6 +111,7 @@ export async function createBrowserLoginHTTP(
       policy: TenantSSOPolicy,
       credential: string,
       previousSessionKey?: string,
+      signal = request.signal,
     ) {
       if (
         request.method !== "GET" ||
@@ -116,24 +119,30 @@ export async function createBrowserLoginHTTP(
         !records.startFederation
       )
         throw new HeimdallError("invalid_argument");
-      const federation = zitadelFederation(issuer, credential, request.signal);
-      const login = await records.startFederation(
-        scoped(tenantId, policy),
-        async ({ state, nonce, pkceChallenge }) => {
-          const success = new URL(redirectUri);
-          success.searchParams.set("state", state);
-          success.searchParams.set("tenant", tenantId);
-          const prepared = await federation.start(
-            oidc.authorizationURL(state, nonce, pkceChallenge, policy.organizationId),
-            success.href,
-            policy,
-          );
-          return {
-            ...prepared,
-            ...(previousSessionKey === undefined ? {} : { previousSessionKey }),
-          };
-        },
-        request.signal,
+      const login = await browserWrite(
+        (operation) =>
+          records.startFederation!(
+            scoped(tenantId, policy),
+            async ({ state, nonce, pkceChallenge }) => {
+              const federation = zitadelFederation(issuer, credential, operation);
+              const success = new URL(redirectUri);
+              success.searchParams.set("state", state);
+              success.searchParams.set("tenant", tenantId);
+              const prepared = await federation.start(
+                oidc.authorizationURL(state, nonce, pkceChallenge, policy.organizationId),
+                success.href,
+                policy,
+              );
+              return {
+                ...prepared,
+                ...(previousSessionKey === undefined ? {} : { previousSessionKey }),
+              };
+            },
+            operation,
+          ),
+        signal,
+        undefined,
+        30_000,
       );
       return startResponse(login, login.authorizationUrl);
     },
@@ -144,6 +153,7 @@ export async function createBrowserLoginHTTP(
       policy: TenantSSOPolicy,
       credential: string,
       previousSessionKey?: string,
+      signal = request.signal,
     ) {
       const url = new URL(request.url);
       const state = url.searchParams.getAll("state");
@@ -167,27 +177,36 @@ export async function createBrowserLoginHTTP(
       )
         throw new HeimdallError("unauthenticated");
       const { binding, clearBindingCookie } = bindingFor(request, state[0]!);
-      const claimed = await records.claimFederation(
-        scoped(tenantId, policy),
-        state[0]!,
-        binding,
-        intents[0]!,
-        request.signal,
-        previousSessionKey,
+      const claimed = await browserWrite(
+        (operation) =>
+          records.claimFederation!(
+            scoped(tenantId, policy),
+            state[0]!,
+            binding,
+            intents[0]!,
+            operation,
+            previousSessionKey,
+          ),
+        signal,
       );
       const operation = AbortSignal.any([
-        request.signal,
+        signal,
         AbortSignal.timeout(Math.max(0, claimed.expiresAt - Date.now())),
       ]);
-      const federation = zitadelFederation(issuer, credential, operation);
-      const verified = await federation.finish({
-        intentId: intents[0]!,
-        intentToken: tokens[0]!,
-        authRequestId: claimed.authRequestId,
-        state: state[0]!,
-        redirectUri,
-        policy,
-      });
+      const verified = await browserWrite(
+        (call) =>
+          zitadelFederation(issuer, credential, call).finish({
+            intentId: intents[0]!,
+            intentToken: tokens[0]!,
+            authRequestId: claimed.authRequestId,
+            state: state[0]!,
+            redirectUri,
+            policy,
+          }),
+        operation,
+        undefined,
+        30_000,
+      );
       const productTokens = await oidc.exchange(
         verified.code,
         async () => ({ ...claimed, federation: verified.federation }),
@@ -226,8 +245,8 @@ export async function createBrowserLoginHTTP(
       };
     },
 
-    async callback(request: Request) {
-      checkCancellation(request.signal);
+    async callback(request: Request, signal = request.signal) {
+      checkCancellation(signal);
       const url = new URL(request.url);
       if (
         request.method !== "GET" ||
@@ -252,8 +271,9 @@ export async function createBrowserLoginHTTP(
       const { binding, clearBindingCookie } = bindingFor(request, state[0]!);
       const tokens = await oidc.exchange(
         code[0]!,
-        () => records.claim(target, state[0]!, binding, request.signal),
-        request.signal,
+        () =>
+          browserWrite((operation) => records.claim(target, state[0]!, binding, operation), signal),
+        signal,
       );
       return { tokens, returnToKey, clearBindingCookie };
     },

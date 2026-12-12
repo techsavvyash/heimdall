@@ -1,5 +1,6 @@
 import { Agent, request } from "node:http";
 import { Readable } from "node:stream";
+import { boundedResponse } from "./cancellation.js";
 
 // An explicit direct agent keeps the preshared key off environment proxies.
 const privateAgent = new Agent({ keepAlive: true, maxFreeSockets: 16, timeout: 5_000 });
@@ -9,7 +10,11 @@ export function openFGAHTTP(
   init: { method?: string; headers: HeadersInit; signal: AbortSignal; body?: string },
   privateHttp: boolean,
 ): Promise<Response> {
-  if (!privateHttp) return fetch(url, { ...init, redirect: "error" });
+  if (!privateHttp)
+    return boundedResponse(
+      (signal) => fetch(url, { ...init, signal, redirect: "error" }),
+      init.signal,
+    );
   return new Promise((resolve, reject) => {
     const call = request(
       url,

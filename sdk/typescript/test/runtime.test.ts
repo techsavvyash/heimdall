@@ -15,6 +15,7 @@ import {
   createPostgresStorage,
 } from "../src/postgres.js";
 import { readFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { Cause, Effect, Exit, Fiber, Option } from "effect";
 import { afterEach, expect, test, vi } from "vitest";
 import { Heimdall as HeimdallService, makeHeimdall } from "../src/effect.js";
@@ -23,6 +24,8 @@ import type { RuntimeOptions } from "../src/index.js";
 import { revokeDirectoryGrant } from "../src/index.js";
 import { encodeIdentity } from "../src/internal/identity-encoding.js";
 import { compileTenantModel } from "../src/internal/tenant-model.js";
+import { OperationRecords, type ManagedOperation } from "../src/internal/postgres/operations.js";
+import { parseIntent } from "../src/internal/operations.js";
 const read = (name: string) =>
   JSON.parse(readFileSync(new URL("../../../contracts/fixtures/" + name, import.meta.url), "utf8"));
 const base = read("configuration-v1.json");
@@ -472,6 +475,41 @@ test("a configuration defect bypasses the typed Effect recovery channel", async 
   expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBe(defect);
   expect(s.order).toEqual([]);
 });
+test.each(["Promise", "Effect"])(
+  "%s redacts domain errors from the identity port",
+  async (surface) => {
+    const s = setup();
+    const rejected = Object.assign(new HeimdallError("unavailable", "safe-reference"), {
+      message: "private connection details",
+      cause: new Error("private provider response"),
+      unsafe: "provider token",
+    });
+    s.options.storage.identity.check = async () => {
+      throw rejected;
+    };
+    const args = [JSON.stringify(s.config), JSON.stringify(s.manifest), s.options] as const;
+    const call = { signal: new AbortController().signal };
+    const observed =
+      surface === "Promise"
+        ? (await createHeimdall(...args, call)).tokens.verify(raw, call)
+        : Effect.runPromise(
+            Effect.scoped(
+              Effect.flatMap(makeHeimdall(...args), (runtime) => runtime.tokens.verify(raw)),
+            ),
+          );
+    const outcome = await observed.catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(HeimdallError);
+    expect(outcome).not.toBe(rejected);
+    expect(outcome).toMatchObject({
+      code: "unavailable",
+      message: "unavailable",
+      operationId: "safe-reference",
+    });
+    expect(outcome).not.toHaveProperty("cause");
+    expect(outcome).not.toHaveProperty("unsafe");
+    expect(s.events.map((event) => event.outcome)).toEqual(["unavailable"]);
+  },
+);
 test("interrupted Effect startup cancels dispatched readiness without advancing", async () => {
   const s = setup();
   const started = Promise.withResolvers<AbortSignal>();
@@ -583,81 +621,315 @@ test("closing an Effect client waits for detached work and aborts SDK-owned JWKS
     code: "cancelled",
   });
 });
-test("Effect browser authentication propagates a dispatched session write's unknown outcome", async () => {
-  const s = setup();
-  const writeStarted = Promise.withResolvers<AbortSignal>();
-  const expiresAt = token.now + 10000;
-  const value = Buffer.from(
-    JSON.stringify({
-      schemaVersion: 1,
-      productId: "ledger",
-      environment: "production",
-      issuer: token.issuer,
-      subject: token.subject,
-      policyVersion: s.options.policyVersion,
-      createdAt: token.now,
-      lastActivityAt: token.now,
-      absoluteExpiresAt: expiresAt + 10000,
-      idleExpiresAt: expiresAt,
-      accessTokenExpiresAt: expiresAt,
-      identityValidatedAt: token.now,
-      state: "active",
-      accessToken: raw,
-    }),
-  );
-  const touch = vi.fn<
-    NonNullable<RuntimeOptions["storage"]["browser"]>["sessions"]["compareAndSwapSession"]
-  >((_key, _revision, _value, _expires, signal) => {
-    writeStarted.resolve(signal!);
-    return new Promise((_resolve, reject) => {
-      signal!.addEventListener(
-        "abort",
-        () => reject(new HeimdallError("outcome_unknown", "session-touch")),
-        { once: true },
-      );
+test.each(["read", "write"] as const)(
+  "Effect browser cancellation releases a stalled session %s",
+  async (stage) => {
+    const s = setup();
+    const dispatched = Promise.withResolvers<AbortSignal>();
+    const stalled = Promise.withResolvers<null>();
+    const expiresAt = token.now + 10000;
+    const value = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        productId: "ledger",
+        environment: "production",
+        issuer: token.issuer,
+        subject: token.subject,
+        policyVersion: s.options.policyVersion,
+        createdAt: token.now,
+        lastActivityAt: token.now,
+        absoluteExpiresAt: expiresAt + 10000,
+        idleExpiresAt: expiresAt,
+        accessTokenExpiresAt: expiresAt,
+        identityValidatedAt: token.now,
+        state: "active",
+        accessToken: raw,
+      }),
+    );
+    const touch = vi.fn<
+      NonNullable<RuntimeOptions["storage"]["browser"]>["sessions"]["compareAndSwapSession"]
+    >((_key, _revision, _value, _expires, signal) => {
+      dispatched.resolve(signal!);
+      return stalled.promise;
     });
-  });
+    const unexpected = async () => {
+      throw new Error("unexpected session storage operation");
+    };
+    s.options.storage.browser = {
+      login: { start: unexpected, claim: unexpected },
+      sessions: {
+        getSession: async (_key, signal) => {
+          if (stage === "write") return { revision: "1", expiresAt, value };
+          dispatched.resolve(signal!);
+          return stalled.promise;
+        },
+        createSession: unexpected,
+        compareAndSwapSession: touch,
+        deleteSession: unexpected,
+      },
+    };
+    const program = Effect.scoped(
+      Effect.gen(function* () {
+        const auth = yield* makeHeimdall(
+          JSON.stringify(s.config),
+          JSON.stringify(s.manifest),
+          s.options,
+        );
+        const browser = yield* auth.createSessions({
+          callbackUrl: s.manifest.clients.web.redirectUris[0],
+          zitadelAPIAudience: "zitadel",
+          returnTo: "/",
+        });
+        const request = new Request("https://ledger.example.com", {
+          headers: {
+            cookie:
+              "__Host-heimdall-6-ledger-production-session=" +
+              Buffer.alloc(32).toString("base64url"),
+          },
+        });
+        return yield* browser.authenticate(request);
+      }),
+    );
+    const work = Effect.runFork(program);
+    const signal = await dispatched.promise;
+    const interrupted = Effect.runPromise(Fiber.interrupt(work));
+    const finished = await Promise.race([interrupted.then(() => true), setTimeout(1000, false)]);
+    stalled.resolve(null);
+    await interrupted;
+    expect(finished).toBe(true);
+    expect(signal.aborted).toBe(true);
+    expect(touch).toHaveBeenCalledTimes(stage === "write" ? 1 : 0);
+    const exit = work.pollUnsafe()!;
+    expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
+    const error = Exit.isFailure(exit)
+      ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+      : undefined;
+    expect(error?.code).toBe(stage === "write" ? "outcome_unknown" : undefined);
+    expect(error?.operationId ?? "").toMatch(stage === "write" ? /^[a-f0-9-]{36}$/ : /^$/);
+  },
+);
+test("Effect session routes honor the HTTP request signal and remain reusable", async () => {
+  const s = setup();
+  const issued = {
+    state: "a".repeat(43),
+    nonce: "b".repeat(43),
+    pkceChallenge: "c".repeat(43),
+    browserBinding: "d".repeat(43),
+    expiresAt: token.now + 1000,
+  };
   const unexpected = async () => {
     throw new Error("unexpected session storage operation");
   };
+  const loginStart = vi.fn<NonNullable<RuntimeOptions["storage"]["browser"]>["login"]["start"]>(
+    async () => issued,
+  );
   s.options.storage.browser = {
-    login: { start: unexpected, claim: unexpected },
+    login: { start: loginStart, claim: unexpected },
     sessions: {
-      getSession: async () => ({ revision: "1", expiresAt, value }),
+      getSession: unexpected,
       createSession: unexpected,
-      compareAndSwapSession: touch,
+      compareAndSwapSession: unexpected,
       deleteSession: unexpected,
     },
   };
-  const program = Effect.scoped(
-    Effect.gen(function* () {
-      const auth = yield* makeHeimdall(
-        JSON.stringify(s.config),
-        JSON.stringify(s.manifest),
-        s.options,
-      );
-      const browser = yield* auth.createSessions({
-        callbackUrl: s.manifest.clients.web.redirectUris[0],
-        zitadelAPIAudience: "zitadel",
-        returnTo: "/",
-      });
-      const request = new Request("https://ledger.example.com", {
-        headers: {
-          cookie:
-            "__Host-heimdall-6-ledger-production-session=" + Buffer.alloc(32).toString("base64url"),
-        },
-      });
-      return yield* browser.authenticate(request);
-    }),
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const auth = yield* makeHeimdall(
+          JSON.stringify(s.config),
+          JSON.stringify(s.manifest),
+          s.options,
+        );
+        const callbackUrl = s.manifest.clients.web.redirectUris[0];
+        const browser = yield* auth.createSessions({
+          callbackUrl,
+          zitadelAPIAudience: "zitadel",
+          returnTo: "/",
+        });
+        const start = browser.start(new Request(callbackUrl));
+        expect(loginStart).toHaveBeenCalledTimes(0);
+        expect((yield* start).status).toBe(303);
+        expect((yield* start).status).toBe(303);
+        const request = new Request(callbackUrl, { signal: AbortSignal.abort() });
+        const cancelled = yield* Effect.flip(browser.start(request));
+        expect(cancelled.code).toBe("cancelled");
+        expect(loginStart).toHaveBeenCalledTimes(2);
+        const malformed = yield* Effect.flip(browser.callback(new Request(callbackUrl)));
+        expect(malformed.code).toBe("unauthenticated");
+        const inactive = yield* Effect.flip(
+          browser.startFederation(new Request(callbackUrl), "acme"),
+        );
+        expect(inactive.code).toBe("unavailable");
+        const signedOut = yield* browser.logout(
+          new Request(callbackUrl, {
+            method: "POST",
+            headers: { origin: new URL(callbackUrl).origin },
+          }),
+        );
+        expect(signedOut.status).toBe(204);
+      }),
+    ),
   );
-  const work = Effect.runFork(program);
-  const signal = await writeStarted.promise;
-  await Effect.runPromise(Fiber.interrupt(work));
-  expect(signal.aborted).toBe(true);
-  expect(touch).toHaveBeenCalledTimes(1);
-  const exit = work.pollUnsafe()!;
-  const error = Exit.isFailure(exit) && Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-  expect(error).toMatchObject({ code: "outcome_unknown", operationId: "session-touch" });
+});
+test("Effect resource discovery remains scoped and refuses unavailable managed capabilities", async () => {
+  const s = setup("resource", "production", false);
+  s.options.resourceAccess = async (ref) => ref.workspaceId === "acme";
+  const signature = { activeKeyId: "first", keys: { first: new Uint8Array(32) } };
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const auth = yield* makeHeimdall(
+          JSON.stringify(s.config),
+          JSON.stringify(s.manifest),
+          s.options,
+        );
+        expect(auth.onboarding).toBeUndefined();
+        expect(auth.reconcile).toBeUndefined();
+        expect(auth.operationMetrics).toBeUndefined();
+        expect(auth.exportManagedPage).toBeUndefined();
+        expect(auth.exportManagedInventory).toBeUndefined();
+        const actor = yield* auth.tokens.verify(raw);
+        const workspaces = yield* auth.createWorkspaceDiscovery({
+          ...signature,
+          source: {
+            scan: async () => ({
+              items: [{ workspace: { id: "acme", name: "Acme" }, position: "1" }],
+              exhausted: true,
+            }),
+          },
+        });
+        expect(yield* workspaces.list(actor)).toEqual({
+          items: [{ id: "acme", name: "Acme" }],
+          nextCursor: null,
+        });
+        const tenant = yield* auth.tenant("acme");
+        expect(tenant.memberships).toBeUndefined();
+        expect(tenant.suspend).toBeUndefined();
+        expect(tenant.resume).toBeUndefined();
+        expect(tenant.retire).toBeUndefined();
+        const invoices = yield* tenant.createResourceDiscovery("invoice", "approve", {
+          ...signature,
+          queryKey: "active",
+          source: {
+            scan: async () => ({
+              items: [{ resource: { id: "invoice-42", name: "Invoice 42" }, position: "1" }],
+              exhausted: true,
+            }),
+          },
+        });
+        expect(yield* invoices.list(actor, { limit: 2 })).toEqual({
+          items: [{ id: "invoice-42", name: "Invoice 42" }],
+          nextCursor: null,
+        });
+      }),
+    ),
+  );
+});
+test("Effect interruption preserves a dispatched managed operation and reconciliation skips replay", async () => {
+  const s = setup();
+  const pool = new Pool();
+  const dispatched = Promise.withResolvers<AbortSignal>();
+  const stalled = Promise.withResolvers<Response>();
+  const originalFetch = globalThis.fetch;
+  const provider = vi.fn<typeof fetch>((input, init) => {
+    if (!String(input).endsWith("/write")) return originalFetch(input, init);
+    dispatched.resolve(init!.signal!);
+    return stalled.promise;
+  });
+  vi.stubGlobal("fetch", provider);
+  let record: ManagedOperation | undefined;
+  const transitions: string[] = [];
+  s.options.authorizeWorkspaceCreation = async () => true;
+  s.options.storage.managed = {
+    allows: async () => true,
+    source: () => ({ scan: async () => ({ items: [], exhausted: true }) }),
+    workspace: async () => null,
+    operations(binding) {
+      const records = new OperationRecords(pool, binding, []);
+      vi.spyOn(records, "findIntent").mockResolvedValue(null);
+      vi.spyOn(records, "create").mockImplementation(async (intent, _key, allocation) => {
+        record = {
+          schemaVersion: 1,
+          ...allocation,
+          intent: parseIntent(intent),
+          fingerprint: "a".repeat(64),
+          keyDigest: "b".repeat(64),
+          state: "pending",
+          dispatchCount: 0,
+          generation: 1,
+          nextAttemptAt: token.now,
+          updatedAt: token.now,
+          createdAt: token.now,
+        };
+        return record;
+      });
+      vi.spyOn(records, "advance").mockImplementation(
+        async (_id, _actor, _generation, transition) => {
+          transitions.push(transition);
+          record = { ...record!, state: "dispatching", generation: 2, dispatchCount: 1 };
+          return record;
+        },
+      );
+      vi.spyOn(records, "scan").mockImplementation(async () => ({
+        items: [record!],
+        nextOperationId: null,
+      }));
+      vi.spyOn(records, "operationMetrics").mockResolvedValue({
+        blocked: 1,
+        attempts: 1,
+        queueAgeMs: 0,
+      });
+      return records;
+    },
+  };
+  const make = makeHeimdall(JSON.stringify(s.config), JSON.stringify(s.manifest), s.options);
+  try {
+    const work = Effect.runFork(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const auth = yield* make;
+          const actor = yield* auth.tokens.verify(raw);
+          const tenant = yield* auth.tenant("acme");
+          expect(typeof tenant.memberships?.transferOwnership).toBe("function");
+          expect(typeof tenant.suspend).toBe("function");
+          return yield* auth.onboarding!.create(actor, {
+            name: "Acme",
+            idempotencyKey: "managed-create",
+          });
+        }),
+      ),
+    );
+    const signal = await dispatched.promise;
+    const interrupted = Effect.runPromise(Fiber.interrupt(work));
+    const finished = await Promise.race([interrupted.then(() => true), setTimeout(1000, false)]);
+    stalled.resolve(Response.json({}));
+    await interrupted;
+    expect(finished).toBe(true);
+    expect(signal.aborted).toBe(true);
+    expect(transitions).toEqual(["dispatch"]);
+    const exit = work.pollUnsafe()!;
+    const error = Exit.isFailure(exit) && Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+    expect(error).toMatchObject({ code: "outcome_unknown", operationId: record!.operationId });
+    const observed = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const auth = yield* make;
+          return [yield* auth.reconcile!(), yield* auth.operationMetrics!()] as const;
+        }),
+      ),
+    );
+    expect(observed[0]).toMatchObject({
+      attempted: 0,
+      blocked: 1,
+      operations: [
+        { operationId: record!.operationId, disposition: "blocked", reason: "recovery_required" },
+      ],
+    });
+    expect(observed[1]).toEqual({ blocked: 1, attempts: 1, queueAgeMs: 0 });
+    expect(provider.mock.calls.filter(([url]) => String(url).endsWith("/write"))).toHaveLength(1);
+  } finally {
+    await pool.end();
+  }
 });
 test("public bearer verification requires audit and preserves captured ports", async () => {
   const s = setup();

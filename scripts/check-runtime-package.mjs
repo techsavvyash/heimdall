@@ -132,7 +132,7 @@ try {
     join(consumer, "consumer.ts"),
     `import { Effect, type Scope } from 'effect';
 import { Heimdall, HeimdallError, makeHeimdall, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
-import { type Principal as PromisePrincipal, type RuntimeOptions } from '@techsavvyash/heimdall-sdk';
+import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus } from '@techsavvyash/heimdall-sdk';
 declare const config: string, manifest: string, options: RuntimeOptions;
 declare const promisePrincipal: PromisePrincipal;
 declare const otherBrand: unique symbol;
@@ -146,6 +146,13 @@ const program = Effect.gen(function* () {
   const tenant = yield* service.tenant('acme');
   yield* tenant.can(checked, 'invoice.approve');
   yield* tenant.require(promisePrincipal, 'invoice.approve');
+  const transfer: Effect.Effect<MembershipStatus, HeimdallError> | undefined =
+    tenant.memberships?.transferOwnership(checked, { target: { issuer: 'https://identity.example.test', subject: 'next-owner' }, idempotencyKey: 'transfer-1' });
+  const browser = yield* service.createSessions({ callbackUrl: 'https://app.example.test/auth/callback', zitadelAPIAudience: 'zitadel', returnTo: '/' });
+  const redirect: Effect.Effect<Response, HeimdallError> = browser.start(new Request('https://app.example.test'));
+  const exportPage: Effect.Effect<string, HeimdallError> | undefined =
+    service.exportManagedPage?.('verified-operator-bearer', { kind: 'workspaces', workspaceId: null, limit: 10, after: null, operationId: 'export-1' });
+  void transfer; void redirect; void exportPage;
   // @ts-expect-error A different principal's provenance is incompatible.
   yield* tenant.can(incompatible, 'invoice.approve');
   // @ts-expect-error Unverified fields cannot stand in for SDK provenance.
@@ -241,8 +248,10 @@ const options = {
 const layer = Heimdall.layer(JSON.stringify(config), JSON.stringify(base.manifest), options);
 const program = Effect.gen(function* () {
   const runtime = yield* Heimdall;
+  assert.equal(runtime.onboarding, undefined);
   const principal = yield* runtime.tokens.verify(token.vectors.find(({ name }) => name === 'valid').token);
   const workspace = yield* runtime.tenant('acme');
+  assert.equal(workspace.memberships, undefined);
   yield* workspace.require(principal, 'invoice.approve');
   return principal.subject;
 }).pipe(Effect.provide(layer));

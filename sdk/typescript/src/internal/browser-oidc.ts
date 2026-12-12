@@ -1,4 +1,5 @@
 import { validateEndpoint } from "./endpoints.js";
+import { boundedResponse } from "./cancellation.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
 import { discoverOIDC } from "./oidc-discovery.js";
 import { TokenVerifier, type FederatedSessionBinding } from "./token-verifier.js";
@@ -20,7 +21,11 @@ const visible = (value: unknown, max: number): value is string =>
   !/[^\x21-\x7e]/.test(value);
 const formEncode = (value: string) => new URLSearchParams([["v", value]]).toString().slice(2);
 
-export async function createBrowserOIDC(config: Config, signal?: AbortSignal) {
+export async function createBrowserOIDC(
+  config: Config,
+  signal?: AbortSignal,
+  lifetime?: AbortSignal,
+) {
   const { issuer, profile, clientId, clientSecret, redirectUri, audience, zitadelAPIAudience } =
     config;
   validateEndpoint(redirectUri, profile);
@@ -31,7 +36,11 @@ export async function createBrowserOIDC(config: Config, signal?: AbortSignal) {
   )
     throw new HeimdallError("invalid_argument");
   const metadata = await discoverOIDC(issuer, profile, signal);
-  const verifier = new TokenVerifier({ issuer, profile, audience, jwksUri: metadata.jwks_uri });
+  const verifier = new TokenVerifier(
+    { issuer, profile, audience, jwksUri: metadata.jwks_uri },
+    Date.now,
+    lifetime,
+  );
   const authorization =
     "Basic " +
     Buffer.from(formEncode(clientId) + ":" + formEncode(clientSecret)).toString("base64");
@@ -42,13 +51,17 @@ export async function createBrowserOIDC(config: Config, signal?: AbortSignal) {
     let response: Response;
     let raw: string;
     try {
-      response = await fetch(metadata.token_endpoint, {
-        method: "POST",
-        headers: { authorization, accept: "application/json" },
-        redirect: "error",
-        body,
+      response = await boundedResponse(
+        (signal) =>
+          fetch(metadata.token_endpoint, {
+            method: "POST",
+            headers: { authorization, accept: "application/json" },
+            redirect: "error",
+            body,
+            signal,
+          }),
         signal,
-      });
+      );
       if (![200, 400].includes(response.status) || !response.body) {
         await response.body?.cancel();
         throw new Error();

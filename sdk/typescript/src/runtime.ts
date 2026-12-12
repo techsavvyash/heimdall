@@ -799,6 +799,7 @@ export function initializeRuntime(
                 },
                 browser.login,
                 s,
+                lifetime,
               ),
             operation,
           ),
@@ -814,6 +815,7 @@ export function initializeRuntime(
           ),
         );
         return {
+          routes,
           promise: Object.freeze({
             ...routes,
             authenticate: async (request: Request) =>

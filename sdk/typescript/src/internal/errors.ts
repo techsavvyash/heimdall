@@ -36,6 +36,14 @@ export class HeimdallError extends Error {
   }
 }
 
+export function redactError(error: HeimdallError): HeimdallError {
+  const id = error.operationId;
+  return new HeimdallError(
+    error.code,
+    typeof id === "string" && /^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(id) ? id : undefined,
+  );
+}
+
 // Call only for a transport failure: a definitive service rejection has its own
 // error mapping. Caller cancellation cannot prove a dispatched mutation stopped.
 export function transportFailure(
