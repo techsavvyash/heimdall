@@ -16,6 +16,8 @@ Heimdall adds authentication and workspace authorization to a product backend th
 | How access survives failures and migrations | [Graph and storage](review/contracts/state) and [acceptance scenarios](review/delivery/scenarios) |
 | How to integrate and test sign-in | [Candidate guide](guides/v06-identity) and [identity evidence](evidence/v06-identity) |
 | How to connect an agent and restrict its tasks | [Agent integration](guides/v06-agents), [delegation](guides/v06-delegation) and [test evidence](evidence/v06-authority) |
+| How to define and enforce workspace access | [Decisions](guides/v06-decisions), [roles](guides/v06-roles) and [resources](guides/v06-resources) |
+| How to authorize the last step before an external call | [Outbound guard](guides/v06-outbound) and [test evidence](evidence/v06-policy) |
 | Current implementation and release gates | [Delivery plan](review/delivery/plan) |
 
 ## Use the released SDKs
