@@ -4,6 +4,8 @@ import { expect, test } from "vitest";
 import {
   retentionChecksums,
   retentionSQL,
+  legacyRetentionSQL,
+  boundRetentionSQL,
   checkRetentionReadiness,
   checkManagedRetentionReadiness,
   checkAuditReadiness,
@@ -42,7 +44,20 @@ test("retention protocol binds catalog, Go query and cancellation", async () => 
     `(${goString("retentionV4ProtocolSQL")} OR ${v5})`,
   );
   const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
-  expect(normalize(composed)).toBe(normalize(retentionSQL));
+  expect(normalize(composed)).toBe(normalize(legacyRetentionSQL));
+  const v6Pin = JSON.parse(readFileSync(new URL("persistence/v06/catalog.json", root), "utf8"))
+    .migrations[0].checksum;
+  const v6 = goString("retentionV6ProtocolSQL")
+    .replace("` + holdReleaseMigrationChecksum + `", catalog.session[4].checksum)
+    .replace("` + v06FoundationChecksum + `", v6Pin);
+  const select = (rule: string) =>
+    normalize(goString("retentionV4ReadinessSQL").replace("` + retentionV4ProtocolSQL + `", rule));
+  expect(select(`((${goString("retentionV4ProtocolSQL")} OR ${v5}) OR ${v6})`)).toBe(
+    normalize(retentionSQL),
+  );
+  expect(select(`(${v6} AND heimdall_v06.ready('${v6Pin}',6,6))`)).toBe(
+    normalize(boundRetentionSQL),
+  );
   const pool = new Pool();
   try {
     for (const check of [checkRetentionReadiness, checkManagedRetentionReadiness])

@@ -85,6 +85,13 @@ export class RecordCipher {
   constructor(activeKeyId: string, keys: Readonly<Record<string, Uint8Array>>) {
     this.ring = new KeyRing(activeKeyId, keys);
   }
+  signInKey(productId: string, environment: string) {
+    if (!token(productId, 64) || !token(environment, 64))
+      throw new HeimdallError("invalid_argument");
+    return createHmac("sha256", this.ring.get(this.ring.active)!)
+      .update(["heimdall.sign-in.v1", productId, environment].join("|"), "ascii")
+      .digest();
+  }
   activeFingerprint(): string {
     return recordKeyFingerprint(this.ring.get(this.ring.active)!);
   }

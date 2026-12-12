@@ -1,3 +1,4 @@
+import type { BoundSessionStore } from "./internal/postgres/bound-storage.js";
 import type { ManagedExport } from "./internal/postgres/export.js";
 import type {
   MaintenanceContext,
@@ -47,6 +48,7 @@ export type IdentityGate = AuthenticationArguments[2];
 export type AuditAppend = AuthenticationArguments[3];
 export type AuditReceipt = Awaited<ReturnType<AuditAppend>>;
 export type RuntimeStorage = {
+  boundSessions?: BoundSessionStore;
   productId: string;
   environment: string;
   /** Read-only readiness: validate durable stores and their configured scope. Never migrate here. */
@@ -242,6 +244,8 @@ function configureRuntime(
       (!Number.isSafeInteger(options.identityFreshnessMs) ||
         options.identityFreshnessMs < 0 ||
         options.identityFreshnessMs > 60000)) ||
+    // A bound store must never construct a legacy reader.
+    storage?.boundSessions !== undefined ||
     storage?.productId !== config.productId ||
     storage?.environment !== config.environment ||
     typeof storage?.ready !== "function" ||

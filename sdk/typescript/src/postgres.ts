@@ -1,3 +1,4 @@
+import { BoundSessionStore, type BoundSessionKeys } from "./internal/postgres/bound-storage.js";
 import { ManagedExport } from "./internal/postgres/export.js";
 import { RecordMaintenance } from "./internal/postgres/maintenance.js";
 import { OperationRecords } from "./internal/postgres/operations.js";
@@ -39,6 +40,8 @@ export type PostgresStorageOptions = {
   environment: string;
   /** Explicit initial routing. An empty list stores events without delivery rows. */
   auditSinks: readonly string[];
+  /** Opt in to the backend-bound protocol after draining all legacy readers. */
+  boundSessions?: BoundSessionKeys;
   sessions?: {
     keyUsagePool: Pool;
     activeKeyId: string;
@@ -50,7 +53,16 @@ export type PostgresStorageOptions = {
 export function createPostgresStorage(pool: Pool, options: PostgresStorageOptions): RuntimeStorage {
   const productId = options?.productId;
   const environment = options?.environment;
-  const identities = IdentityRecords.forRetainedRuntime(pool, productId, environment);
+  const bound = options?.boundSessions;
+  if (bound !== undefined && (!bound || options.sessions !== undefined))
+    throw new HeimdallError("invalid_argument");
+  const boundSessions = bound && new BoundSessionStore(pool, bound);
+  const identities = IdentityRecords.forRetainedRuntime(
+    pool,
+    productId,
+    environment,
+    !!boundSessions,
+  );
   const audit = PostgresAudit.forRetainedRuntime(
     pool,
     productId,
@@ -79,10 +91,12 @@ export function createPostgresStorage(pool: Pool, options: PostgresStorageOption
     productId,
     environment,
     ready: async (signal: AbortSignal) => {
+      if (boundSessions) return boundSessions.ready(signal);
       await checkRetentionReadiness(pool, signal);
       if (keyPool) await checkKeyUsageReadiness(keyPool, signal);
     },
     ...(browser ? { browser } : {}),
+    ...(boundSessions ? { boundSessions } : {}),
     identity: Object.freeze(identities),
     appendAudit: audit.append,
   });

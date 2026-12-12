@@ -4,14 +4,22 @@ import { encodeIdentity } from "../identity-encoding.js";
 import type { IdentityVerifier } from "../identity-verifier.js";
 import { parseIdentityContext } from "../identity-context.js";
 import { HeimdallError, checkCancellation } from "../errors.js";
-import { retentionSQL, retentionArgs, lockRetentionAdmission } from "./readiness.js";
+import {
+  boundRetentionSQL,
+  legacyRetentionSQL,
+  retentionArgs,
+  lockRetentionAdmission,
+} from "./readiness.js";
 import { query, transaction } from "./query.js";
 
 // Identity denial and exact-session invalidation never decrypt session payloads.
 export class IdentityRecords {
   private retainedRuntime = false;
-  static forRetainedRuntime(pool: Pool, productId: string, environment: string) {
-    return this.retainedRecords(pool, productId, environment).identityGate(productId, environment);
+  private bound = false;
+  static forRetainedRuntime(pool: Pool, productId: string, environment: string, bound = false) {
+    const records = this.retainedRecords(pool, productId, environment);
+    records.bound = bound;
+    return records.identityGate(productId, environment);
   }
 
   static retainedRecords(pool: Pool, productId: string, environment: string) {
@@ -116,7 +124,7 @@ export class IdentityRecords {
     const rows = await query<{ denied: boolean; ready?: boolean }>(
       this.pool,
       this.retainedRuntime
-        ? `SELECT readiness.ready, EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$7 AND environment=$8 AND identity_hash=$9) AS denied FROM (${retentionSQL}) readiness`
+        ? `SELECT readiness.ready, EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$7 AND environment=$8 AND identity_hash=$9) AS denied FROM (${this.bound ? boundRetentionSQL : legacyRetentionSQL}) readiness`
         : "SELECT EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$1 AND environment=$2 AND identity_hash=$3) AS denied",
       [...(this.retainedRuntime ? retentionArgs : []), this.productId, this.environment, identity],
       false,

@@ -74,6 +74,17 @@ func NewRecordCipher(active string, keys map[string][]byte) (*RecordCipher, erro
 	}
 	return &RecordCipher{ring: r}, nil
 }
+
+// SignInKey isolates the short-lived flow envelope from encrypted session records.
+func (r *RecordCipher) SignInKey(product, environment string) ([]byte, error) {
+	if r == nil || !validToken(product, 64) || !validToken(environment, 64) {
+		return nil, ErrInvalidArgument
+	}
+	mac := hmac.New(sha256.New, r.ring.keys[r.ring.active])
+	mac.Write([]byte(strings.Join([]string{"heimdall.sign-in.v1", product, environment}, "|")))
+	return mac.Sum(nil), nil
+}
+
 func (r *RecordCipher) ActiveFingerprint() string {
 	fingerprint, _ := RecordKeyFingerprint(r.ring.keys[r.ring.active])
 	return fingerprint

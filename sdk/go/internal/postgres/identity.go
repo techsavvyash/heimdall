@@ -18,6 +18,7 @@ import (
 // IdentityRecords persists denial and exact-session invalidation without encryption keys.
 type IdentityRecords struct {
 	retainedRuntime      bool
+	bound                bool
 	db                   *sql.DB
 	product, environment string
 	now                  func() int64
@@ -42,6 +43,18 @@ func NewRetainedRuntimeIdentityRecords(db *sql.DB, product, environment string) 
 	r.retainedRuntime = true
 	return r, nil
 }
+
+// NewBoundIdentityRecords refuses older readers even if the connection was
+// established before cutover or a database was restored underneath it.
+func NewBoundIdentityRecords(db *sql.DB, product, environment string) (*IdentityRecords, error) {
+	records, err := NewRetainedRuntimeIdentityRecords(db, product, environment)
+	if err != nil {
+		return nil, err
+	}
+	records.bound = true
+	return records, nil
+}
+
 func sessionKeyHash(key string) ([]byte, error) {
 	if !valid(key, 128) {
 		return nil, contract.ErrInvalidArgument
@@ -184,7 +197,11 @@ func (s *IdentityRecords) IsIdentityDenied(ctx context.Context, issuer, subject 
 	if s.retainedRuntime {
 		var ready bool
 		args := append(retentionReadinessArgs(), s.product, s.environment, identity)
-		err = s.db.QueryRowContext(ctx, "SELECT readiness.ready, EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$7 AND environment=$8 AND identity_hash=$9) FROM ("+retentionReadinessSQL+") readiness", args...).Scan(&ready, &denied)
+		protocol := legacyRetentionReadinessSQL
+		if s.bound {
+			protocol = boundRetentionReadinessSQL
+		}
+		err = s.db.QueryRowContext(ctx, "SELECT readiness.ready, EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$7 AND environment=$8 AND identity_hash=$9) FROM ("+protocol+") readiness", args...).Scan(&ready, &denied)
 		if err == nil && !ready {
 			return false, contract.ErrUnavailable
 		}

@@ -41,11 +41,12 @@ var (
 type RuntimeStorage struct {
 	ProductID, Environment string
 	// Ready validates durable store readiness and scope, without migrations.
-	Ready       func(context.Context) error
-	Identity    IdentityGate
-	AppendAudit func(context.Context, map[string]any) (AuditReceipt, error)
-	Browser     *BrowserStorage
-	Managed     *ManagedStorage
+	Ready         func(context.Context) error
+	Identity      IdentityGate
+	AppendAudit   func(context.Context, map[string]any) (AuditReceipt, error)
+	Browser       *BrowserStorage
+	BoundSessions *postgres.BoundSessionStore
+	Managed       *ManagedStorage
 }
 type Credentials struct {
 	ClientSecret, OpenFGAKey func(context.Context) (string, error)
@@ -157,6 +158,10 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	}
 	cfg := deployment.Config()
 	storage := options.Storage
+	// A bound store must never construct a legacy reader.
+	if storage.BoundSessions != nil {
+		return nil, ErrInvalidArgument
+	}
 	freshness := int64(60000)
 	if options.IdentityFreshnessMs != nil {
 		freshness = *options.IdentityFreshnessMs
