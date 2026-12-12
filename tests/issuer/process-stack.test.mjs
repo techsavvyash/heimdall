@@ -5,16 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { issuerEnvironment, issuerImages } from "./lifecycle.mjs";
+import { issuerEnvironment } from "./lifecycle.mjs";
 import { withProcessIssuer } from "./process-stack.mjs";
 
-test("the single-container build uses the repository's PostgreSQL and ZITADEL pins", async () => {
-  const dockerfile = await readFile(new URL("Dockerfile", import.meta.url), "utf8");
+test("the single-container build uses the repository's service pins", async () => {
+  const [dockerfile, versions] = await Promise.all([
+    readFile(new URL("Dockerfile", import.meta.url), "utf8"),
+    readFile(new URL("../../deploy/verification/versions.json", import.meta.url), "utf8").then(
+      JSON.parse,
+    ),
+  ]);
   for (const [service, stage] of [
     ["postgres", "database"],
     ["zitadel", "issuer"],
+    ["openfga", "openfga"],
   ]) {
-    assert(dockerfile.split("\n").includes(`FROM ${issuerImages[service]} AS ${stage}`));
+    assert(dockerfile.split("\n").includes(`FROM ${versions[service].image} AS ${stage}`));
   }
 });
 
@@ -50,7 +56,7 @@ test("a canceled run never enters its callback", async () => {
   );
 });
 
-test("qualification runs both private probes in order and stops on failure", async (t) => {
+test("qualification runs all three private probes in order and stops on failure", async (t) => {
   const dockerfile = await readFile(new URL("Dockerfile", import.meta.url), "utf8");
   const entry = dockerfile.split("COPY <<'NODE' /app/qualification.mjs\n")[1]?.split("\nNODE\n")[0];
   assert(entry, "Expected an embedded qualification entrypoint");
@@ -61,8 +67,10 @@ test("qualification runs both private probes in order and stops on failure", asy
   await writeFile(entryPath, entry);
   await mkdir(join(dir, "tests", "issuer"), { recursive: true });
   await mkdir(join(dir, "tests", "bindings"), { recursive: true });
+  await mkdir(join(dir, "tests", "identity"), { recursive: true });
   const issuer = join(dir, "tests", "issuer", "probe.mjs");
   const binding = join(dir, "tests", "bindings", "probe.mjs");
+  const identity = join(dir, "tests", "identity", "probe.mjs");
   const check = `
     import assert from "node:assert/strict";
     assert.deepEqual(process.argv.slice(2), ["--process"]);
@@ -71,15 +79,32 @@ test("qualification runs both private probes in order and stops on failure", asy
   `;
   await writeFile(issuer, check + 'console.log("issuer");');
   await writeFile(binding, check + 'console.log("binding");');
+  const identityCheck =
+    check +
+    `
+    assert.equal(process.env.HEIMDALL_TEST_IDENTITY_MIGRATE, "/app/heimdall-migrate");
+  `;
+  const proof = JSON.stringify({
+    identityProof: {
+      pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
+      profiles: ["browser", "native", "cli"],
+      checks: 40,
+    },
+  });
+  const printProof = `console.log(${JSON.stringify(proof)});`;
+  await writeFile(identity, identityCheck + printProof);
   const execute = () =>
     promisify(execFile)(process.execPath, [entryPath], {
       cwd: dir,
-      env: { HEIMDALL_BINDING_DATABASE_URL: "fixture-canary" },
+      env: {
+        HEIMDALL_BINDING_DATABASE_URL: "fixture-canary",
+        HEIMDALL_TEST_IDENTITY_MIGRATE: "fixture-canary",
+      },
       timeout: 5000,
     });
 
   const result = await execute();
-  assert.equal(result.stdout, "issuer\nbinding\n");
+  assert.equal(result.stdout, `issuer\nbinding\n${proof}\n`);
   assert.equal(result.stderr, "");
 
   await writeFile(issuer, check + 'console.log("issuer"); process.exitCode = 1;');
@@ -103,4 +128,47 @@ test("qualification runs both private probes in order and stops on failure", asy
     assert.equal(failure.stderr, "Binding qualification failed ts issue result category\n");
     return true;
   });
+
+  await writeFile(binding, check + 'console.log("binding");');
+  const genericFailure = "The public identity qualification did not complete successfully.";
+  for (const [name, script, diagnostic] of [
+    ["missing proof", 'console.log("private diagnostic");', genericFailure],
+    ["extra output", printProof + 'console.log("private diagnostic");', genericFailure],
+    [
+      "insufficient checks",
+      `console.log(${JSON.stringify(proof.replace('"checks":40', '"checks":39'))});`,
+      genericFailure,
+    ],
+    [
+      "incomplete pairs",
+      `console.log(${JSON.stringify(proof.replace(',"go-go"', ""))});`,
+      genericFailure,
+    ],
+    [
+      "extra proof fields",
+      `console.log(${JSON.stringify(proof.replace('"checks":40', '"checks":40,"details":"private diagnostic"'))});`,
+      genericFailure,
+    ],
+    [
+      "failed proof",
+      printProof +
+        'console.error("Identity qualification failed at cutover"); process.exitCode = 1;',
+      "Identity qualification failed at cutover",
+    ],
+    [
+      "unapproved diagnostic",
+      'console.error("Identity qualification failed at private diagnostic"); process.exitCode = 1;',
+      genericFailure,
+    ],
+  ]) {
+    await t.test(name, async () => {
+      await writeFile(identity, identityCheck + script);
+      await assert.rejects(execute(), (failure) => {
+        assert.equal(failure.code, 1);
+        assert.equal(failure.stdout, "issuer\nbinding\n");
+        assert.equal(failure.stderr, diagnostic + "\n");
+        return true;
+      });
+    });
+  }
 });

@@ -143,7 +143,8 @@ function baselineGrants(writer) {
     GRANT SELECT ON heimdall_retention.capacity, heimdall_retention.upgrade,
       heimdall_retention.backfill, heimdall_retention.event_identities,
       heimdall_retention.decision_identities, heimdall_retention.hold_release_capacity,
-      heimdall_retention.hold_release_reservations TO ${writer};
+      heimdall_retention.hold_release_reservations, heimdall_retention.retirements,
+      heimdall_retention.event_holds TO ${writer};
     GRANT INSERT, UPDATE ON heimdall_retention.event_identities,
       heimdall_retention.decision_identities TO ${writer};
     GRANT UPDATE(used_rows, reserved_rows) ON heimdall_retention.capacity TO ${writer};
