@@ -79,7 +79,7 @@ func (w *worker) lifecycleCommand(ctx context.Context, q request, actor *h.Princ
 		if err != nil {
 			return nil, err
 		}
-		page, err := discovery.List(ctx, actor, h.WorkspaceListOptions{Limit: 100})
+		page, err := discovery.List(ctx, actor, h.WorkspaceListOptions{Limit: q.Page.Limit, Cursor: q.Page.Cursor})
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +87,7 @@ func (w *worker) lifecycleCommand(ctx context.Context, q request, actor *h.Princ
 		for _, item := range page.Items {
 			items = append(items, item.ID)
 		}
-		return record{"items": items, "more": page.NextCursor != ""}, nil
+		return record{"items": items, "cursor": page.NextCursor}, nil
 	case "lifecycle.import":
 		return tenant.Memberships().ImportMember(ctx, q.Raw, h.MembershipImportInput{
 			Target: membership.Target, Roles: q.Roles, IdempotencyKey: q.Key,

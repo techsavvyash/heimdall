@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { createHeimdall, HeimdallError } from "@techsavvyash/heimdall-sdk";
 import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
 import {
+  createAuditDelivery,
   createDirectoryCleanup,
   createDirectoryDeactivation,
   createDirectoryReactivation,
@@ -115,6 +116,7 @@ function makeOptions(s, legacy) {
   };
 }
 async function command(q, call) {
+  if (q.op === "deliver") return createAuditDelivery(pool, q.input).deliver(100, call.signal);
   if (q.op === "ready" || q.op === "init") {
     const s = q.options;
     const options = makeOptions(s, q.legacy);

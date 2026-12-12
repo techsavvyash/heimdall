@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { login, openPair } from "./lab.mjs";
-import { machineCredentials } from "../issuer/machines.mjs";
-import { audienceScope } from "../issuer/provider.mjs";
 import { policyOptions } from "./policy-host.mjs";
 import {
   audit,
@@ -43,79 +41,23 @@ function configuredOptions(lab, maintenance) {
   return options;
 }
 
-async function humanToken(lab, user) {
-  const identity = await lab.f.createSession(user);
-  const flow = await lab.f.authorize(lab.f.web, identity, undefined, true);
-  const { status, body } = await lab.f.exchange(flow, lab.f.web);
-  assert.equal(status, 200, "Could not issue membership import bearer");
-  assert(body.access_token, "Missing membership import bearer");
-  return body.access_token;
-}
-
-async function importOperator(lab) {
-  const machine = machineCredentials(lab.f, lab.stack.issuer);
-  const subject = await machine.machine("membership-import-" + randomUUID());
-  const key = await machine.addKey(subject);
-  const { status, body } = await lab.f.grant({
-    grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-    assertion: machine.signedAssertion(key),
-    scope: `openid ${audienceScope(lab.f.project)} ${audienceScope("zitadel")}`,
+// Bound deployments require a revocable session even for operator imports.
+// The importer has no workspace membership and no general administration grant.
+export async function verifyLifecycle(lab, pair, observe, secrets) {
+  const options = configuredOptions(lab, {
+    importTarget: lab.users.reader.id,
+    importOperator: lab.users.visitor.id,
   });
-  assert.equal(status, 200, "Could not issue scoped membership import bearer");
-  const { payload } = lab.f.verifiedJWT(body.access_token, subject, lab.f.project);
-  assert([payload.aud].flat().includes(lab.options.zitadelAPIAudience));
-  return { subject, raw: body.access_token };
-}
-
-export async function verifyLifecycle(lab, pair, observe) {
-  const importer = await importOperator(lab);
-  const maintenance = { importTarget: lab.users.reader.id, importOperator: importer.subject };
-  let normalRefused = false;
-  await verifyCases(lab, pair, observe, configuredOptions(lab, maintenance), [
-    async (ctx) => {
-      const { left, right, readerId, sibling } = ctx;
-      const input = memberInput(sibling, readerId, { roles: ["viewer"], raw: importer.raw });
-      const writes = writeCount(lab);
-      for (const call of [left, right])
-        await call("lifecycle.import", input, "forbidden", { importWorkspace: sibling }, null);
-      assert.equal(writeCount(lab), writes);
-      normalRefused = true;
-      return onboard(ctx);
-    },
-    addOwner,
-    transfer,
-    lastOwner,
-    retire,
-  ]);
-  // The unattended import policy uses a separately scoped, verified operator.
-  // The normal direct-session deployment retains its bound human client policy.
-  assert(normalRefused);
-  const graph = { ...lab.graph, ...(await lab.graph.sibling("ledger")) };
-  const options = {
-    ...lab.options,
-    config: {
-      ...lab.options.config,
-      environment: "operations-import-" + pair.join("-"),
-      manifestVersion: graph.manifest.version,
-      openfga: graph.openfga,
-    },
-    manifest: { ...graph.manifest, clients: lab.options.manifest.clients },
-    lifecycle: maintenance,
-  };
-  await verifyCases({ ...lab, graph, options }, pair, observe, options, [
-    (ctx) => importMember(ctx, importer),
-  ]);
-}
-
-async function verifyCases(lab, pair, observe, options, cases) {
+  const cases = [onboard, importMember, addOwner, transfer, lastOwner, retire];
   await openPair(
     lab,
     pair,
     async (a, b) => {
       const sessions = new Map();
-      for (const actor of [operator, reader]) {
+      for (const actor of [operator, reader, "visitor"]) {
         const { credential } = await login(lab, a, b, { actor, user: lab.users[actor] });
         sessions.set(actor, credential);
+        secrets.add(credential.handle);
       }
       function bind(worker) {
         return async (op, fields = {}, expected, lifecycle = {}, actor = operator) => {
@@ -148,6 +90,7 @@ async function verifyCases(lab, pair, observe, options, cases) {
       };
       const ctx = {
         lab,
+        sessions,
         left,
         right,
         create,
@@ -253,6 +196,32 @@ async function onboard(ctx) {
   };
 }
 
+// Authenticate each page as a new application request so a large directory
+// never depends on one principal surviving the entire scan.
+async function discover(call, actor = operator) {
+  const items = new Set();
+  const seen = new Set();
+  let cursor;
+  do {
+    const page = await call(
+      "lifecycle.discover",
+      { page: { cursor, limit: 6 } },
+      undefined,
+      {},
+      actor,
+    );
+    assert(page.items.length <= 6);
+    for (const item of page.items) {
+      assert(!items.has(item));
+      items.add(item);
+    }
+    cursor = page.cursor;
+    assert(!seen.has(cursor) && seen.size < 50);
+    seen.add(cursor);
+  } while (cursor);
+  return items;
+}
+
 async function interrupted(ctx, kind, intentAction, scope, fault, write, subject = ctx.operatorId) {
   const { lab, sibling } = ctx;
   const writes = writeCount(lab);
@@ -289,7 +258,10 @@ async function interrupted(ctx, kind, intentAction, scope, fault, write, subject
   const verifyGate = async (call) => {
     await check(call, workspace, false, { error: "unavailable" });
     await check(call, sibling, true);
-    await call("lifecycle.discover", {}, "unavailable");
+    // Discovery scans unblocked candidates. A dependency outage fails the page,
+    // while an explicitly gated workspace must disappear without hiding siblings.
+    const visible = await discover(call);
+    assert(!visible.has(workspace) && visible.has(sibling));
     await call(
       "add",
       memberInput(workspace, lab.users.visitor.id, { roles: ["viewer"] }),
@@ -339,19 +311,21 @@ async function interrupted(ctx, kind, intentAction, scope, fault, write, subject
   };
 }
 
-async function importMember(ctx, importer) {
+async function importMember(ctx) {
+  const importer = ctx.sessions.get("visitor");
+  const subject = ctx.lab.users.visitor.id;
   const { lab, left, right, readerId, sibling } = ctx;
   const workspace = await ctx.createWorkspace();
   const scope = { importWorkspace: workspace };
   const input = memberInput(workspace, readerId, {
     roles: ["viewer"],
-    raw: importer.raw,
+    raw: importer.handle,
   });
-  const other = { ...input, raw: await humanToken(lab, lab.users.reader) };
+  const other = { ...input, raw: ctx.sessions.get(reader).handle };
   const invoke = (call, fields, expected, policy = scope) =>
     call("lifecycle.import", fields, expected, policy, null);
   const writes = writeCount(lab);
-  await left("verify", { raw: importer.raw }, "unauthenticated", {}, null);
+  await invoke(left, { ...input, raw: lab.raw }, "unauthenticated");
   await invoke(left, { ...input, workspace: sibling }, "forbidden");
   await invoke(right, other, "forbidden");
   await invoke(right, { ...input, target: lab.users.visitor.id }, "forbidden");
@@ -363,7 +337,7 @@ async function importMember(ctx, importer) {
     scope,
     "lost-write",
     (call) => invoke(call, input),
-    importer.subject,
+    subject,
   );
   const tuples = await workspaceTuples(lab, workspace);
   const relations = tuples
@@ -375,7 +349,14 @@ async function importMember(ctx, importer) {
     const result = await pending.recover(call, "confirmed");
     await invoke(call, { ...input, roles: ["approver"] }, "conflict");
     await invoke(call, input, "forbidden", {});
-    await lab.f.api("POST", `/v2/users/${importer.subject}/deactivate`, {});
+    const revoked = await left(
+      "revoke",
+      { target: importer.sessionId, key: randomUUID() },
+      undefined,
+      {},
+      "visitor",
+    );
+    assert.equal(revoked.status, "confirmed");
     await invoke(call, input, "unauthenticated");
     await check(call, workspace, true, { actor: reader });
     await check(call, workspace, false, { actor: reader, permission: "invoice.approve" });
@@ -383,7 +364,7 @@ async function importMember(ctx, importer) {
   });
   assert.equal(writeCount(lab), writes + 1, "Verified committed import was redispatched");
   const intent = await operation(lab, status, "add_member", "completed", 6, 2);
-  assert.equal(intent.actor.subject, importer.subject);
+  assert.equal(intent.actor.subject, subject);
   assert.equal(intent.target.subject, readerId);
   assert.deepEqual(intent.roles, ["viewer"]);
   assert.equal((await workspaceState(lab, workspace)).candidates, 2);
@@ -551,8 +532,8 @@ async function retire(ctx) {
   assert(tuples.length > 20);
   await check(left, workspace, true);
   await check(right, workspace, true, { actor: reader });
-  const visible = await right("lifecycle.discover");
-  assert(!visible.more && visible.items.includes(workspace) && visible.items.includes(sibling));
+  const visible = await discover(right);
+  assert(visible.has(workspace) && visible.has(sibling));
   await right("lifecycle.retire", input, "forbidden", scope, reader);
   await left("lifecycle.retire", { ...input, workspace: sibling }, "forbidden", scope);
   const writes = writeCount(lab);
@@ -577,12 +558,8 @@ async function retire(ctx) {
     for (const actor of [operator, reader]) {
       await check(call, workspace, false, { actor });
       await check(call, sibling, true, { actor });
-      const discovered = await call("lifecycle.discover", {}, undefined, {}, actor);
-      assert(
-        !discovered.more &&
-          !discovered.items.includes(workspace) &&
-          discovered.items.includes(sibling),
-      );
+      const discovered = await discover(call, actor);
+      assert(!discovered.has(workspace) && discovered.has(sibling));
     }
     return result;
   });

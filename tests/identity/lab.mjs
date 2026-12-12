@@ -67,9 +67,9 @@ export async function withProduct({ stack, graph, paths, report, ...fixture }, r
     modelHash: graph.expected.modelHash,
   });
   const processes = new Set();
-  function open(language) {
+  function openWorker(language, databaseURL) {
     // Give the SDK's 18-second deadline time to return a typed failure.
-    const child = worker(language, paths, db.writerURL, 21000);
+    const child = worker(language, paths, databaseURL, 21000);
     processes.add(child);
     return {
       language,
@@ -86,7 +86,17 @@ export async function withProduct({ stack, graph, paths, report, ...fixture }, r
   }
   try {
     return await withDatabase(db.adminURL, (sql) =>
-      run({ stack, db, sql, graph, open, paths, report, ...fixture }),
+      run({
+        stack,
+        db,
+        sql,
+        graph,
+        open: (language) => openWorker(language, db.writerURL),
+        openWorker,
+        paths,
+        report,
+        ...fixture,
+      }),
     );
   } finally {
     try {

@@ -72,6 +72,7 @@ export async function pairLab(lab, pair, run, configured = authorityOptions(lab)
       const secrets = new Set();
       const wrap = (p) => ({
         language: p.language,
+        pid: p.pid,
         async call(op, fields = {}, expected, settings) {
           const policy = { ...host, ...settings };
           const actor = fields.actor;

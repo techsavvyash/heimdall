@@ -39,8 +39,8 @@ export function lifecycleWorker(deployment, pool, settings) {
             keys: { workspace: Buffer.from(cursorKey, "base64") },
           }),
         );
-        const page = await run(directory.list(actor, { ...call, limit: 100 }));
-        return { items: page.items.map(({ id }) => id), more: !!page.nextCursor };
+        const page = await run(directory.list(actor, { ...call, ...q.page }));
+        return { items: page.items.map(({ id }) => id), cursor: page.nextCursor ?? "" };
       }
       if (op === "lifecycle.recover") {
         const recover = recovery[input.kind];

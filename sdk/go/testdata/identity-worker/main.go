@@ -211,6 +211,20 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 		return w.directory(ctx, q, actor)
 	}
 	switch q.Op {
+	case "deliver":
+		var s struct{ ProductID, Environment, SinkID, TenantID, Token, Endpoint, TransportProfile string }
+		if err := json.Unmarshal(q.Input, &s); err != nil {
+			return nil, err
+		}
+		delivery, err := postgres.NewAuditDelivery(w.db, postgres.AuditDeliveryOptions{
+			ProductID: s.ProductID, Environment: s.Environment, SinkID: s.SinkID,
+			TenantID: s.TenantID, Token: s.Token, Endpoint: s.Endpoint, TransportProfile: s.TransportProfile,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result, err := delivery.Deliver(ctx, 100)
+		return record{"attempted": result.Attempted, "delivered": result.Delivered, "quarantined": result.Quarantined}, err
 	case "claimCount":
 		return record{"claims": w.claims.Load()}, nil
 	case "ready", "init":
