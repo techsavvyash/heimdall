@@ -74,7 +74,10 @@ export async function withLab(processMode, run, options) {
       }
       throw new Error("Binding lab database startup timed out");
     });
-    return await withIssuer((stack) => run({ ...stack, databaseURL }), options);
+    return await withIssuer(
+      (stack) => run({ ...stack, databaseURL, databaseContainer: container }),
+      options,
+    );
   } finally {
     docker(["rm", "-f", "-v", container]);
   }

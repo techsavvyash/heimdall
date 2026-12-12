@@ -66,5 +66,45 @@ def bundle(dest):
             add(archive, path, path.relative_to(ROOT).as_posix())
 
 
+def compare(ts, go, cli):
+    """Check SDK binaries built on the runner and inputs used by the probes."""
+    manifest = json.loads((ROOT / "sdk/typescript/package.json").read_bytes())
+    prefix = f"{MODULE}@v{manifest['version']}/"
+    expected = {prefix + p.relative_to(ROOT / "sdk/go").as_posix(): p for p in files("sdk/go")}
+    with ZipFile(go) as archive:
+        if sorted(archive.namelist()) != sorted(expected):
+            raise ValueError("Unexpected Go module contents")
+        for name, path in expected.items():
+            if archive.read(name) != path.read_bytes():
+                raise ValueError("Go source mismatch " + name)
+    dist = ROOT / "sdk/typescript/dist"
+    compiled = {"package/dist/" + p.relative_to(dist).as_posix(): p for p in dist.rglob("*") if p.is_file()}
+    if not compiled or "package/dist/index.js" not in compiled:
+        raise ValueError("SDK build missing")
+    with TarFile.open(ts, "r:gz") as archive:
+        actual = [m.name for m in archive if m.name.startswith("package/dist/")]
+        if sorted(actual) != sorted(compiled):
+            raise ValueError("Unexpected TypeScript bundle contents")
+        metadata = json.load(archive.extractfile("package/package.json"))
+        for field in ("name", "version", "exports", "dependencies", "bin"):
+            if metadata.get(field) != manifest.get(field):
+                raise ValueError("SDK metadata mismatch " + field)
+        for name, path in compiled.items():
+            if archive.extractfile(name).read() != path.read_bytes():
+                raise ValueError("TypeScript build mismatch " + name)
+    schema = {p.relative_to(ROOT).as_posix(): p for p in files("contracts/persistence")}
+    with TarFile.open(cli, "r:gz") as archive:
+        if sorted(archive.getnames()) != sorted([*schema, "bin/heimdall-migrate", "bin/heimdall-keys"]):
+            raise ValueError("Unexpected operator bundle contents")
+        for name, path in schema.items():
+            if archive.extractfile(name).read() != path.read_bytes():
+                raise ValueError("Schema mismatch " + name)
+
+
 if __name__ == "__main__":
-    bundle(Path(sys.argv[1]).resolve())
+    if len(sys.argv) == 5 and sys.argv[1] == "--compare":
+        compare(*sys.argv[2:])
+    elif len(sys.argv) == 2:
+        bundle(Path(sys.argv[1]).resolve())
+    else:
+        raise SystemExit("Expected DESTINATION or --compare TYPESCRIPT GO CLI")
