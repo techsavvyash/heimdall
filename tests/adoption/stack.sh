@@ -87,7 +87,7 @@ fi
 node tests/adoption/readiness.mjs fixture
 collect_images > "$private/images"
 node tests/adoption/documents.mjs empty "$private"
-node examples/ledger/documents/launcher.mjs seed
+node --experimental-test-module-mocks tests/adoption/delayed-seed.mjs
 node tests/adoption/documents.mjs install "$private"
 if [ "$stack" = compose ]; then
   compose down
