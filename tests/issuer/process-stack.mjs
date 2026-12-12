@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { enterpriseProcessAddress, isolatedEnterpriseNetwork } from "./enterprise-network.mjs";
 import {
   getLoopbackPort,
   issuerCredentials,
@@ -62,7 +63,7 @@ async function runCallback(callback, stack, signal) {
 }
 
 // Single-container fixture. Endpoints and credentials are generated for each invocation.
-export async function withProcessIssuer(callback, { signal } = {}) {
+export async function withProcessIssuer(callback, { signal, enterpriseDirectory = false } = {}) {
   const serviceExit = new AbortController();
   signal = AbortSignal.any([signal ?? AbortSignal.timeout(240_000), serviceExit.signal]);
   signal.throwIfAborted();
@@ -143,6 +144,9 @@ export async function withProcessIssuer(callback, { signal } = {}) {
       env: {
         ...toolEnvironment,
         ...settings,
+        ...(enterpriseDirectory
+          ? isolatedEnterpriseNetwork(enterpriseProcessAddress, "process")
+          : {}),
         // A single local process can use its hostname. The upstream fallback
         // asks a public cloud metadata endpoint if no private IPv4 is available.
         ZITADEL_MACHINE_IDENTIFICATION_PRIVATEIP_ENABLED: "false",
@@ -155,9 +159,20 @@ export async function withProcessIssuer(callback, { signal } = {}) {
     );
     const credentials = await issuerCredentials(origin, issuer, bootstrap, signal);
     await rm(bootstrap, { recursive: true, force: true });
+    const databaseAdmin = enterpriseDirectory ? new URL(databaseURL.href) : null;
+    if (databaseAdmin) {
+      databaseAdmin.pathname = "/postgres";
+      databaseAdmin.username = postgresUser;
+      databaseAdmin.password = rootPassword;
+    }
     return await runCallback(
       callback,
-      { ...credentials, databaseURL: databaseURL.href, signal },
+      {
+        ...credentials,
+        databaseURL: databaseURL.href,
+        ...(databaseAdmin ? { databaseAdminURL: databaseAdmin.href } : {}),
+        signal,
+      },
       signal,
     );
   } finally {
