@@ -64,7 +64,7 @@ try {
   );
   writeFileSync(
     join(work, "consumer.ts"),
-    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus } from '@techsavvyash/heimdall-sdk';
+    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
 declare const pool: Parameters<typeof createPostgresStorage>[0];
 const storage = createPostgresStorage(pool,{productId:'ledger',environment:'production',auditSinks:['siem']});
@@ -84,6 +84,16 @@ const ownerImport: Promise<MembershipStatus> = runtime.tenant('acme').membership
 const retirement: Promise<WorkspaceRetirementStatus> = runtime.tenant('acme').retire!(principal, {idempotencyKey: 'retire-1'}, {signal});
 void imported; void ownerImport; void retirement;
 void principal; void digest;
+declare const handle: SessionCredential;
+const challenge: Promise<SignInProgress> = runtime.signIn!.begin({clientId:'app', browserBinding:'browser', intent:'sign-in'}, {signal});
+const authenticated: Principal = await runtime.authenticate!(handle, {signal});
+const revoked: Promise<SessionStatus> = runtime.sessions!.revoke(authenticated, 'session', {signal, idempotencyKey:'request'});
+const members: Promise<MemberPage> = runtime.tenant('acme').memberships!.list(authenticated, {limit:10, signal});
+void challenge; void revoked; void members;
+// @ts-expect-error Raw access tokens cannot be passed as bound session credentials.
+runtime.authenticate!('access-token', {signal});
+// @ts-expect-error Unverified session references cannot administer another user's sessions.
+runtime.sessions!.revokeAll(handle, 'subject', {signal, idempotencyKey:'request'});
 // @ts-expect-error Caller-created objects lack verified principal provenance.
 const forged: Principal = {issuer:'x',subject:'x',kind:'human',productId:'x',environment:'x',policyVersion:'x',identityValidatedAt:0,expiresAt:1};
 void forged;
@@ -132,9 +142,9 @@ try {
     join(consumer, "consumer.ts"),
     `import { Effect, type Scope } from 'effect';
 import { Heimdall, HeimdallError, makeHeimdall, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
-import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus } from '@techsavvyash/heimdall-sdk';
+import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus, type SignInProgress, type SessionCredential, type SessionStatus, type MemberPage } from '@techsavvyash/heimdall-sdk';
 declare const config: string, manifest: string, options: RuntimeOptions;
-declare const promisePrincipal: PromisePrincipal;
+declare const promisePrincipal: PromisePrincipal, handle: SessionCredential;
 declare const otherBrand: unique symbol;
 declare const incompatible: Omit<Principal, symbol> & { readonly [otherBrand]: true };
 const make: Effect.Effect<EffectHeimdall, HeimdallError, Scope.Scope> =
@@ -146,6 +156,17 @@ const program = Effect.gen(function* () {
   const tenant = yield* service.tenant('acme');
   yield* tenant.can(checked, 'invoice.approve');
   yield* tenant.require(promisePrincipal, 'invoice.approve');
+  if (service.authenticate && service.sessions && service.signIn && tenant.memberships) {
+    const signin: Effect.Effect<SignInProgress, HeimdallError> =
+      service.signIn.begin({clientId:'app', browserBinding:'browser', intent:'sign-in'});
+    const active: Principal = yield* service.authenticate(handle);
+    const members: Effect.Effect<MemberPage, HeimdallError> = tenant.memberships.list(active, {limit:10});
+    const logout: Effect.Effect<SessionStatus, HeimdallError> =
+      service.sessions.revokeByClient(active, 'client', {idempotencyKey:'request'});
+    void signin; void members; void logout;
+    // @ts-expect-error The credential alone cannot stand in for an authorized actor.
+    yield* service.sessions.revoke(handle, 'session', {idempotencyKey:'request'});
+  }
   const transfer: Effect.Effect<MembershipStatus, HeimdallError> | undefined =
     tenant.memberships?.transferOwnership(checked, { target: { issuer: 'https://identity.example.test', subject: 'next-owner' }, idempotencyKey: 'transfer-1' });
   const browser = yield* service.createSessions({ callbackUrl: 'https://app.example.test/auth/callback', zitadelAPIAudience: 'zitadel', returnTo: '/' });

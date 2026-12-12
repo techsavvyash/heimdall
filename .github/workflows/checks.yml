@@ -58,6 +58,43 @@ jobs:
       - name: Exercise the Ledger and Support products in a browser
         run: pnpm run test:functional
 
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium for product sign-in and native callbacks
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Check session policy and recovery under contested writes
+        run: pnpm run test:sessions
+      - name: Verify the pinned issuer and public SDK identity matrix
+        run: pnpm run test:identity
+      - name: Exercise custom screens and recovery on independent processes
+        run: pnpm run test:identity:browser
+
+  customer-federation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the isolated issuer and customer directories
+        run: |
+          docker build --file tests/issuer/Dockerfile --tag heimdall-qualification:local .
+          docker build --file tests/identity/enterprise/Dockerfile --tag heimdall-federation:local .
+      - name: Verify enterprise SAML, OIDC and SCIM on loopback
+        run: docker run --rm --network none heimdall-federation:local
+
   service-faults:
     runs-on: ubuntu-latest
     timeout-minutes: 25
