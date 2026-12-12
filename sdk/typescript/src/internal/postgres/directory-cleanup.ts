@@ -5,6 +5,7 @@ import { encodeIdentity } from "../identity-encoding.js";
 import { HeimdallError } from "../errors.js";
 import { providerId } from "../../provisioning/provider-request.js";
 import { query, transaction } from "./query.js";
+import { identityLock } from "./identity.js";
 import { lockRetentionAdmission, retentionArgs, retentionSQL } from "./readiness.js";
 import type { Heimdall, Principal } from "../../runtime.js";
 
@@ -90,10 +91,27 @@ export function createDirectoryCleanup(
         async (client) => {
           await lockRetentionAdmission(client);
           const identity = createHash("sha256").update(encodeIdentity(issuer, subject)).digest();
+          // Pair with the admission lock before inspecting the journal. A
+          // membership may still be in flight without a confirmed enrollment ID.
+          const { rows } = await client.query<{ managed: boolean }>(
+            "SELECT pg_advisory_xact_lock($1::bigint), pg_catalog.to_regnamespace('heimdall_managed') IS NOT NULL AS managed",
+            [identityLock(productId, environment, identity)],
+          );
+          if (typeof rows[0]?.managed !== "boolean") throw new HeimdallError("unavailable");
+          // A standalone directory worker has no managed graph journal.
+          // Missing privileges on an installed journal must still fail closed.
+          const guard = rows[0].managed
+            ? ` AND (d.completed OR NOT EXISTS (
+               SELECT 1 FROM heimdall_managed.operations o
+               WHERE o.product_id=$1 AND o.environment=$2 AND o.target_hash=$5
+                 AND o.kind IN ('add_member','assign_roles','remove_member')
+                 AND o.state NOT IN ('completed','cancelled')
+             ))`
+            : "";
           const result = await client.query(
-            `UPDATE heimdall_directory.deactivations SET completed=true
+            `UPDATE heimdall_directory.deactivations d SET completed=true
            WHERE product_id=$1 AND environment=$2 AND issuer=$3 AND organization_id=$4
-             AND identity_hash=$5 AND subject=$6 AND revision=$7::bigint`,
+             AND identity_hash=$5 AND subject=$6 AND revision=$7::bigint` + guard,
             [...scope, identity, subject, revision],
           );
           if (result.rowCount !== 1) throw new HeimdallError("conflict");

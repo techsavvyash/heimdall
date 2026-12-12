@@ -20,9 +20,10 @@ func TestDirectoryEnrollmentAdmissionPostgres(t *testing.T) {
 		t.Skip("directory database")
 	}
 	var fixture struct {
-		OrganizationID string
-		Roles          []string
-		Cases          []struct {
+		OrganizationID               string
+		CleanupWithPendingEnrollment string
+		Roles                        []string
+		Cases                        []struct {
 			ID, Pause, Kind string
 			Prepared        bool
 		}
@@ -161,6 +162,36 @@ func TestDirectoryEnrollmentAdmissionPostgres(t *testing.T) {
 			retry, err := begin(fresh, approval.Key, c.ID+"-retry")
 			if err != nil || !reflect.DeepEqual(retry, pending) {
 				t.Fatal("retry did not return the same durable intent", retry, err)
+			}
+
+			if _, err = identities.RecordDirectoryDeactivation(ctx, issuer, c.ID, org, "inactive", 3); err != nil {
+				t.Fatal(err)
+			}
+			awaiting, err := identities.PendingDirectoryCleanup(ctx, issuer, org, 0, 1)
+			if err != nil || len(awaiting) != 1 || awaiting[0].Subject != c.ID {
+				t.Fatal("pending cleanup", awaiting, err)
+			}
+			paused, err := strconv.ParseInt(awaiting[0].Revision, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := identities.CompleteDirectoryCleanup(ctx, issuer, org, c.ID, paused); !errors.Is(err, contract.ErrConflict) || fixture.CleanupWithPendingEnrollment != "conflict" {
+				t.Fatal("cleanup bypassed active journal", err)
+			}
+			if _, err = identities.PrepareDirectoryReactivation(ctx, issuer, org, c.ID, paused, 4); !errors.Is(err, contract.ErrConflict) {
+				t.Fatal("prepared despite pending enrollment", err)
+			}
+			if _, err = operations.Advance(ctx, pending.OperationID, actor, pending.Generation, "cancel", transitionMeta(c.ID+"-cancel", 201)); err != nil {
+				t.Fatal(err)
+			}
+			if err := identities.CompleteDirectoryCleanup(ctx, issuer, org, c.ID, paused); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = identities.PrepareDirectoryReactivation(ctx, issuer, org, c.ID, paused, 4); err != nil {
+				t.Fatal(err)
+			}
+			if err = identities.ReleaseDirectoryReactivation(ctx, issuer, org, c.ID, paused, map[string]bool{}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
