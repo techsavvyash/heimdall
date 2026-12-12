@@ -14,6 +14,7 @@ FROM bindings-go AS identity-go
 COPY sdk/go/ ./
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/heimdall-migrate ./cmd/heimdall-migrate
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/identity-go ./testdata/identity-worker
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/spiffe-host ./testdata/spiffe-host
 
 FROM javascript AS bindings-node
 WORKDIR /workspace
@@ -35,7 +36,7 @@ RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown test/fixtures/binding
 FROM bindings-node AS identity-node
 COPY sdk/typescript/rolldown.config.ts ./sdk/typescript/rolldown.config.ts
 RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown -c
-COPY sdk/typescript/test/fixtures/identity-worker.mjs /out/sdk/typescript/test/fixtures/identity-worker.mjs
+COPY sdk/typescript/test/fixtures/identity-worker.mjs sdk/typescript/test/fixtures/authority-worker.mjs /out/sdk/typescript/test/fixtures/
 
 # Copy the PostgreSQL filesystem without inheriting its VOLUME, EXPOSE or entrypoint.
 FROM scratch AS issuer-lab
@@ -60,10 +61,11 @@ COPY --from=identity-node /workspace/sdk/typescript/dist/ ./sdk/typescript/dist/
 COPY --from=bindings-go /out/worker-go ./worker-go
 COPY --from=identity-go /out/heimdall-migrate ./heimdall-migrate
 COPY --from=identity-go /out/identity-go ./identity-go
+COPY --from=identity-go /out/spiffe-host ./spiffe-host
 COPY tests/bindings/*.mjs tests/bindings/
 COPY tests/identity/*.mjs tests/identity/
 COPY contracts/persistence/ contracts/persistence/
-COPY contracts/fixtures/tenant-model-v1.json contracts/fixtures/tenant-model-v1.json
+COPY contracts/fixtures/tenant-model-v1.json contracts/fixtures/resource-model-v1.json contracts/fixtures/
 COPY <<'NODE' /app/qualification.mjs
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -74,10 +76,13 @@ const bindingDiagnostic =
   /^Binding qualification failed (?:runtime error|Binding worker failed to exit cleanly|Unexpected issuer key search result|Projected fixture key belongs to a different registration|Created fixture key was never visible|Issuer fixture machine grant failed|(?:ts|go) (?:worker ended or timed out at )?(?:begin|issue|verify|reserve|finish|bind|rotate|revoke)(?: result category)?)$/;
 const identityDiagnostic =
   /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|admissions|timeouts|cutoffs|audit|cleanup)(?![\s\S])/;
+const authorityDiagnostic =
+  /^Authority qualification failed at (?:setup|graph|issuer|cutover|configure|workspaces|registration|tasks|rotation|cutoffs|directions|lineage|instructions|depth|audit|cleanup)(?![\s\S])/;
 const stages = [
   { label: "issuer", script: "tests/issuer/probe.mjs", diagnostic: issuerDiagnostic },
   { label: "cross-SDK binding", script: "tests/bindings/probe.mjs", diagnostic: bindingDiagnostic },
-  { label: "public identity", script: "tests/identity/probe.mjs", diagnostic: identityDiagnostic, identity: true },
+  { label: "public identity", script: "tests/identity/probe.mjs", diagnostic: identityDiagnostic, evidence: identityEvidence },
+  { label: "public authority", script: "tests/identity/authority.mjs", diagnostic: authorityDiagnostic, evidence: authorityEvidence },
 ];
 
 function identityEvidence(output) {
@@ -99,6 +104,22 @@ function identityEvidence(output) {
   }
 }
 
+function authorityEvidence(output) {
+  const line = output.endsWith("\n") ? output.slice(0, -1) : output;
+  if (line.includes("\n") || line.includes("\r")) return;
+  try {
+    const { checks, decisions, events } = JSON.parse(line).authorityProof;
+    if (![checks, decisions, events].every(Number.isSafeInteger)) return;
+    if (checks < 1500 || decisions < 500 || events < decisions * 2) return;
+    const expected = JSON.stringify({
+      authorityProof: { pairs: ["ts-ts", "ts-go", "go-ts", "go-go"], checks, decisions, events },
+    });
+    if (line === expected) return expected;
+  } catch {
+    // Never forward raw output from a failed private worker.
+  }
+}
+
 let active;
 let interrupted = false;
 function stop() {
@@ -111,19 +132,19 @@ function stop() {
 
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-const deadline = setTimeout(stop, 20 * 60_000);
+const deadline = setTimeout(stop, 30 * 60_000);
 try {
-  for (const { label, script, diagnostic, identity } of stages) {
+  for (const { label, script, diagnostic, evidence } of stages) {
     let code;
     let diagnostics = "";
     let output = "";
     const outputLimit = 4096;
     try {
       const env = { PATH: "/usr/local/bin:/usr/bin:/bin" };
-      if (identity) env.HEIMDALL_TEST_IDENTITY_MIGRATE = "/app/heimdall-migrate";
+      if (evidence) env.HEIMDALL_TEST_IDENTITY_MIGRATE = "/app/heimdall-migrate";
       active = spawn(process.execPath, [script, "--process"], {
         env,
-        stdio: ["ignore", identity ? "pipe" : "inherit", "pipe"],
+        stdio: ["ignore", evidence ? "pipe" : "inherit", "pipe"],
       });
       active.stderr.setEncoding("utf8").on("data", (chunk) => {
         diagnostics += chunk.slice(0, 4096 - diagnostics.length);
@@ -135,8 +156,8 @@ try {
     } finally {
       active = undefined;
     }
-    const proof = identity && output.length < outputLimit && identityEvidence(output);
-    if (code !== 0 || interrupted || (identity && !proof)) {
+    const proof = evidence && output.length < outputLimit && evidence(output);
+    if (code !== 0 || interrupted || (evidence && !proof)) {
       const safe = diagnostic && diagnostics.split("\n").find((line) => diagnostic.test(line));
       console.error(safe ?? `The ${label} qualification did not complete successfully.`);
       process.exitCode = 1;

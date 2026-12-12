@@ -22,7 +22,7 @@ export async function withIdentityLab(
   processMode,
   report,
   run,
-  { enterpriseDirectory = false, enterpriseCertificate, signal } = {},
+  { enterpriseDirectory = false, enterpriseCertificate, signal, resources = false } = {},
 ) {
   const temp = await mkdtemp(join(tmpdir(), "heimdall-identity-"));
   try {
@@ -39,49 +39,53 @@ export async function withIdentityLab(
     return await withLab(
       processMode,
       (stack) =>
-        withGraph(processMode, async (graph) => {
-          report("issuer");
-          const fixture = await identityFixture(stack, graph);
-          report("cutover");
-          const { config } = fixture.options;
-          const db = await prepareDatabase(stack.databaseAdminURL ?? stack.databaseURL, {
-            productId: config.productId,
-            environment: config.environment,
-            manifestVersion: config.manifestVersion,
-            modelId: graph.openfga.modelId,
-            storeId: graph.openfga.storeId,
-            modelHash: graph.expected.modelHash,
-          });
-          const processes = new Set();
-          function open(language) {
-            // Give the SDK's 18-second deadline time to return a typed failure.
-            const child = worker(language, paths, db.writerURL, 21000);
-            processes.add(child);
-            return {
-              language,
-              pid: child.pid,
-              async close() {
-                if (processes.delete(child)) await child.close();
-              },
-              async call(op, fields = {}, expected, settings = {}) {
-                const result = await child.request(settings, { op, ...fields }, expected);
-                report("checked");
-                return result;
-              },
-            };
-          }
-          try {
-            return await withDatabase(db.adminURL, (sql) =>
-              run({ stack, db, sql, graph, open, ...fixture }),
-            );
-          } finally {
-            try {
-              await Promise.all([...processes].map((p) => p.close()));
-            } finally {
-              await db.close();
+        withGraph(
+          processMode,
+          async (graph) => {
+            report("issuer");
+            const fixture = await identityFixture(stack, graph);
+            report("cutover");
+            const { config } = fixture.options;
+            const db = await prepareDatabase(stack.databaseAdminURL ?? stack.databaseURL, {
+              productId: config.productId,
+              environment: config.environment,
+              manifestVersion: config.manifestVersion,
+              modelId: graph.openfga.modelId,
+              storeId: graph.openfga.storeId,
+              modelHash: graph.expected.modelHash,
+            });
+            const processes = new Set();
+            function open(language) {
+              // Give the SDK's 18-second deadline time to return a typed failure.
+              const child = worker(language, paths, db.writerURL, 21000);
+              processes.add(child);
+              return {
+                language,
+                pid: child.pid,
+                async close() {
+                  if (processes.delete(child)) await child.close();
+                },
+                async call(op, fields = {}, expected, settings = {}) {
+                  const result = await child.request(settings, { op, ...fields }, expected);
+                  report("checked");
+                  return result;
+                },
+              };
             }
-          }
-        }),
+            try {
+              return await withDatabase(db.adminURL, (sql) =>
+                run({ stack, db, sql, graph, open, ...fixture }),
+              );
+            } finally {
+              try {
+                await Promise.all([...processes].map((p) => p.close()));
+              } finally {
+                await db.close();
+              }
+            }
+          },
+          resources,
+        ),
       { enterpriseDirectory, enterpriseCertificate, databaseAdmin: processMode, signal },
     );
   } finally {

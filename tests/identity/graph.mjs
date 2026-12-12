@@ -72,7 +72,7 @@ async function graph(processMode, key) {
   };
 }
 
-export async function withGraph(processMode, run) {
+export async function withGraph(processMode, run, resources = false) {
   const key = randomBytes(32).toString("hex");
   const service = await graph(processMode, key);
   let available = true;
@@ -128,9 +128,9 @@ export async function withGraph(processMode, run) {
       assert(response.ok, "Unexpected graph setup result");
       return response.json();
     }
-    const { expected, manifest } = read("contracts/fixtures/tenant-model-v1.json").find(
-      (x) => x.name === "ledger",
-    );
+    const { expected, manifest } = resources
+      ? read("contracts/fixtures/resource-model-v1.json").find((x) => x.name === "ledger-authority")
+      : read("contracts/fixtures/tenant-model-v1.json").find((x) => x.name === "ledger");
     const { id: storeId } = await post("/stores", { name: "Heimdall identity lab" });
     const { authorization_model_id: modelId } = await post(
       "/stores/" + storeId + "/authorization-models",

@@ -24,7 +24,7 @@ function docker(args, env) {
   }).trim();
 }
 
-async function withDatabase(run) {
+export async function withSessionDatabase(run) {
   const password = randomBytes(24).toString("hex");
   const process = docker(
     [
@@ -93,6 +93,8 @@ async function withDatabase(run) {
       admin,
       dbURL: database.writerURL,
       activate: database.activate,
+      activateAuthority: database.activateAuthority,
+      adminURL: database.adminURL,
       setAvailable,
     });
   } finally {
@@ -146,7 +148,9 @@ async function withBinaries(run) {
 }
 
 export async function withLab(run) {
-  return withBinaries((commands) => withDatabase((database) => run({ ...database, commands })));
+  return withBinaries((commands) =>
+    withSessionDatabase((database) => run({ ...database, commands })),
+  );
 }
 
 export function worker(command, dbURL, address) {

@@ -34,7 +34,7 @@ export async function identityFixture(stack, graph) {
     clientId: f.web.clientId,
     zitadelProjectId: f.project,
     clientKey: "web",
-    manifestVersion: 1,
+    manifestVersion: graph.manifest.version,
     transportProfile: "loopback",
     openfga: graph.openfga,
   };
