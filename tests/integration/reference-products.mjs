@@ -835,6 +835,37 @@ export async function verifyReferenceProduct(input, authorize) {
     }
     const cookie = await signIn();
     const headers = { cookie };
+    const checkEffect = async (loggedOut) => {
+      const { verifyBrowser } =
+        await import("../../sdk/typescript/test/fixtures/effect-browser.mjs");
+      await verifyBrowser({
+        configJSON: variables.HEIMDALL_CONFIG,
+        manifestJSON: variables.HEIMDALL_MANIFEST,
+        policyVersion: variables.HEIMDALL_POLICY_VERSION,
+        credentials: {
+          clientSecret: async () => clientSecret,
+          openfgaKey: async () => variables.HEIMDALL_OPENFGA_KEY,
+        },
+        cookie,
+        sessionOptions: {
+          callbackUrl: callback,
+          returnTo: "/workspaces",
+          zitadelAPIAudience: apiAudience,
+        },
+        databaseURL: runtimeDB,
+        keyId: variables.HEIMDALL_RECORD_KEY_ID,
+        key: recordKey,
+        expected: {
+          subject: user,
+          workspace: "acme",
+          other: "globex",
+          role: manifest.ownerRole,
+          permission: "invoice.read",
+        },
+        loggedOut,
+      });
+    };
+    if (functional && ledger) await checkEffect(false);
     const snapshot = async () =>
       JSON.parse(
         await executeSQL(`SELECT json_build_object(
@@ -2156,8 +2187,12 @@ export async function verifyReferenceProduct(input, authorize) {
     const replay = await request("/workspaces", { headers });
     assert.equal(replay.status, 401);
     await replay.body?.cancel();
+    if (functional && ledger) await checkEffect(true);
     return {
       product: schema,
+      ...(functional && ledger
+        ? { effect: { sharedSession: true, scopedAccess: true, logoutRefused: true } }
+        : {}),
       ...(remote ? { deployment } : {}),
       session: "issued and logged out",
       discovery: "Acme",

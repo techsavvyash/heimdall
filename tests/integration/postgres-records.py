@@ -501,6 +501,9 @@ try:
             if previous:
                 assert {item["product"] for item in products if item.get("mixedPersistence")} == {"ledger", "support"}
             if os.environ.get("HEIMDALL_FUNCTIONAL_PORT"):
+                assert [item.get("effect") for item in products if item["product"] == "ledger"] == [
+                    {"sharedSession": True, "scopedAccess": True, "logoutRefused": True}
+                ]
                 expected = {"beforeGrant": 403, "authorized": 204, "afterRemoval": 403,
                             "unchangedRow": True, "survivingRead": 200}
                 assert {item["product"]: item.get("browser") for item in products} == {
