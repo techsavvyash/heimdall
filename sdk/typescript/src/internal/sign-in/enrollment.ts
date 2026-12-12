@@ -286,9 +286,7 @@ export async function evaluateEnrollment(
         roles: mappedRoles,
         activationId: directory.activationId,
         externalIdDigest,
-        idempotencyKey: key(
-          [organizationId, ruleId, directory.activationId, externalIdDigest].join("\0"),
-        ),
+        idempotencyKey: key([organizationId, ruleId, directory.activationId].join("\0")),
       };
     }
   }

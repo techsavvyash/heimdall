@@ -17,7 +17,6 @@ import type {
   IssuedSession,
   Ports,
   SignInClient,
-  SessionIdentity,
 } from "./types.js";
 
 const bad = () => new HeimdallError("invalid_argument");
@@ -122,50 +121,73 @@ async function complete(
       normalizePolicy(policy, workspaceId).stamp === input.policyStamp && Date.now() < validUntil
     );
   };
-  if (Date.now() >= validUntil) throw refused();
-  let sponsor: SessionIdentity | null = null;
-  if (grant) {
-    if (
-      !options.claimEnrollment ||
+  const failedAdmission = async (error: unknown): Promise<never> => {
+    if (grant) {
+      const denied =
+        error instanceof HeimdallError &&
+        (error.code === "forbidden" || error.code === "unauthenticated");
+      await auditEligibility(
+        ports,
+        {
+          scope: input.scope,
+          identity: recipient,
+          policyRevision: grant.policyRevision,
+          policy: grant.kind,
+          outcome: denied ? "denied" : "unavailable",
+        },
+        AbortSignal.timeout(5000),
+      );
+    }
+    throw error;
+  };
+  if (Date.now() >= validUntil) return failedAdmission(refused());
+  if (
+    grant &&
+    (!options.claimEnrollment ||
       !workspaceId ||
       workspaceId !== grant.workspaceId ||
-      !ports.tenant(workspaceId).memberships
+      !ports.tenant(workspaceId).memberships)
+  )
+    return failedAdmission(refused());
+  // Claim an enrollment source only after the private family passes its cutoff.
+  const issued = await runtime
+    .issue(
+      clientId,
+      {
+        flow: input.flow,
+        providerSessionId: input.providerSession.sessionId,
+        providerVerifiedAt: input.providerSession.verifiedAt,
+        evidence: input.evidence,
+        authenticatedAt: input.authenticatedAt,
+        tokens: { accessToken: input.accessToken, refreshToken: input.refreshToken },
+        enterpriseEvidence: input.enterpriseEvidence,
+        ...(workspaceId ? { workspaceId } : {}),
+      },
+      signal,
     )
-      throw refused();
-    const claim = Object.freeze({
-      scope: Object.freeze({ ...input.scope }),
-      recipient,
-      admission: Object.freeze({ ...grant, roles: Object.freeze([...grant.roles]) }),
-    });
-    sponsor = await bounded((s) => options.claimEnrollment!(claim, s), signal);
-    if (!sponsor || sponsor.issuer !== issuer || sponsor.subject === subject) throw refused();
-    sponsor = Object.freeze({ issuer: sponsor.issuer, subject: sponsor.subject });
-    encodeIdentity(sponsor.issuer, sponsor.subject);
-    if (!(await current(signal))) throw refused();
-  }
-  const issued = await runtime.issue(
-    clientId,
-    {
-      flow: input.flow,
-      providerSessionId: input.providerSession.sessionId,
-      providerVerifiedAt: input.providerSession.verifiedAt,
-      evidence: input.evidence,
-      authenticatedAt: input.authenticatedAt,
-      tokens: { accessToken: input.accessToken, refreshToken: input.refreshToken },
-      enterpriseEvidence: input.enterpriseEvidence,
-      ...(workspaceId ? { workspaceId } : {}),
-    },
-    signal,
-  );
+    .catch(failedAdmission);
   const session = {
     clientId,
     sessionId: issued.familyId,
     handle: issued.handle,
     expiresAt: issued.expiresAt,
   };
+  let admissionAuthorized = false;
   try {
     const actor = await api.authenticate(session, { signal });
-    if (grant && sponsor) {
+    if (grant) {
+      if (!(await current(signal))) throw refused();
+      const claim = Object.freeze({
+        scope: Object.freeze({ ...input.scope }),
+        recipient,
+        admission: Object.freeze({ ...grant, roles: Object.freeze([...grant.roles]) }),
+      });
+      const signer = await bounded((s) => options.claimEnrollment!(claim, s), signal);
+      if (!signer || signer.issuer !== issuer || signer.subject === subject) throw refused();
+      const sponsor = Object.freeze({ issuer: signer.issuer, subject: signer.subject });
+      encodeIdentity(sponsor.issuer, sponsor.subject);
+      if (!(await current(signal))) throw refused();
+      admissionAuthorized = true;
       // Managed admission checks the sponsor's current authority, the recipient's
       // workspace SSO and the journal. A retry cannot resurrect a removed grant.
       const result = await ports
@@ -193,6 +215,7 @@ async function complete(
     } catch (cleanupError) {
       if (!(error instanceof HeimdallError && error.code === "outcome_unknown")) throw cleanupError;
     }
+    if (!admissionAuthorized) return failedAdmission(error);
     throw error;
   }
 }
