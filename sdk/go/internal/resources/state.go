@@ -128,7 +128,7 @@ func edge(scope Scope, ref Incarnation, def Definition, relation, user string) T
 	return Tuple{User: user, Relation: def.Relations[relation].Assignment, Object: object(scope, ref, def.GraphType, false)}
 }
 
-func validDefinition(def Definition, kind string) bool {
+func ValidDefinition(def Definition, kind string) bool {
 	if def.GraphType != "resource_"+kind {
 		return false
 	}

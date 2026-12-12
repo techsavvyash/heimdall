@@ -111,6 +111,7 @@ type Store interface {
 	ready(context.Context) error
 	gate(context.Context, Scope, string) (*gate, error)
 	incarnation(context.Context, Scope, Incarnation) (*incarnationRow, error)
+	businessID(context.Context, Scope, string, string, string) (string, error)
 	assignment(context.Context, Scope, Incarnation, string, string) (*assignmentRow, error)
 	find(context.Context, Scope, string, string) (*operation, error)
 	reserve(context.Context, Scope, string, string, string, Command) (bool, *operation, error)
