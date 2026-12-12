@@ -1,0 +1,14 @@
+{
+  "formatVersion": 1,
+  "baseline": {
+    "release": "sdk/go/v0.5.0",
+    "databaseVersion": 5
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "path": "0001.sql",
+      "checksum": "ef6d6f07c2541055a12cfe9231133a4d549035a776ef06dc5802878e17c55904"
+    }
+  ]
+}
