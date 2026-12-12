@@ -37,6 +37,15 @@ jobs:
           grep -Fx "const SDKVersion = \"$version\"" sdk/go/internal/contract/version.go
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
+      - name: Install Chromium and host tools for disposable checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client openssl
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Prove issuer behavior on two clean databases
+        run: pnpm run test:issuer
+      - name: Exercise the Ledger and Support products in a browser
+        run: pnpm run test:functional
       - name: Verify pinned-service fault scenarios
         env:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"

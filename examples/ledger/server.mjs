@@ -520,4 +520,7 @@ createServer(async (incoming, outgoing) => {
     ...(cookies.length ? { "set-cookie": cookies } : {}),
   });
   outgoing.end(Buffer.from(await response.arrayBuffer()));
-}).listen(Number(process.env.PORT ?? "8080"), "0.0.0.0");
+}).listen(
+  Number(process.env.PORT ?? "8080"),
+  process.env.HEIMDALL_REFERENCE_LOOPBACK === "1" ? "127.0.0.1" : "0.0.0.0",
+);
