@@ -246,6 +246,7 @@ async function issue(
   profile,
   expected,
 ) {
+  const purpose = stage;
   const finish = await federationFinish(
     lab,
     begin,
@@ -256,7 +257,7 @@ async function issue(
     intent,
     profile,
   );
-  stage = directory.protocol + " SDK " + intent + " code exchange";
+  stage = purpose + " (" + directory.protocol + " " + intent + " code exchange)";
   const completed = await begin.call("advance", finish, expected, settings);
   if (expected) return;
   assert(
@@ -266,11 +267,11 @@ async function issue(
   return completed.session;
 }
 
-async function rejectFallbacks(lab, worker, policies, north, saml, unmapped) {
+async function rejectFallbacks(lab, worker, policies, north, northUser, unmapped) {
   stage = "mandatory SSO fallback refusal";
   const initial = await recordCount(lab);
   const invitePolicy = {
-    ...policy(saml, { kind: "invitation-only", roles: [viewer] }),
+    ...policy(northUser, { kind: "invitation-only", roles: [viewer] }),
     methods: ["password", "sso"],
     allowRecovery: true,
   };
@@ -373,30 +374,38 @@ async function cleanupDirectory(lab, a, b, directory, manager, managerSettings, 
   return { ...observer, revision };
 }
 
-export async function managedEnterpriseLane(lab, pair, { directories }) {
-  currentPair = pair.join("-");
+export async function managedEnterpriseLane(lab, pair, { directories }, protocol) {
+  assert(["saml", "oidc"].includes(protocol));
+  const secondary = protocol === "saml" ? "oidc" : "saml";
+  currentPair = pair.join("-") + " " + protocol;
   stage = "install directory lifecycle";
   await installDirectoryLifecycle(lab);
-  stage = "provision mapped SAML identity";
+  stage = "provision mapped North identity";
   const email = "same-pair-" + randomUUID() + "@example.invalid";
-  const saml = await directories.saml.provision({ email });
+  const northUser = await directories[protocol].provision({ email });
   stage = "provision directory lifecycle manager";
-  const manager = await directories.saml.provision({
+  const manager = await directories[protocol].provision({
     email: "manager-" + randomUUID() + "@example.invalid",
   });
-  stage = "provision mapped OIDC identity";
-  const oidc = await directories.oidc.provision({ email });
+  stage = "provision mapped South identity";
+  const southUser = await directories[secondary].provision({ email });
   stage = "provision unmapped identity";
-  const unmapped = await directories.saml.provision({
+  const unmapped = await directories[protocol].provision({
     email: "unmapped-" + randomUUID() + "@example.invalid",
     mapped: false,
   });
   stage = "observe SCIM activation";
   assert(
-    saml.email === oidc.email && saml.subject !== oidc.subject,
+    northUser.email === southUser.email && northUser.subject !== southUser.subject,
     "Independent directories shared an identity",
   );
-  const initialActivation = await activationEvent(saml, "user.human.added");
+  assert.equal(northUser.protocol, protocol);
+  assert.equal(southUser.protocol, secondary);
+  assert(
+    [403, 404].includes(await northUser.scim.status(southUser.subject, southUser.organizationId)),
+  );
+  assert.equal(await northUser.scim.readerMutationStatus(northUser.subject), 403);
+  const initialActivation = await activationEvent(northUser, "user.human.added");
   stage = "open workers";
   return openPair(
     lab,
@@ -407,13 +416,13 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       const operatorSubject = lab.users.operator.id;
       await authenticate(a, operator.credential, "operator", operatorSubject);
       stage = "workspace creation";
-      const north = await createWorkspace(b, "North SAML");
-      const south = await createWorkspace(b, "South OIDC");
+      const north = await createWorkspace(b, "North " + protocol);
+      const south = await createWorkspace(b, "South " + secondary);
       for (const [workspace, target] of [
-        [north, oidc.subject],
+        [north, southUser.subject],
         [north, manager.subject],
-        [south, saml.subject],
-        [south, oidc.subject],
+        [south, northUser.subject],
+        [south, southUser.subject],
       ]) {
         stage = b.language + " control membership";
         await authenticate(b, operator.credential, "operator", operatorSubject);
@@ -450,9 +459,9 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         assert(status.status === "confirmed", "Control membership did not complete");
       }
       const expectedRoles = ["member", lab.graph.expected.roles.viewer.assignment].sort();
-      assert.deepEqual(await directRelations(lab, south, saml.subject), expectedRoles);
-      assert.deepEqual(await directRelations(lab, north, oidc.subject), expectedRoles);
-      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+      assert.deepEqual(await directRelations(lab, south, northUser.subject), expectedRoles);
+      assert.deepEqual(await directRelations(lab, north, southUser.subject), expectedRoles);
+      assert.deepEqual(await directRelations(lab, north, northUser.subject), []);
 
       stage = "delegate directory workspace ownership";
       await authenticate(b, operator.credential, "operator", operatorSubject);
@@ -464,25 +473,26 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       });
       assert.equal(transfer.status, "confirmed");
       const policies = {
-        [north]: policy(saml, {
+        [north]: policy(northUser, {
           kind: "scim-only",
-          organizationId: saml.organizationId,
+          organizationId: northUser.organizationId,
           ruleId: "north-reader",
           roles: [viewer],
         }),
-        [south]: policy(oidc),
+        [south]: policy(southUser),
       };
       const northSettings = {
         policies,
         sponsor: manager.subject,
-        expectedRecipient: saml.subject,
-        directory: await observeDirectory(saml, saml.subject, initialActivation),
+        expectedRecipient: northUser.subject,
+        directory: await observeDirectory(northUser, northUser.subject, initialActivation),
       };
       assert(
         northSettings.directory.state === "active" && northSettings.directory.activationId,
         "Admission did not observe the authorized SCIM activation",
       );
 
+      stage = "reject unmapped enrollment";
       const outside = await recordCount(lab);
       await issue(
         lab,
@@ -507,28 +517,33 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         denied.some((event) => event.action === "enrollment.scim_only" && event.outcome === "deny"),
         "No durable refusal receipt for the unmapped user",
       );
-      await rejectFallbacks(lab, b, policies, north, saml, unmapped);
+      await rejectFallbacks(lab, b, policies, north, northUser, unmapped);
 
+      stage = "first SCIM admission";
       const northCredential = await issue(
         lab,
         a,
         b,
-        saml,
+        northUser,
         north,
         northSettings,
         "enroll",
         "browser",
       );
-      const northSession = { actor: "north", credential: northCredential, subject: saml.subject };
+      const northSession = {
+        actor: "north",
+        credential: northCredential,
+        subject: northUser.subject,
+      };
       await can(b, northSession, north, true, northSettings);
-      assert.deepEqual(await directRelations(lab, north, saml.subject), expectedRoles);
+      assert.deepEqual(await directRelations(lab, north, northUser.subject), expectedRoles);
       const completedGrant = [{ state: "completed", dispatches: 1, roles: [viewer] }];
       assert.deepEqual(
-        await memberOperations(lab, north, saml.subject),
+        await memberOperations(lab, north, northUser.subject),
         completedGrant,
         "Admission did not confirm one scoped membership operation",
       );
-      const admitted = await auditEvents(lab, saml.subject, north);
+      const admitted = await auditEvents(lab, northUser.subject, north);
       assert(
         admitted.some(
           (event) => event.action === "enrollment.scim_only" && event.outcome === "allow",
@@ -540,19 +555,39 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         "No durable workspace authorization receipt",
       );
 
+      stage = "SCIM profile update preserves the subject and enrollment";
+      await northUser.scim.patch(northUser.subject, [
+        { op: "replace", path: "name.givenName", value: "Updated" },
+      ]);
+      await northUser.scim.observe(
+        northUser.subject,
+        (record) => record.name?.givenName === "Updated",
+      );
+      const updated = await observeDirectory(northUser, northUser.subject, initialActivation);
+      assert.deepEqual(updated, northSettings.directory);
+      const allows = (events) =>
+        events.filter((e) => e.action === permission && e.outcome === "allow").length;
+      await can(a, northSession, north, true, { ...northSettings, directory: updated });
+      assert.equal(allows(await auditEvents(lab, northUser.subject, north)), allows(admitted) + 1);
+      assert.deepEqual(await memberOperations(lab, north, northUser.subject), completedGrant);
+
       stage = "source evidence refused at target despite a membership grant";
       await can(b, northSession, south, false, northSettings, "unauthenticated");
       const southCredential = await issue(
         lab,
         b,
         a,
-        oidc,
+        southUser,
         south,
         { policies },
         "sign-in",
         "browser",
       );
-      const southSession = { actor: "south", credential: southCredential, subject: oidc.subject };
+      const southSession = {
+        actor: "south",
+        credential: southCredential,
+        subject: southUser.subject,
+      };
       await can(a, southSession, south, true, { policies });
       await can(a, southSession, north, false, northSettings, "unauthenticated");
 
@@ -568,10 +603,20 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       await can(b, southSession, south, true, { policies });
 
       for (const profile of clients) {
-        const credential = await issue(lab, a, b, saml, north, northSettings, "sign-in", profile);
+        stage = profile + " strict SSO sign-in";
+        const credential = await issue(
+          lab,
+          a,
+          b,
+          northUser,
+          north,
+          northSettings,
+          "sign-in",
+          profile,
+        );
         await can(
           b,
-          { actor: "scoped", credential, subject: saml.subject },
+          { actor: "scoped", credential, subject: northUser.subject },
           north,
           true,
           northSettings,
@@ -638,33 +683,33 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       };
       const turn = attempt(lab, "browser", { workspaceId: north, method: "sso", intent: "enroll" });
       const progress = await a.call("begin", { input: turn.input }, undefined, northSettings);
-      const pending = await federationFinish(lab, a, b, saml, north, northSettings, "enroll");
+      const pending = await federationFinish(lab, a, b, northUser, north, northSettings, "enroll");
 
       stage = "SCIM historical activation replay after disable";
-      await authenticate(b, northCredential, "pre-cutoff-north", saml.subject, northSettings);
-      await saml.scim.disable(saml.subject);
-      await saml.scim.observe(saml.subject, (identity) => identity.active === false);
-      const replay = (await saml.scim.events(saml.subject)).find(
+      await authenticate(b, northCredential, "pre-cutoff-north", northUser.subject, northSettings);
+      await northUser.scim.disable(northUser.subject);
+      await northUser.scim.observe(northUser.subject, (identity) => identity.active === false);
+      const replay = (await northUser.scim.events(northUser.subject)).find(
         (event) => event.sequence === initialActivation.sequence,
       );
       assert.deepEqual(replay, initialActivation);
       const revokedSettings = {
         ...northSettings,
-        directory: await observeDirectory(saml, saml.subject, replay),
+        directory: await observeDirectory(northUser, northUser.subject, replay),
       };
       assert.equal(revokedSettings.directory.state, "inactive");
       const unchanged = await recordCount(lab);
       // ZITADEL itself refuses this code, which was obtained before deactivation.
       await a.call("advance", pending, "unavailable", revokedSettings);
       assert.equal(await recordCount(lab), unchanged);
-      assert.deepEqual(await memberOperations(lab, north, saml.subject), completedGrant);
+      assert.deepEqual(await memberOperations(lab, north, northUser.subject), completedGrant);
 
       stage = "durable SCIM denial and managed role cleanup";
       const reactivation = await cleanupDirectory(
         lab,
         a,
         b,
-        saml,
+        northUser,
         managerSession,
         managerSettings,
         north,
@@ -679,9 +724,9 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       await can(b, southSession, south, true, { policies });
 
       stage = "approve a new SCIM generation without reinstating roles";
-      await saml.scim.activate(saml.subject);
-      await saml.scim.observe(saml.subject, (identity) => identity.active === true);
-      const newActivation = await activationEvent(saml, "user.reactivated");
+      await northUser.scim.activate(northUser.subject);
+      await northUser.scim.observe(northUser.subject, (identity) => identity.active === true);
+      const newActivation = await activationEvent(northUser, "user.reactivated");
       await b.call("directoryPrepare", reactivation);
       await a.call("directoryRelease", { ...reactivation, enrollments: [] });
       await b.call(
@@ -697,16 +742,16 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         northSettings,
       );
       await b.call("refresh", { credential: northCredential }, "unauthenticated", northSettings);
-      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+      assert.deepEqual(await directRelations(lab, north, northUser.subject), []);
 
       const freshSettings = {
         ...northSettings,
-        directory: await observeDirectory(saml, saml.subject, newActivation),
+        directory: await observeDirectory(northUser, northUser.subject, newActivation),
       };
       stage = "pre-cutoff login must not claim the new activation";
       const beforeClaim = await b.call("claimCount");
       const refusalCount = async () =>
-        (await auditEvents(lab, saml.subject, north)).filter(
+        (await auditEvents(lab, northUser.subject, north)).filter(
           (event) => event.action === "enrollment.scim_only" && event.outcome === "deny",
         ).length;
       const beforeRefusal = await refusalCount();
@@ -714,7 +759,7 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         lab,
         a,
         b,
-        saml,
+        northUser,
         north,
         freshSettings,
         "enroll",
@@ -724,7 +769,7 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       await b.call("advance", held, "unauthenticated", freshSettings);
       assert.deepEqual(await b.call("claimCount"), beforeClaim);
       assert.equal(await recordCount(lab), unchanged);
-      assert.deepEqual(await memberOperations(lab, north, saml.subject), completedGrant);
+      assert.deepEqual(await memberOperations(lab, north, northUser.subject), completedGrant);
       assert.equal(await refusalCount(), beforeRefusal + 1);
 
       stage = "an external ID correction does not grant again under an old activation";
@@ -732,16 +777,25 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         ...northSettings,
         directory: { ...northSettings.directory, externalId: "corrected-employee" },
       };
-      const replayCredential = await issue(lab, a, b, saml, north, corrected, "enroll", "browser");
+      const replayCredential = await issue(
+        lab,
+        a,
+        b,
+        northUser,
+        north,
+        corrected,
+        "enroll",
+        "browser",
+      );
       await can(
         b,
-        { actor: "historical", subject: saml.subject, credential: replayCredential },
+        { actor: "historical", subject: northUser.subject, credential: replayCredential },
         north,
         false,
         corrected,
       );
-      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
-      assert.deepEqual(await memberOperations(lab, north, saml.subject), completedGrant);
+      assert.deepEqual(await directRelations(lab, north, northUser.subject), []);
+      assert.deepEqual(await memberOperations(lab, north, northUser.subject), completedGrant);
 
       stage = "a role-policy edit does not grant again under an old activation";
       const changedPolicies = {
@@ -757,32 +811,41 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
         lab,
         a,
         b,
-        saml,
+        northUser,
         north,
         { ...corrected, policies: changedPolicies },
         "enroll",
         "browser",
         "conflict",
       );
-      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+      assert.deepEqual(await directRelations(lab, north, northUser.subject), []);
 
       stage = "new SCIM activation grants exactly the currently approved roles";
-      const deletionCredential = await issue(lab, b, a, saml, north, changed, "enroll", "browser");
+      const deletionCredential = await issue(
+        lab,
+        b,
+        a,
+        northUser,
+        north,
+        changed,
+        "enroll",
+        "browser",
+      );
       const newRoles = ["member", lab.graph.expected.roles.approver.assignment].sort();
-      assert.deepEqual(await directRelations(lab, north, saml.subject), newRoles);
-      const grants = await memberOperations(lab, north, saml.subject);
+      assert.deepEqual(await directRelations(lab, north, northUser.subject), newRoles);
+      const grants = await memberOperations(lab, north, northUser.subject);
       assert.equal(grants.length, 2);
       assert(grants.every(({ state, dispatches }) => state === "completed" && dispatches === 1));
       assert.deepEqual(grants.map(({ roles }) => roles[0]).sort(), [approver, viewer].sort());
 
       stage = "SCIM removal and surviving sibling";
-      await saml.scim.remove(saml.subject);
+      await northUser.scim.remove(northUser.subject);
       await waitFor(
-        async () => (await saml.scim.status(saml.subject)) === 404,
+        async () => (await northUser.scim.status(northUser.subject)) === 404,
         "SCIM removal",
         15_000,
       );
-      const removed = await observeDirectory(saml, saml.subject, replay);
+      const removed = await observeDirectory(northUser, northUser.subject, replay);
       assert(removed.state === "missing");
       assert.equal((await a.call("directoryObserve", reactivation)).state, "missing");
       await b.call(
@@ -800,17 +863,19 @@ export async function managedEnterpriseLane(lab, pair, { directories }) {
       });
       await can(a, southSession, south, true, { policies });
       assert.deepEqual(
-        await directRelations(lab, north, saml.subject),
+        await directRelations(lab, north, northUser.subject),
         newRoles,
         "Identity refusal control requires the stale member tuple to remain",
       );
       assert.deepEqual(
-        await directRelations(lab, south, oidc.subject),
+        await directRelations(lab, south, southUser.subject),
         expectedRoles,
         "Unrelated directory grant changed",
       );
       return {
         pair: pair.join("-"),
+        scimProtocol: protocol,
+        updatePreservedGrant: true,
         saml: "verified",
         oidc: "verified",
         scimAdmission: true,
@@ -860,7 +925,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             async (fixture) => {
               const result = [];
               for (const languages of pair ? [pair.slice(1)] : matrix) {
-                result.push(await managedEnterpriseLane(lab, languages, fixture));
+                for (const protocol of ["saml", "oidc"]) {
+                  result.push(await managedEnterpriseLane(lab, languages, fixture, protocol));
+                }
               }
               return result;
             },
