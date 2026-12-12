@@ -215,13 +215,18 @@ export async function qualifyTimeouts(lab, a, b, { workspace, south, credential,
   await a.call("authenticate", { actor: "operator", credential });
   assert.equal(
     (
-      await a.call("add", {
-        actor: "operator",
-        workspace,
-        target: users.reader.id,
-        roles: ["admin"],
-        key: randomUUID(),
-      })
+      await a.call(
+        "add",
+        {
+          actor: "operator",
+          workspace,
+          target: users.reader.id,
+          roles: ["admin"],
+          key: randomUUID(),
+        },
+        undefined,
+        await load(),
+      )
     ).status,
     "confirmed",
   );
