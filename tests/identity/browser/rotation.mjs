@@ -22,7 +22,7 @@ async function cannotReturn(worker, credential) {
   await worker.call("refresh", { credential }, "unauthenticated");
 }
 
-export async function rotateAndLogout(lab, a, b, store, sessions, workspace) {
+export async function rotateAndLogout(lab, a, b, store, sessions, workspace, record) {
   const before = await counts(lab);
   const user = lab.users.operator;
   assert.equal(new Set(sessions.map(({ session }) => session.clientId)).size, sessions.length);
@@ -94,10 +94,18 @@ export async function rotateAndLogout(lab, a, b, store, sessions, workspace) {
         user,
       );
     }
+    assert.deepEqual(
+      await counts(lab),
+      before,
+      "Refresh or logout changed the number of issued families",
+    );
+    record?.(
+      "I8",
+      "rotate-refresh-and-logout",
+      profile,
+      "unauthenticated",
+      ["old-family-cannot-return", "unrelated-client-usable"],
+      { workspace, operationId: key, receiptIds: [key] },
+    );
   }
-  assert.deepEqual(
-    await counts(lab),
-    before,
-    "Refresh or logout changed the number of issued families",
-  );
 }

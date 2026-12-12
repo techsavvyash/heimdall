@@ -168,6 +168,7 @@ export function worker(command, dbURL, address) {
   const queues = lines[Symbol.asyncIterator]();
   const exited = once(child, "exit");
   return {
+    pid: child.pid,
     async call(message) {
       child.stdin.write(JSON.stringify(message) + "\n");
       const next = await queues.next();
