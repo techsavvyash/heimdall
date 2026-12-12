@@ -4,12 +4,14 @@ import type { AuditedAuthentication } from "./audited-authentication.js";
 import { createOutboundAuthorization, type OutboundRuntimePorts } from "./outbound-runtime.js";
 import { encodeIdentity } from "./identity-encoding.js";
 import { HeimdallError } from "./errors.js";
+import type { ClientRegistry } from "./execution/client-policy.js";
 import type { PinnedModel } from "./model-binding.js";
 
 interface Ports {
   auth: AuditedAuthentication;
   scope: GuardScope;
-  model: PinnedModel;
+  model: Pick<PinnedModel, "check">;
+  clients: ClientRegistry;
   modelId: string;
   manifestVersion: number;
   permissions: Record<string, string>;
@@ -21,6 +23,7 @@ export function tenantGuard({
   auth,
   scope,
   model,
+  clients,
   modelId,
   manifestVersion,
   permissions,
@@ -28,6 +31,15 @@ export function tenantGuard({
   resource,
 }: Ports) {
   const workspace = scope.workspaceId;
+  function verifiedActor(actor: DecisionActor) {
+    const verified = auth.verifiedActors(actor);
+    if (
+      !actor.clientId ||
+      !clients.accepts(actor.clientId, verified.identity.actor.kind, verified.identity.mode)
+    )
+      throw new HeimdallError("unauthenticated");
+    return verified;
+  }
   const authorize = createOutboundAuthorization({
     now: Date.now,
     audit: (actor, request, evaluate, signal) =>
@@ -44,7 +56,7 @@ export function tenantGuard({
         false,
         "composite",
       ),
-    identity: async (actor) => auth.verifiedActors(actor),
+    identity: async (actor) => verifiedActor(actor),
     workspace: (actor: DecisionActor, request, permission, parent, signal) => {
       if (!Object.hasOwn(permissions, permission)) throw new HeimdallError("invalid_argument");
       return auth.checkPermission(
@@ -66,7 +78,7 @@ export function tenantGuard({
             return false;
           const {
             identity: { authority },
-          } = auth.verifiedActors(actor);
+          } = verifiedActor(actor);
           return model.check(
             encodeIdentity(authority.issuer, authority.subject),
             workspace,

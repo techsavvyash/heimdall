@@ -7,11 +7,15 @@ import (
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/delegation"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/execution"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/outbound"
 )
 
 func verifiedGuardActor(actor *Principal) (outbound.Identity, time.Time, error) {
+	if !identity.IsSessionBound(actor) || actor.ClientID() == "" {
+		return outbound.Identity{}, time.Time{}, ErrUnauthenticated
+	}
 	id := actor.Identity()
 	if actor.Kind() != "human" && actor.Kind() != "agent" {
 		return outbound.Identity{}, time.Time{}, ErrUnauthenticated
@@ -38,15 +42,25 @@ func verifiedGuardActor(actor *Principal) (outbound.Identity, time.Time, error) 
 
 type guardResourceCheck func(context.Context, *Principal, outbound.Request, outbound.Check, string) (outbound.CheckDecision, error)
 
-func (p policyAdministration) bindGuard(client *Client, managed *ManagedStorage, artifact contract.TenantModel, resource guardResourceCheck) {
+func (p policyAdministration) bindGuard(client *Client, managed *ManagedStorage, registry *execution.Registry, artifact contract.TenantModel, resource guardResourceCheck) {
+	if client == nil || client.bound == nil || managed == nil || managed.Allows == nil || registry == nil {
+		return
+	}
 	cfg := p.cfg
+	verified := func(actor *Principal) (outbound.Identity, time.Time, error) {
+		who, at, err := verifiedGuardActor(actor)
+		if err != nil {
+			return outbound.Identity{}, time.Time{}, err
+		}
+		if !registry.Accepts(actor.ClientID(), who.Actor.Kind, who.Mode) {
+			return outbound.Identity{}, time.Time{}, ErrUnauthenticated
+		}
+		return who, at, nil
+	}
 	client.outboundGuard = func(tenant string) (outbound.Scope, outbound.Authorize[*Principal]) {
 		scope := outbound.Scope{ProductID: cfg.ProductID, Environment: cfg.Environment, WorkspaceID: tenant}
 		active := func(ctx context.Context) (bool, error) {
-			if managed != nil {
-				return managed.Allows(ctx, tenant)
-			}
-			return true, nil
+			return managed.Allows(ctx, tenant)
 		}
 		return scope, newOutboundAuthorization(outboundAuthorizationPorts{
 			now: time.Now,
@@ -57,7 +71,7 @@ func (p policyAdministration) bindGuard(client *Client, managed *ManagedStorage,
 				return p.auth.CheckComposite(ctx, actor, tenant, "guard.attempt", cfg.OpenFGA.ModelID, cfg.ManifestVersion, "", "outbound_operation", req.OperationID, evaluate)
 			},
 			identity: func(_ context.Context, actor *Principal, _ outbound.Request) (outbound.Identity, time.Time, error) {
-				return verifiedGuardActor(actor)
+				return verified(actor)
 			},
 			workspace: func(ctx context.Context, actor *Principal, req outbound.Request, permission, parent string) (bool, error) {
 				if _, ok := artifact.Permissions[permission]; !ok {
@@ -70,7 +84,7 @@ func (p policyAdministration) bindGuard(client *Client, managed *ManagedStorage,
 					if ok, err := p.auth.AdmitTarget(ctx, actor, tenant, identity.BusinessTarget{Permission: permission}, permission != req.Action); err != nil || !ok {
 						return false, err
 					}
-					who, _, err := verifiedGuardActor(actor)
+					who, _, err := verified(actor)
 					if err != nil {
 						return false, err
 					}
