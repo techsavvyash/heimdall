@@ -18,10 +18,11 @@ import (
 
 type Config struct{ URL, StoreID, ModelID, Profile, PrivateHTTPOrigin string }
 type PinnedModel struct {
-	config     Config
-	compiled   contract.TenantModel
-	credential func(context.Context) (string, error)
-	client     *http.Client
+	config            Config
+	compiled          contract.TenantModel
+	credential        func(context.Context) (string, error)
+	client            *http.Client
+	membershipContext MembershipContext
 }
 type Verified struct {
 	storeID, modelID string
@@ -58,7 +59,7 @@ func New(config Config, manifest contract.Manifest, binding contract.Binding, ar
 	if e != nil || len(raw) > 1048576 {
 		return nil, contract.ErrInvalidArgument
 	}
-	return &PinnedModel{config, compiled, credential, HTTPClient(config.PrivateHTTPOrigin != "")}, nil
+	return &PinnedModel{config: config, compiled: compiled, credential: credential, client: HTTPClient(config.PrivateHTTPOrigin != "")}, nil
 }
 
 var privateTransport = &http.Transport{MaxIdleConns: 32, IdleConnTimeout: 90 * time.Second}
@@ -274,7 +275,7 @@ func (p *PinnedModel) Check(ctx context.Context, user, workspace, permission str
 	if !ok {
 		return false, contract.ErrInvalidArgument
 	}
-	return p.checkRelation(ctx, user, workspace, relation)
+	return p.checkObject(ctx, user, "workspace:"+workspace, relation, "", workspace)
 }
 
 func (p *PinnedModel) CheckMembership(ctx context.Context, user, workspace string) (bool, error) {
@@ -290,7 +291,7 @@ func (p *PinnedModel) CheckRole(ctx context.Context, user, workspace, role strin
 }
 
 func (p *PinnedModel) checkRelation(ctx context.Context, user, workspace, relation string) (bool, error) {
-	return p.checkObject(ctx, user, "workspace:"+workspace, relation, "")
+	return p.checkObject(ctx, user, "workspace:"+workspace, relation, "", "")
 }
 
 func (p *PinnedModel) ResourcePermission(kind, permission string) bool {
@@ -305,17 +306,30 @@ func (p *PinnedModel) CheckResource(ctx context.Context, user, workspace, kind, 
 		return false, contract.ErrInvalidArgument
 	}
 	digest := sha256.Sum256([]byte(workspace + ":" + id))
-	return p.checkObject(ctx, user, mapping.Type+":"+hex.EncodeToString(digest[:]), relation, workspace)
+	return p.checkObject(ctx, user, mapping.Type+":"+hex.EncodeToString(digest[:]), relation, workspace, workspace)
 }
 
-func (p *PinnedModel) checkObject(ctx context.Context, user, object, relation, parent string) (bool, error) {
+func (p *PinnedModel) checkObject(ctx context.Context, user, object, relation, parent, workspace string) (bool, error) {
 	input := map[string]any{
 		"authorization_model_id": p.config.ModelID,
 		"tuple_key":              map[string]string{"user": user, "object": object, "relation": relation},
 		"consistency":            "HIGHER_CONSISTENCY",
 	}
+	var tuples []contract.GraphTuple
 	if parent != "" {
-		input["contextual_tuples"] = map[string]any{"tuple_keys": []map[string]string{{"user": "workspace:" + parent, "object": object, "relation": "parent"}}}
+		tuples = append(tuples, contract.GraphTuple{User: "workspace:" + parent, Object: object, Relation: "parent"})
+	}
+	if workspace != "" {
+		extra, err := p.membership(ctx, user, workspace)
+		if err != nil {
+			return false, err
+		}
+		if extra != nil {
+			tuples = append(tuples, *extra)
+		}
+	}
+	if len(tuples) > 0 {
+		input["contextual_tuples"] = map[string]any{"tuple_keys": tuples}
 	}
 	body, err := json.Marshal(input)
 	if err != nil {

@@ -15,11 +15,7 @@ type Binding struct {
 	ManifestVersion int    `json:"manifestVersion"`
 }
 
-type Tuple struct {
-	User     string `json:"user"`
-	Relation string `json:"relation"`
-	Object   string `json:"object"`
-}
+type Tuple = contract.GraphTuple
 
 type Change struct {
 	Tuple   Tuple `json:"tuple"`

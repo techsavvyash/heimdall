@@ -37,6 +37,10 @@ func (p *PinnedModel) CheckBatch(ctx context.Context, user, workspace string, pe
 	if len(permissions) < 1 || len(permissions) > 50 {
 		return nil, contract.ErrInvalidArgument
 	}
+	extra, err := p.membership(ctx, user, workspace)
+	if err != nil {
+		return nil, err
+	}
 	seen := make(map[string]bool, len(permissions))
 	ids := make([]string, len(permissions))
 	checks := make([]map[string]any, len(permissions))
@@ -50,6 +54,9 @@ func (p *PinnedModel) CheckBatch(ctx context.Context, user, workspace string, pe
 		rand.Read(id[:])
 		ids[i] = hex.EncodeToString(id[:])
 		checks[i] = map[string]any{"tuple_key": map[string]string{"object": "workspace:" + workspace, "user": user, "relation": relation}, "correlation_id": ids[i]}
+		if extra != nil {
+			checks[i]["contextual_tuples"] = map[string]any{"tuple_keys": []contract.GraphTuple{*extra}}
+		}
 	}
 	payload, err := json.Marshal(map[string]any{"checks": checks, "authorization_model_id": p.config.ModelID, "consistency": "HIGHER_CONSISTENCY"})
 	if err != nil {
