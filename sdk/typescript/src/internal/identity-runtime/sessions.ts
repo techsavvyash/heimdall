@@ -29,6 +29,7 @@ export function configureSessions(
   ports: Ports,
   options: IdentityOptions,
   clients: readonly SignInClient[],
+  checkSession: NonNullable<Options["checkSession"]>,
 ) {
   const { auth, storage } = ports;
   const endpoints = new Map(
@@ -66,6 +67,7 @@ export function configureSessions(
             ),
         }
       : {}),
+    checkSession,
     verifyAccess,
     async exchangeRefresh(scope, refresh, signal) {
       const endpoint = endpoints.get(scope.clientId);

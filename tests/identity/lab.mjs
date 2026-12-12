@@ -54,7 +54,8 @@ export async function withIdentityLab(
           });
           const processes = new Set();
           function open(language) {
-            const child = worker(language, paths, db.writerURL);
+            // Give the SDK's 18-second deadline time to return a typed failure.
+            const child = worker(language, paths, db.writerURL, 21000);
             processes.add(child);
             return {
               language,

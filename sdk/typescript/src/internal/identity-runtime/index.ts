@@ -147,6 +147,8 @@ async function complete(
     clientId,
     {
       flow: input.flow,
+      providerSessionId: input.providerSession.sessionId,
+      providerVerifiedAt: input.providerSession.verifiedAt,
       evidence: input.evidence,
       authenticatedAt: input.authenticatedAt,
       tokens: { accessToken: input.accessToken, refreshToken: input.refreshToken },
@@ -227,7 +229,7 @@ export async function createBoundIdentity(
     },
     signal,
   );
-  const runtime = configureSessions(ports, options, clients);
+  const runtime = configureSessions(ports, options, clients, provider.checkSession);
   const api = controls(ports, runtime);
   const flow = new SignIn<IssuedSession>(
     {

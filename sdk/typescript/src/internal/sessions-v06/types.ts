@@ -44,6 +44,13 @@ export type Options = Readonly<{
   clients: Readonly<Record<string, ClientLimits>>;
   workspace?: WorkspacePolicy;
   cipher: RecordCipher;
+  checkSession?(
+    sessionId: string,
+    subject: string,
+    verifiedAt: number,
+    enterprise: boolean,
+    signal: AbortSignal,
+  ): Promise<void>;
   verifyAccess(scope: BindingScope, token: string, signal: AbortSignal): Promise<LiveAccess>;
   exchangeRefresh(
     scope: BindingScope,
@@ -61,6 +68,8 @@ export type Issue = Execution & {
   flow: string;
   evidence: ProviderEvidence;
   tokens: ProviderTokens;
+  providerSessionId?: string;
+  providerVerifiedAt?: number;
   authenticatedAt?: number;
   workspaceId?: string;
   deviceLabel?: string;

@@ -43,11 +43,11 @@ func validSessionHandle(raw string) bool {
 	return err == nil && len(value) == 32
 }
 
-func (b *boundIdentity) configureSessions(metadata identity.OIDCMetadata, clients []signin.ClientRegistration) error {
+func (b *boundIdentity) configureSessions(metadata identity.OIDCMetadata, clients []signin.ClientRegistration, provider *signin.ZitadelProvider) error {
 	cfg := b.cfg
 	deployed := SessionDeployment{ProductID: cfg.ProductID, Environment: cfg.Environment, Issuer: cfg.Issuer, Audience: cfg.Audience}
 	endpoints := make(map[string]*identity.TokenEndpoint, len(clients))
-	opts := sessionsv06.Options{Clients: map[string]SessionLimits{}, Cipher: b.storage.Cipher, Workspace: b.options.Workspace}
+	opts := sessionsv06.Options{CheckSession: provider.CheckSession, Clients: map[string]SessionLimits{}, Cipher: b.storage.Cipher, Workspace: b.options.Workspace}
 	for i, client := range clients {
 		endpoint, err := identity.NewTokenEndpoint(metadata, client.ClientID, client.ClientSecret)
 		if err != nil {

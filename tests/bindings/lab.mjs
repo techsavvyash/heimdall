@@ -113,7 +113,7 @@ export async function withBinaries(processMode, languages, run) {
   }
 }
 
-export function worker(language, paths, databaseURL) {
+export function worker(language, paths, databaseURL, watchdogMs = 9000) {
   const child = spawn(
     language === "ts" ? process.execPath : paths.go,
     language === "ts" ? [paths.ts] : [],
@@ -128,7 +128,7 @@ export function worker(language, paths, databaseURL) {
     child.stdin.write(JSON.stringify({ scope, request }) + "\n");
     const { done, value } = await Promise.race([
       lines.next(),
-      delay(9000, { done: true }, { ref: false }),
+      delay(watchdogMs, { done: true }, { ref: false }),
     ]);
     assert(!done, language + " worker ended or timed out at " + request.op);
     const result = JSON.parse(value);

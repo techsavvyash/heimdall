@@ -2,8 +2,11 @@ package sessionsv06
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -107,6 +110,35 @@ func (r *Runtime) live(ctx context.Context, scope binding.Scope, accessToken, su
 	return live, nil
 }
 
+// A new token is insufficient evidence that the login session is still live.
+func (r *Runtime) checkOrigin(ctx context.Context, t storedTokens, family *binding.Family) error {
+	if r.options.CheckSession == nil {
+		return nil
+	}
+	if !identifier.MatchString(t.ProviderSessionID) || !millis(t.ProviderVerifiedAt) {
+		return contract.ErrUnauthenticated
+	}
+	if t.EnterpriseEvidence != nil {
+		e, err := contract.ReadEnterpriseEvidence(t.EnterpriseEvidence)
+		if err != nil || e.ProviderSessionID != t.ProviderSessionID || e.VerifiedAt != t.ProviderVerifiedAt {
+			return contract.ErrUnauthenticated
+		}
+	}
+	_, err := dependency(ctx, func(ctx context.Context) (bool, error) {
+		return true, r.options.CheckSession(ctx, t.ProviderSessionID, t.ProviderSubject, t.ProviderVerifiedAt, t.EnterpriseEvidence != nil)
+	})
+	if family != nil && errors.Is(err, contract.ErrUnauthenticated) {
+		var nonce [16]byte
+		rand.Read(nonce[:])
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, e := r.Revoke(cleanup, Actor{Principal: family.Principal}, family.FamilyID, hex.EncodeToString(nonce[:])); e != nil {
+			return e
+		}
+	}
+	return err
+}
+
 func (r *Runtime) Begin(ctx context.Context, clientID string, execution *binding.ExecutionBinding) (binding.Flow, error) {
 	if err := checkContext(ctx); err != nil {
 		return binding.Flow{}, err
@@ -155,7 +187,12 @@ func (r *Runtime) Issue(ctx context.Context, clientID string, input Issue) (bind
 	proof.ExpiresAt = min(proof.ExpiresAt, live.ExpiresAt)
 	p.DeviceLabel = input.DeviceLabel
 	stored := storedTokens{
-		ProviderTokens: input.Tokens, ProviderSubject: proof.Subject, EnterpriseEvidence: enterprisePayload(input.EnterpriseEvidence),
+		ProviderTokens: input.Tokens, ProviderSessionID: input.ProviderSessionID, ProviderVerifiedAt: input.ProviderVerifiedAt, ProviderSubject: proof.Subject, EnterpriseEvidence: enterprisePayload(input.EnterpriseEvidence),
+	}
+	if proof.Kind == binding.HumanEvidence {
+		if err := r.checkOrigin(ctx, stored, nil); err != nil {
+			return binding.IssuedFamily{}, err
+		}
 	}
 	store, _ := r.store(p, func(p *projection) error {
 		var selected struct {
@@ -222,6 +259,8 @@ func (r *Runtime) Use(ctx context.Context, clientID string, input Use) (Used, er
 	kind := binding.HumanEvidence
 	if inspected.Kind == binding.AgentFamily {
 		kind = binding.MachineEvidence
+	} else if err := r.checkOrigin(ctx, tokens, &inspected); err != nil {
+		return Used{}, err
 	}
 	live, err := r.live(ctx, scope, tokens.AccessToken, tokens.ProviderSubject, kind)
 	if err != nil {
@@ -279,6 +318,9 @@ func (r *Runtime) Refresh(ctx context.Context, clientID string, input Use) (bind
 	if err != nil || previous.RefreshToken == "" {
 		return binding.Family{}, contract.ErrUnavailable
 	}
+	if err := r.checkOrigin(ctx, previous, &reserved.Family); err != nil {
+		return binding.Family{}, err
+	}
 	// Any possible dispatch consumes the attempt. The old family stays
 	// closed on a lost reply because replaying its predecessor can be unsafe.
 	exchanged, err := dependency(ctx, func(ctx context.Context) (RefreshedTokens, error) {
@@ -298,13 +340,16 @@ func (r *Runtime) Refresh(ctx context.Context, clientID string, input Use) (bind
 		return binding.Family{}, err
 	}
 	evidence.ExpiresAt = min(evidence.ExpiresAt, live.ExpiresAt)
+	if err := r.checkOrigin(ctx, previous, &reserved.Family); err != nil {
+		return binding.Family{}, err
+	}
 	p, err = r.fields(ctx, scope, input.WorkspaceID, "finish")
 	if err != nil {
 		return binding.Family{}, err
 	}
 	p.ExpectedRevision = reserved.Revision
 	p.Envelope, err = sealTokens(r.options.Cipher, scope, reserved.FamilyID, reserved.Revision+1, storedTokens{
-		ProviderTokens: tokens, ProviderSubject: previous.ProviderSubject, EnterpriseEvidence: previous.EnterpriseEvidence,
+		ProviderTokens: tokens, ProviderSessionID: previous.ProviderSessionID, ProviderVerifiedAt: previous.ProviderVerifiedAt, ProviderSubject: previous.ProviderSubject, EnterpriseEvidence: previous.EnterpriseEvidence,
 	})
 	if err != nil {
 		return binding.Family{}, err
