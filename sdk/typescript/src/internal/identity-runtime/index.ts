@@ -10,7 +10,7 @@ import { SignIn } from "../sign-in/flow.js";
 import { PostgresSignInStore } from "../sign-in/postgres.js";
 import type { Completion } from "../sign-in/types.js";
 import { createZitadelSignInProvider } from "../sign-in/zitadel.js";
-import { auditEligibility, currentPolicy } from "./policy.js";
+import { auditEligibility, currentPolicy, checkWorkspace } from "./policy.js";
 import { configureSessions, controls, requestSignal } from "./sessions.js";
 import type {
   BoundIdentity,
@@ -225,7 +225,10 @@ export async function createBoundIdentity(
   ports: Ports,
   options: IdentityOptions,
   signal: AbortSignal,
-): Promise<BoundIdentity> {
+): Promise<{
+  api: BoundIdentity;
+  activeHuman(subject: string, workspaceId: string, signal: AbortSignal): Promise<boolean>;
+}> {
   const { storage, scope } = ports;
   await checkRefreshCleanup(storage.pool, scope, signal);
   const [clientSecret, loginCredential] = await Promise.all([
@@ -289,5 +292,13 @@ export async function createBoundIdentity(
       return flow.advance(copy, s);
     },
   };
-  return Object.freeze({ ...api, signIn: Object.freeze(signIn) });
+  return {
+    api: Object.freeze({ ...api, signIn: Object.freeze(signIn) }),
+    async activeHuman(subject, workspaceId, signal) {
+      if (!(await provider.activeParticipant(subject, signal))) return false;
+      // An absent human cannot satisfy an SSO challenge solely by having a live account.
+      await checkWorkspace(ports, options, workspaceId, ports.clientId, subject, undefined, signal);
+      return true;
+    },
+  };
 }

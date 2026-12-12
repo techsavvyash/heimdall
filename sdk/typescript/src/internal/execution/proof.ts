@@ -25,7 +25,7 @@ export type Assignment = Readonly<{
 }>;
 // Length-prefixed UTF-8 keeps structured references unambiguous across runtimes.
 // Only the trusted verifier can supply the binding. This hash is never a credential.
-function reference(domain: string, ...fields: string[]) {
+export function reference(domain: string, ...fields: string[]) {
   const h = createHash("sha256").update("heimdall.execution.v1\0");
   for (const part of [domain, ...fields]) {
     if (typeof part !== "string" || !part.isWellFormed() || Buffer.byteLength(part) > 16384)

@@ -1,3 +1,11 @@
+import {
+  createAuthority,
+  captureAuthority,
+  type AuthorityOptions,
+} from "./internal/execution/authority.js";
+import type { Agents } from "./internal/execution/administration.js";
+import type { Handoffs } from "./internal/execution/handoff.js";
+import type { Executions } from "./internal/execution/types.js";
 import type { Mode } from "./internal/execution/client-policy.js";
 import type { Person } from "./internal/execution/proof.js";
 import { captureIdentity, createBoundIdentity } from "./internal/identity-runtime/index.js";
@@ -84,6 +92,7 @@ export type RuntimeStorage = {
   };
 };
 export type RuntimeOptions = {
+  authority?: AuthorityOptions;
   identity?: IdentityOptions;
   policyVersion: string;
   tenantSSOPolicy?: TenantSSOPolicySource;
@@ -174,29 +183,34 @@ export type ResourceDiscovery = {
   }>;
 };
 
-export type Tenant = Readonly<{
-  resource(type: string, id: string): Resource;
-  createResourceDiscovery(
-    type: string,
-    permission: string,
-    options: ResourceDiscoveryOptions,
-  ): ResourceDiscovery;
-  memberships?: Memberships;
-  retire?(
-    actor: Principal,
-    input: WorkspaceRetirementInput,
-    call: { signal: AbortSignal },
-  ): Promise<WorkspaceRetirementStatus>;
-  suspend?: LifecycleChange;
-  resume?: LifecycleChange;
-  roles(actor: Principal, options: { signal: AbortSignal }): Promise<string[]>;
-  can(actor: DecisionActor, permission: string, options: { signal: AbortSignal }): Promise<boolean>;
-  require(
-    actor: DecisionActor,
-    permission: string,
-    options: { signal: AbortSignal },
-  ): Promise<void>;
-}>;
+export type Tenant = Partial<Handoffs> &
+  Readonly<{
+    resource(type: string, id: string): Resource;
+    createResourceDiscovery(
+      type: string,
+      permission: string,
+      options: ResourceDiscoveryOptions,
+    ): ResourceDiscovery;
+    memberships?: Memberships;
+    retire?(
+      actor: Principal,
+      input: WorkspaceRetirementInput,
+      call: { signal: AbortSignal },
+    ): Promise<WorkspaceRetirementStatus>;
+    suspend?: LifecycleChange;
+    resume?: LifecycleChange;
+    roles(actor: Principal, options: { signal: AbortSignal }): Promise<string[]>;
+    can(
+      actor: DecisionActor,
+      permission: string,
+      options: { signal: AbortSignal },
+    ): Promise<boolean>;
+    require(
+      actor: DecisionActor,
+      permission: string,
+      options: { signal: AbortSignal },
+    ): Promise<void>;
+  }>;
 export type ManagedExportPolicy = (
   scope: MaintenanceContext,
   signal: AbortSignal,
@@ -210,6 +224,8 @@ type ExportCall = (
 
 export type Heimdall = Partial<BoundIdentity> &
   Readonly<{
+    agents?: Agents;
+    executions?: Executions;
     tenant(id: string): Tenant;
     onboarding?: WorkspaceOnboarding;
     reconcile?: WorkspaceOnboarding["reconcile"];
@@ -230,6 +246,12 @@ export type Heimdall = Partial<BoundIdentity> &
   }>;
 
 /** Construct a scoped core runtime. Storage ports are trusted durable product integrations. */
+export function createHeimdall(
+  configJSON: string,
+  manifestJSON: string,
+  options: RuntimeOptions & { identity: IdentityOptions; authority: AuthorityOptions },
+  request: { signal: AbortSignal },
+): Promise<Heimdall & BoundIdentity & { readonly executions: Executions }>;
 export function createHeimdall(
   configJSON: string,
   manifestJSON: string,
@@ -403,6 +425,18 @@ function configureRuntime(
   const snapshotExport = exportReader?.withSnapshot.bind(exportReader);
   const identity = options.identity !== undefined ? captureIdentity(options.identity) : undefined;
   const boundSessions = storage.boundSessions;
+  if (options.authority !== undefined && (!managed || !operations || !boundSessions))
+    throw new HeimdallError("invalid_argument");
+  const authorityConfig =
+    options.authority === undefined
+      ? undefined
+      : captureAuthority(options.authority, identity, (permission, type) =>
+          type === undefined
+            ? Object.hasOwn(artifact.permissions, permission)
+            : !!artifact.resources &&
+              Object.hasOwn(artifact.resources, type) &&
+              Object.hasOwn(artifact.resources[type]!.permissions, permission),
+        );
   const freshnessMs = identity ? 0 : (options.identityFreshnessMs ?? 60000);
   const profile = config.transportProfile ?? "production";
   const directory =
@@ -443,6 +477,7 @@ function configureRuntime(
     freshnessMs,
     identity,
     boundSessions,
+    authorityConfig,
     profile,
     directory,
   };
@@ -484,6 +519,7 @@ export function initializeRuntime(
       freshnessMs,
       identity,
       boundSessions,
+      authorityConfig,
       profile,
       directory,
     } = yield* domainSync(() => configureRuntime(configJSON, manifestJSON, options, signal));
@@ -564,6 +600,7 @@ export function initializeRuntime(
         call.signal,
       );
     };
+    let authority: Awaited<ReturnType<typeof createAuthority>> | undefined;
     function tenant(id: string) {
       if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(id))
         throw new HeimdallError("invalid_argument");
@@ -765,6 +802,7 @@ export function initializeRuntime(
         );
       };
       const promise: Tenant = Object.freeze({
+        ...authority?.tenant(id),
         ...(administration
           ? {
               ...administration,
@@ -923,6 +961,7 @@ export function initializeRuntime(
               createBoundIdentity(
                 {
                   auth: authentication,
+                  ...(authorityConfig ? { agentClients: authorityConfig.agentClients } : {}),
                   storage: boundSessions,
                   append,
                   tenant: (id) => tenant(id).promise,
@@ -949,8 +988,38 @@ export function initializeRuntime(
             signal,
           )
         : undefined;
+    if (authorityConfig) {
+      if (!bound || !boundSessions || !managed)
+        return yield* Effect.fail(new HeimdallError("invalid_argument"));
+      const dependencies = {
+        scope: Object.freeze({
+          issuer: config.issuer,
+          productId: config.productId,
+          environment: config.environment,
+          audience: config.audience,
+        }),
+        auth: authentication,
+        bound,
+        model,
+        allows: managed.allows,
+        resourceAccess,
+        profile,
+        policyVersion,
+        append,
+        modelId: config.openfga.modelId,
+        manifestVersion: config.manifestVersion,
+        clientId: config.clientId,
+        clientSecret: secret,
+        pool: boundSessions.pool,
+      };
+      authority = yield* providerPromise(
+        () => bounded((s) => createAuthority(dependencies, authorityConfig, s), signal),
+        signal,
+      );
+    }
     const promise: Heimdall = Object.freeze({
-      ...bound,
+      ...authority?.api,
+      ...bound?.api,
       ...(onboarding
         ? {
             onboarding,
@@ -1010,6 +1079,6 @@ export function initializeRuntime(
           runRequest(call, (signal) => verify(raw, signal)),
       }),
     });
-    return { promise, tenant, verify, createSessions, bound };
+    return { promise, tenant, verify, createSessions, bound: bound?.api };
   });
 }

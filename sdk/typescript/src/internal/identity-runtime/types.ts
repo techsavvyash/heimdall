@@ -90,6 +90,7 @@ export type BoundIdentity = Readonly<{
   sessions: SessionControls;
 }>;
 export type Ports = Readonly<{
+  agentClients?: readonly string[];
   scope: Deployment;
   profile: "production" | "loopback";
   clientId: string;

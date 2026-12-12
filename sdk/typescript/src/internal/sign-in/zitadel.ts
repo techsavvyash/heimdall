@@ -104,6 +104,7 @@ async function readJSON<T>(response: Response, signal: AbortSignal): Promise<T> 
 }
 
 type ZitadelProvider = Provider & {
+  activeParticipant(subject: string, signal: AbortSignal): Promise<boolean>;
   checkSession(
     sessionId: string,
     subject: string,
@@ -352,6 +353,22 @@ export async function createZitadelSignInProvider(
   }
 
   return Object.freeze({
+    async activeParticipant(subject, signal) {
+      if (!id(subject) || subject.startsWith("heimdall_agent_")) return false;
+      const { response, operation } = await request(
+        new URL("/v2/users/" + subject, issuer),
+        { headers: { authorization: "Bearer " + loginCredential, accept: "application/json" } },
+        signal,
+      );
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        if (response.status === 404) return false;
+        throw unavailable();
+      }
+      const { user } = await readJSON<{ user?: User }>(response, operation);
+      if (!user || user.userId !== subject || !user.state) throw unavailable();
+      return activeHuman(user, subject) && user.human.passwordChangeRequired !== true;
+    },
     async checkSession(sessionId, subject, verifiedAt, enterprise, signal) {
       if (!id(sessionId) || !id(subject) || !timestamp(verifiedAt)) throw refused();
       const { response, operation } = await request(

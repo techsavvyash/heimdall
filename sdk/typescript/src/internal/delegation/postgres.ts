@@ -159,6 +159,19 @@ async function applyWrite(
 export class PostgresStore implements Store {
   constructor(readonly pool: Pool) {}
 
+  async ready(signal: AbortSignal) {
+    return this.#read(signal, async (client) => {
+      const result = await client.query<{
+        ready: boolean;
+      }>(`SELECT has_table_privilege('heimdall_delegation.records','SELECT') AND
+     has_table_privilege('heimdall_delegation.records','INSERT') AND
+     has_table_privilege('heimdall_delegation.records','UPDATE') AND
+     has_table_privilege('heimdall_delegation.operation_receipts','SELECT') AND
+     has_table_privilege('heimdall_delegation.operation_receipts','INSERT') AS ready`);
+      if (result.rows[0]?.ready !== true) unavailable();
+    });
+  }
+
   async read<T>(
     scope: Scope,
     signal: AbortSignal,

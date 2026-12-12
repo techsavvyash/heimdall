@@ -1,3 +1,29 @@
+export type { AuthorityOptions } from "./internal/execution/authority.js";
+export type {
+  Executions,
+  ExecutionCredential,
+  TaskLimits,
+  TaskAssignment,
+  HumanWorkload,
+} from "./internal/execution/types.js";
+export type { ClientPolicy, ClientRule } from "./internal/execution/client-policy.js";
+export type { AgentOptions, Agents } from "./internal/execution/administration.js";
+export type { Handoffs } from "./internal/execution/handoff.js";
+export type {
+  HostWorkloadVerifier,
+  WorkloadRegistration,
+  WorkloadInvocation,
+  SpiffeBinding,
+  ExecutionMode,
+} from "./internal/agents/types.js";
+export type {
+  ActorRef as TaskActor,
+  Target as TaskTarget,
+  OperationReceipt as ExecutionReceipt,
+  Limits as DelegationLimits,
+  AuthorityCheck,
+  Scope as AuthorityScope,
+} from "./internal/delegation/types.js";
 export type {
   IdentityOptions,
   SignInClient,

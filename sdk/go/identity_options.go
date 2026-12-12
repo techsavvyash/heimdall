@@ -99,18 +99,23 @@ func captureIdentity(options *IdentityOptions) (*IdentityOptions, error) {
 }
 
 type boundIdentity struct {
-	client    *Client
-	cfg       configuration.Config
-	options   IdentityOptions
-	storage   postgres.BoundSessionStore
-	manifest  contract.Manifest
-	sessions  *sessionsv06.Runtime
-	flow      *signin.Flow[IssuedSession]
-	tenantSSO TenantSSOPolicySource
+	agentClients []string
+	provider     *signin.ZitadelProvider
+	client       *Client
+	cfg          configuration.Config
+	options      IdentityOptions
+	storage      postgres.BoundSessionStore
+	manifest     contract.Manifest
+	sessions     *sessionsv06.Runtime
+	flow         *signin.Flow[IssuedSession]
+	tenantSSO    TenantSSOPolicySource
 }
 
 func newBoundIdentity(ctx context.Context, c *Client, opts Options, cfg configuration.Config, profile string, metadata identity.OIDCMetadata, manifest contract.Manifest) (*boundIdentity, error) {
 	b := &boundIdentity{client: c, cfg: cfg, options: *opts.Identity, storage: *opts.Storage.BoundSessions, manifest: manifest, tenantSSO: opts.TenantSSOPolicy}
+	if opts.Authority != nil {
+		b.agentClients = opts.Authority.agentClients
+	}
 	o := b.options
 	secret, err := auditflow.LoadCredential(ctx, opts.Credentials.ClientSecret)
 	if err != nil {
@@ -135,6 +140,7 @@ func newBoundIdentity(ctx context.Context, c *Client, opts Options, cfg configur
 	if err != nil {
 		return nil, err
 	}
+	b.provider = provider
 	if err = b.configureSessions(ctx, metadata, clients, provider); err != nil {
 		return nil, err
 	}

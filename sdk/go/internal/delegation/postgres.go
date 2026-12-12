@@ -123,6 +123,21 @@ func (p *PostgresStore) shortRead(ctx context.Context, scope Scope,
 	return contract.CheckCancellation(ctx)
 }
 
+// Ready verifies the primary schema and runtime grants without writing state.
+func (p *PostgresStore) Ready(ctx context.Context) error {
+	return p.shortRead(ctx, Scope{}, func(snapshot postgresSnapshot) error {
+		var ready bool
+		if err := snapshot.tx.QueryRowContext(ctx, `SELECT has_table_privilege('heimdall_delegation.records','SELECT') AND
+     has_table_privilege('heimdall_delegation.records','INSERT') AND
+     has_table_privilege('heimdall_delegation.records','UPDATE') AND
+     has_table_privilege('heimdall_delegation.operation_receipts','SELECT') AND
+     has_table_privilege('heimdall_delegation.operation_receipts','INSERT') AS ready`).Scan(&ready); err != nil || !ready {
+			return databaseError(ctx)
+		}
+		return nil
+	})
+}
+
 func (p *PostgresStore) Read(ctx context.Context, scope Scope, action func(context.Context, Snapshot) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
