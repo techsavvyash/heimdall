@@ -95,6 +95,13 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
         assert.deepEqual(await port.resolveReceipt(event), receipt);
         return;
       }
+      if (process.env.HEIMDALL_TEST_RETAINED_RUNTIME_FRESH === "1") {
+        // The upgrade lab already migrated these two records from v3. The
+        // fresh managed lab starts empty and writes them through the same port.
+        const initial = bases();
+        await port.append(initial.ordinary!);
+        await port.append(initial.request!);
+      }
       for (const c of fixture.cases) {
         if (c.before) await admin.query(c.before);
         const before = (await admin.query(snapshot)).rows;
@@ -144,15 +151,18 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
       try {
         // One decision fits. The second would overflow after event and delivery writes.
         await admin.query(
-          "UPDATE heimdall_retention.capacity SET row_limit=used_rows+reserved_rows+4 WHERE singleton",
+          `WITH changed AS (UPDATE heimdall_retention.capacity SET row_limit=used_rows+reserved_rows+4 WHERE singleton RETURNING row_limit)
+           UPDATE heimdall_retention.upgrade SET row_limit=(SELECT row_limit FROM changed)`,
         );
         await assert.rejects(port.appendBatch(requested, batchSignal), {
           code: "audit_unavailable",
         });
       } finally {
-        await admin.query("UPDATE heimdall_retention.capacity SET row_limit=$1 WHERE singleton", [
-          limits.rows[0]!.row_limit,
-        ]);
+        await admin.query(
+          `WITH changed AS (UPDATE heimdall_retention.capacity SET row_limit=$1 WHERE singleton RETURNING row_limit)
+           UPDATE heimdall_retention.upgrade SET row_limit=(SELECT row_limit FROM changed)`,
+          [limits.rows[0]!.row_limit],
+        );
       }
       assert.deepEqual((await admin.query(snapshot)).rows, beforeBatch);
 
