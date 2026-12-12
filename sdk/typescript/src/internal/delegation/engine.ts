@@ -149,8 +149,8 @@ export class Engine {
       const lineage = [grant, ...ancestors];
       for (const target of targets)
         await requireDelegatedTarget(this.live, scope, lineage, caller.execution, target, signal);
-      if (this.#now() >= expiresAt) forbidden();
-      await snapshot.put(grant, 0);
+      this.#checkLiveDeadline(expiresAt);
+      await snapshot.put(grant, 0, () => this.#checkLiveDeadline(expiresAt));
       return receipt(grant);
     });
   }
@@ -230,8 +230,8 @@ export class Engine {
         target,
       };
       await this.#request(scope, instruction, signal);
-      if (this.#now() >= expiresAt) forbidden();
-      await snapshot.put(instruction, 0);
+      this.#checkLiveDeadline(expiresAt);
+      await snapshot.put(instruction, 0, () => this.#checkLiveDeadline(expiresAt));
       return receipt(instruction);
     });
   }
@@ -267,7 +267,7 @@ export class Engine {
       )
         forbidden();
       for (const target of targets) await this.#exercise(scope, evidence, resolved, target, signal);
-      if (this.#now() >= expiresAt) forbidden();
+      this.#checkLiveDeadline(expiresAt);
       const record: ExecutionRecord = {
         formatVersion: 1,
         kind: "execution",
@@ -286,7 +286,7 @@ export class Engine {
           : { reference: { id: parent.id, revision: parent.revision } }),
         targets,
       };
-      await snapshot.put(record, 0);
+      await snapshot.put(record, 0, () => this.#checkLiveDeadline(expiresAt));
       return receipt(record);
     });
   }
@@ -316,7 +316,7 @@ export class Engine {
   ): Promise<ExecutionContext> {
     validateScope(scope);
     const evidence = executionEvidence(input);
-    return this.store.read(scope, signal, async (snapshot) => {
+    const result = await this.store.read(scope, signal, async (snapshot) => {
       const { record, resolved } = await this.#bound(
         snapshot,
         scope,
@@ -335,7 +335,7 @@ export class Engine {
         lineageDeadline(resolved.chain),
         resolved.instruction?.expiresAt ?? Number.MAX_SAFE_INTEGER,
       );
-      if (expiresAt <= this.#now()) forbidden();
+      this.#checkLiveDeadline(expiresAt);
       return {
         executionId: record.id,
         mode: evidence.mode,
@@ -349,6 +349,8 @@ export class Engine {
         ...(resolved.instruction === undefined ? {} : { instructionId: resolved.instruction.id }),
       };
     });
+    this.#checkLiveDeadline(result.expiresAt);
+    return result;
   }
 
   async #bound(
@@ -544,6 +546,10 @@ export class Engine {
     const now = this.#clock();
     if (!positive(now)) unavailable();
     return now;
+  }
+
+  #checkLiveDeadline(expiresAt: number): void {
+    this.#deadline(this.#now(), expiresAt);
   }
 
   #deadline(now: number, expiresAt: number, maxLifetimeMs?: number): void {

@@ -72,7 +72,7 @@ func (e *Engine) CreateGrant(ctx context.Context, scope Scope, command CreateGra
 		if err := e.checkLiveDeadline(command.ExpiresAt); err != nil {
 			return OperationReceipt{}, err
 		}
-		return receipt(grant), snapshot.Put(ctx, grant, 0)
+		return receipt(grant), snapshot.Put(ctx, grant, 0, func() error { return e.checkLiveDeadline(command.ExpiresAt) })
 	})
 }
 
@@ -218,7 +218,7 @@ func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command 
 		if err := e.checkLiveDeadline(command.ExpiresAt); err != nil {
 			return OperationReceipt{}, err
 		}
-		return receipt(instruction), snapshot.Put(ctx, instruction, 0)
+		return receipt(instruction), snapshot.Put(ctx, instruction, 0, func() error { return e.checkLiveDeadline(command.ExpiresAt) })
 	})
 }
 
@@ -256,7 +256,7 @@ func (e *Engine) BindExecution(ctx context.Context, scope Scope, command BindExe
 			Evidence:    evidence, Executor: state.executor, Authority: state.authority, Initiator: state.initiator(),
 			Reference: state.reference(), Targets: targets,
 		}
-		return receipt(record), snapshot.Put(ctx, record, 0)
+		return receipt(record), snapshot.Put(ctx, record, 0, func() error { return e.checkLiveDeadline(expiresAt) })
 	})
 }
 

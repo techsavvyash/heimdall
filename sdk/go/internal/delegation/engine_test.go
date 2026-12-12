@@ -72,7 +72,7 @@ func (m memorySnapshot) Execution(_ context.Context, id string) (*ExecutionRecor
 	return record, nil
 }
 
-func (m memorySnapshot) Put(_ context.Context, record StateRecord, previousRevision int64) error {
+func (m memorySnapshot) Put(_ context.Context, record StateRecord, previousRevision int64, _ ...func() error) error {
 	h := record.header()
 	key := h.Kind + ":" + h.ID
 	prior := m[key]
@@ -130,11 +130,18 @@ type fixtureLive struct {
 	available   bool
 	generations map[string]int64
 	rules       []fixtureStep
+	db          *sql.DB
 }
 
-func (f *fixtureLive) Eligibility(_ context.Context, _ Scope, actor ActorRef) (int64, error) {
+func (f *fixtureLive) Eligibility(ctx context.Context, _ Scope, actor ActorRef) (int64, error) {
 	if !f.available {
 		return 0, contract.ErrUnavailable
+	}
+	if f.db != nil {
+		var marker int
+		if err := f.db.QueryRowContext(ctx, "SELECT 1").Scan(&marker); err != nil {
+			return 0, contract.ErrUnavailable
+		}
 	}
 	if generation, exists := f.generations[actor.Subject]; exists {
 		return generation, nil
@@ -268,10 +275,10 @@ func (f *fixtureRun) dispatch(ctx context.Context, step fixtureStep, index int) 
 	return nil, nil
 }
 
-func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Store, workspace string) {
+func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Store, workspace string, db *sql.DB) {
 	t.Helper()
 	run := fixtureRun{
-		fixtureLive: &fixtureLive{available: true, generations: make(map[string]int64)},
+		fixtureLive: &fixtureLive{available: true, generations: make(map[string]int64), db: db},
 		fixture:     fixture, executions: make(map[string]ExecutionEvidence), now: fixture.Now, workspace: workspace,
 	}
 	var err error
@@ -318,7 +325,7 @@ func TestDelegationFixtures(t *testing.T) {
 	fixture := loadFixture(t)
 	for _, testCase := range fixture.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
-			runCase(t, fixture, testCase, newMemoryStore(), "north")
+			runCase(t, fixture, testCase, newMemoryStore(), "north", nil)
 		})
 	}
 }
@@ -350,11 +357,12 @@ func TestPostgresDelegationFixtures(t *testing.T) {
 		t.Fatal("open PostgreSQL")
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 	store := NewPostgresStore(db)
 	fixture := loadFixture(t)
 	for i, testCase := range fixture.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
-			runCase(t, fixture, testCase, store, fmt.Sprintf("go-%d-%d", os.Getpid(), i))
+			runCase(t, fixture, testCase, store, fmt.Sprintf("go-%d-%d", os.Getpid(), i), db)
 		})
 	}
 }
@@ -375,5 +383,50 @@ func TestPostgresDelegationPair(t *testing.T) {
 		fixtureStep{Op: "revoke", ID: "grant", Actor: "humanA", Revision: 1, WantRevision: 2},
 		fixtureStep{Op: "check", ID: "task", Target: "readA", Expected: "forbidden"},
 	)
-	runCase(t, fixture, testCase, NewPostgresStore(db), "sdk-pair")
+	runCase(t, fixture, testCase, NewPostgresStore(db), "sdk-pair", nil)
+}
+
+func TestPostgresRejectsChangedObservedRevision(t *testing.T) {
+	dsn := os.Getenv("HEIMDALL_TEST_DELEGATION_DB")
+	if dsn == "" {
+		t.Skip("disposable PostgreSQL not configured")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal("open PostgreSQL")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	store := NewPostgresStore(db)
+	fixture := loadFixture(t)
+	scope := Scope{ProductID: "phase3", Environment: "test", WorkspaceID: fmt.Sprintf("go-stale-%d", os.Getpid())}
+	caller := Caller{Actor: fixture.Actors["humanA"], ClientID: "operator", Audience: "product"}
+	engine, err := NewEngine(store, &fixtureLive{available: true}, EngineOptions{
+		Delegation: &Limits{MaxDepth: 1, MaxLifetimeMS: 1000},
+		Now:        func() int64 { return fixture.Now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.CreateGrant(t.Context(), scope, CreateGrant{
+		OperationID: "create", GrantID: "grant", Caller: caller, Recipient: fixture.Actors["agentA"],
+		Targets: []Target{fixture.Targets["readA"]}, ExpiresAt: fixture.Now + 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := 0
+	err = store.Read(t.Context(), scope, func(ctx context.Context, snapshot Snapshot) error {
+		if _, err := snapshot.Grant(ctx, "grant"); err != nil {
+			return err
+		}
+		checks++
+		_, err := engine.RevokeGrant(ctx, scope, RevokeGrant{
+			OperationID: "revoke", GrantID: "grant", Caller: caller, ExpectedRevision: 1,
+		})
+		return err
+	})
+	if !errors.Is(err, contract.ErrUnavailable) || checks != 1 {
+		t.Fatalf("stale read returned %v after %d callbacks", err, checks)
+	}
 }
