@@ -1,0 +1,329 @@
+{
+  "declarations": {
+    "actions": [
+      "approve",
+      "bounds",
+      "expiry",
+      "expiry_dynamic",
+      "initiated",
+      "negation",
+      "relation"
+    ],
+    "workspacePermissions": ["expense.approve"],
+    "roles": ["reviewer"],
+    "relations": ["creator"]
+  },
+  "source": "{\"schemaVersion\":1,\"attributes\":{\"actor.limit\":{\"type\":\"integer\",\"source\":\"resolver\",\"maxAge\":2000},\"authority.limit\":{\"type\":\"integer\",\"source\":\"resolver\"},\"actor.label\":{\"type\":\"string\",\"source\":\"perCall\"},\"initiator.approved\":{\"type\":\"boolean\",\"source\":\"perCall\"},\"resource.amount\":{\"type\":\"integer\",\"source\":\"perCall\"},\"workspace.span\":{\"type\":\"duration\",\"source\":\"perCall\"}},\"permissions\":{\"approve\":{\"allOf\":[{\"workspace\":\"expense.approve\"},{\"role\":{\"name\":\"reviewer\",\"subject\":\"actor\"}},{\"not\":{\"relation\":\"creator\"}},{\"lessThanOrEqual\":[{\"attribute\":\"resource.amount\"},{\"attribute\":\"actor.limit\"}]},{\"lessThanOrEqual\":[{\"attribute\":\"resource.amount\"},{\"attribute\":\"actor.limit\"}]},{\"greaterThan\":[{\"attribute\":\"authority.limit\"},{\"attribute\":\"actor.limit\"}]},{\"in\":[{\"attribute\":\"actor.label\"},{\"literal\":{\"type\":{\"setOf\":\"string\"},\"value\":[\"<\",\"\\u2028\",\"e\\u0301\",\"editor\",\"\\u00e9\",\"\\ud83d\\ude42\"]}}]}]},\"bounds\":{\"allOf\":[{\"greaterThanOrEqual\":[{\"attribute\":\"resource.amount\"},{\"literal\":{\"type\":\"integer\",\"value\":-9007199254740991}}]},{\"lessThanOrEqual\":[{\"attribute\":\"resource.amount\"},{\"literal\":{\"type\":\"integer\",\"value\":9007199254740991}}]}]},\"expiry\":{\"unexpired\":{\"deadline\":[{\"literal\":{\"type\":\"timestamp\",\"value\":\"2026-12-12T00:00:00.00Z\"}},{\"literal\":{\"type\":\"duration\",\"value\":1000}}]}},\"expiry_dynamic\":{\"unexpired\":{\"deadline\":[{\"now\":true},{\"attribute\":\"workspace.span\"}]}},\"initiated\":{\"equal\":[{\"attribute\":\"initiator.approved\"},{\"literal\":{\"type\":\"boolean\",\"value\":true}}]},\"negation\":{\"anyOf\":[{\"workspace\":\"expense.approve\"},{\"not\":{\"equal\":[{\"attribute\":\"resource.amount\"},{\"literal\":{\"type\":\"integer\",\"value\":0}}]}}]},\"relation\":{\"relation\":\"creator\"}}}",
+  "scope": {
+    "productId": "ledger",
+    "environment": "test",
+    "workspaceId": "west",
+    "resourceType": "expense",
+    "resourceId": "ex_42",
+    "resourceIncarnation": "inc_5"
+  },
+  "subjects": {
+    "actor": {
+      "kind": "agent",
+      "id": "agent_b"
+    },
+    "authority": {
+      "kind": "human",
+      "id": "human_a"
+    },
+    "initiator": {
+      "kind": "human",
+      "id": "human_i"
+    }
+  },
+  "nowMillis": 1797033601000,
+  "runs": [
+    {
+      "name": "mixed-equal-limit",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "allowed": true,
+      "bindingDigest": "0ae1e1b025e9d01629a85a8ee861dad6018768b65bcb9de57564fc4e7051d89b"
+    },
+    {
+      "name": "changed-per-call",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10001,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "allowed": false,
+      "bindingDigest": "0a6c0d0385e8acecafe1b3db9dde4b124491dd4a73aad72dee629f39b6323eb1"
+    },
+    {
+      "name": "changed-resolver",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10001,
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "allowed": true,
+      "bindingDigest": "fda0b94964d58a6e2d3b8c5f90c95b7c1be2a3fb6f694a25f883ea9e14a5c557"
+    },
+    {
+      "name": "actor-exclusion",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "creator": true,
+      "allowed": false,
+      "bindingDigest": "034f490ef8c066412fd8b9a9c046967eedf8674ee97ba68ed39d6297e2c25511"
+    },
+    {
+      "name": "stale-fact",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": -2001,
+      "error": "unavailable"
+    },
+    {
+      "name": "future-fact",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": 1,
+      "error": "unavailable"
+    },
+    {
+      "name": "missing-freshness",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "error": "unavailable"
+    },
+    {
+      "name": "resolver-only-override",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor",
+        "actor.limit": 20000
+      },
+      "error": "invalid_argument"
+    },
+    {
+      "name": "resolver-type-mismatch",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "editor"
+      },
+      "actorLimit": "10000",
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "error": "unavailable"
+    },
+    {
+      "name": "missing-per-call",
+      "action": "approve",
+      "attributes": {
+        "actor.label": "editor"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "error": "forbidden"
+    },
+    {
+      "name": "exact-unicode",
+      "action": "approve",
+      "attributes": {
+        "resource.amount": 10000,
+        "actor.label": "EDITOR"
+      },
+      "actorLimit": 10000,
+      "authorityLimit": 20000,
+      "observedOffset": 0,
+      "allowed": false
+    },
+    {
+      "name": "minimum",
+      "action": "bounds",
+      "attributes": {
+        "resource.amount": -9007199254740991
+      },
+      "allowed": true
+    },
+    {
+      "name": "maximum",
+      "action": "bounds",
+      "attributes": {
+        "resource.amount": 9007199254740991
+      },
+      "allowed": true
+    },
+    {
+      "name": "below-minimum",
+      "action": "bounds",
+      "attributes": {
+        "resource.amount": -9007199254740992
+      },
+      "error": "invalid_argument"
+    },
+    {
+      "name": "above-maximum",
+      "action": "bounds",
+      "attributes": {
+        "resource.amount": 9007199254740992
+      },
+      "error": "invalid_argument"
+    },
+    {
+      "name": "fraction",
+      "action": "bounds",
+      "attributes": {
+        "resource.amount": 0.1
+      },
+      "error": "invalid_argument"
+    },
+    {
+      "name": "before-exact-deadline",
+      "action": "expiry",
+      "attributes": {},
+      "clockOffset": -1,
+      "allowed": true
+    },
+    {
+      "name": "at-exact-deadline",
+      "action": "expiry",
+      "attributes": {},
+      "allowed": false
+    },
+    {
+      "name": "dynamic-duration",
+      "action": "expiry_dynamic",
+      "attributes": {
+        "workspace.span": 1
+      },
+      "allowed": true
+    },
+    {
+      "name": "negative-duration",
+      "action": "expiry_dynamic",
+      "attributes": {
+        "workspace.span": -1
+      },
+      "error": "invalid_argument"
+    },
+    {
+      "name": "overflowing-deadline",
+      "action": "expiry_dynamic",
+      "attributes": {
+        "workspace.span": 9007199254740991
+      },
+      "error": "invalid_argument"
+    },
+    {
+      "name": "initiator-bound",
+      "action": "initiated",
+      "attributes": {
+        "initiator.approved": true
+      },
+      "allowed": true
+    },
+    {
+      "name": "no-initiator-fallback",
+      "action": "initiated",
+      "attributes": {
+        "initiator.approved": true
+      },
+      "noInitiator": true,
+      "error": "forbidden"
+    },
+    {
+      "name": "missing-fact-under-negation",
+      "action": "negation",
+      "attributes": {},
+      "error": "forbidden"
+    },
+    {
+      "name": "positive-relation",
+      "action": "relation",
+      "creator": true,
+      "allowed": true
+    },
+    {
+      "name": "dependency-error",
+      "action": "relation",
+      "checkError": "deadline_exceeded",
+      "error": "deadline_exceeded"
+    },
+    {
+      "name": "pre-cancelled",
+      "action": "relation",
+      "cancelled": true,
+      "error": "cancelled"
+    }
+  ],
+  "invalidJSON": [
+    "{\"schemaVersion\":1,\"schemaVersion\":1,\"permissions\":{\"relation\":{\"relation\":\"creator\"}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"relation\":\"creator\",\"\\u0072elation\":\"creator\"}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"allOf\":[]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"relation\":\"unknown\"}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"role\":\"unknown\"}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"workspace\":\"unknown\"}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"unknown\":{\"relation\":\"creator\"}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"allow\":true}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"not\":{\"relation\":{\"name\":\"creator\",\"subject\":\"authority\"}}}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"attribute\":\"actor.undefined\"},{\"literal\":{\"type\":\"integer\",\"value\":1}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"literal\":{\"type\":\"integer\",\"value\":1}},{\"literal\":{\"type\":\"duration\",\"value\":1}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"unexpired\":{\"literal\":{\"type\":\"timestamp\",\"value\":\"2026-12-12T00:00:00.0000Z\"}}}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"unexpired\":{\"literal\":{\"type\":\"timestamp\",\"value\":\"2026-12-12T00:00:00+00:00\"}}}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"unexpired\":{\"literal\":{\"type\":\"timestamp\",\"value\":\"2026-02-30T00:00:00Z\"}}}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"literal\":{\"type\":\"integer\",\"value\":9007199254740991.1}},{\"literal\":{\"type\":\"integer\",\"value\":1}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"literal\":{\"type\":\"integer\",\"value\":1e0}},{\"literal\":{\"type\":\"integer\",\"value\":1}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"literal\":{\"type\":\"integer\",\"value\":9007199254740992}},{\"literal\":{\"type\":\"integer\",\"value\":1}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"literal\":{\"type\":\"integer\",\"value\":-9007199254740992}},{\"literal\":{\"type\":\"integer\",\"value\":1}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"equal\":[{\"literal\":{\"type\":\"string\",\"value\":\"\\ud800\"}},{\"literal\":{\"type\":\"string\",\"value\":\"almost\"}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"in\":[{\"literal\":{\"type\":\"string\",\"value\":\"editor\"}},{\"literal\":{\"type\":{\"setOf\":\"string\"},\"value\":[\"editor\",false]}}]}}}",
+    "{\"schemaVersion\":1,\"permissions\":{\"relation\":{\"in\":[{\"literal\":{\"type\":\"string\",\"value\":\"editor\"}},{\"literal\":{\"type\":{\"setOf\":\"string\"},\"value\":[\"editor\",null]}}]}}}"
+  ],
+  "invalidYAML": [
+    "schemaVersion: 1\nschemaVersion: 1\npermissions: { relation: { relation: creator } }\n",
+    "schemaVersion: 1\npermissions: {relation: &cycle {not: *cycle}}\n",
+    "schemaVersion: 1\npermissions: {relation: {relation: !!str creator}}\n",
+    "schemaVersion: 1\npermissions: {relation: {<<: {relation: creator}}}\n",
+    "---\nschemaVersion: 1\npermissions: {relation: {relation: creator}}\n---\n{}\n",
+    "%YAML 1.1\n---\nschemaVersion: 1\npermissions: {relation: {relation: creator}}\n",
+    "schemaVersion: 01\npermissions: {relation: {relation: creator}}\n",
+    "schemaVersion: 1.0\npermissions: {relation: {relation: creator}}\n",
+    "schemaVersion: 1e0\npermissions: {relation: {relation: creator}}\n",
+    "schemaVersion: 1\npermissions: {relation: {equal: [{literal: {type: integer, value: 9007199254740991.1}}, {literal: {type: integer, value: 1}}]}}\n"
+  ],
+  "digest": "2a216a6c930fb3f40c9e532ffda157a82843a7be3f229dbac672cd9bb966b436"
+}
