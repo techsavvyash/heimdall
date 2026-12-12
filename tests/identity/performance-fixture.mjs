@@ -138,10 +138,7 @@ export function performanceWorkloads(ctx, limit) {
       depCounts,
       async prepare() {
         const { credential } = await login(lab, a, b, { actor: "performance-login", user });
-        return async (worker) => {
-          await authenticate(worker, credential, user.id);
-          return run(worker);
-        };
+        return (worker) => run(worker, () => authenticate(worker, credential, user.id));
       },
     };
   }
@@ -149,12 +146,13 @@ export function performanceWorkloads(ctx, limit) {
     return independent(
       name,
       lab.users.reader,
-      async (worker) => {
+      async (worker, authenticateRequest) => {
         for (const permission of selected) {
+          await authenticateRequest();
           const result = await check(worker, permission);
           assert.equal(result.allowed, permissions.has(permission));
         }
-        return { results: selected.length, decisions: selected.length };
+        return { requests: selected.length, results: selected.length, decisions: selected.length };
       },
       { checks: selected.length, batches: [] },
     );
@@ -164,7 +162,8 @@ export function performanceWorkloads(ctx, limit) {
     return independent(
       name,
       lab.users.reader,
-      async (worker) => {
+      async (worker, authenticateRequest) => {
+        await authenticateRequest();
         const reply = await worker.call(
           "policy.batch",
           { actor, workspace, input: selected },
@@ -175,46 +174,51 @@ export function performanceWorkloads(ctx, limit) {
           reply.decisions,
           selected.map((permission) => ({ permission, allowed: permissions.has(permission) })),
         );
-        return { results: length, decisions: length + 1 };
+        return { requests: 1, results: length, decisions: length + 1 };
       },
       { checks: 0, batches },
     );
   }
   let stablePages;
-  const directory = independent("enriched-directory-traversal", operator, async (worker) => {
-    const pages = [];
-    let cursor;
-    do {
-      const page = await worker.call(
-        "members",
-        {
-          actor,
-          workspace,
-          page: { limit: 2, include: ["displayName"], cursor },
-        },
-        undefined,
-        host,
-      );
-      assert(Array.isArray(page.items) && page.items.length <= 2);
-      pages.push(page.items);
-      cursor = page.nextCursor;
-      assert(pages.length <= members.size + 1, "Directory traversal did not terminate");
-    } while (cursor);
-    const rows = pages.flat();
-    assert.equal(rows.length, members.size);
-    assert.equal(new Set(rows.map(({ principal }) => principal)).size, members.size);
-    for (const { principal, kind, directRoles, status, displayName } of rows) {
-      const expected = members.get(principal);
-      assert(expected);
-      assert.equal(kind, expected.kind);
-      assert.equal(status, "active");
-      assert.deepEqual(directRoles.toSorted(), expected.roles.toSorted());
-      assert(kind === "human" ? typeof displayName === "string" : displayName === undefined);
-    }
-    if (stablePages) assert.deepEqual(pages, stablePages);
-    else stablePages = pages;
-    return { results: rows.length, decisions: pages.length };
-  });
+  const directory = independent(
+    "enriched-directory-traversal",
+    operator,
+    async (worker, authenticateRequest) => {
+      await authenticateRequest();
+      const pages = [];
+      let cursor;
+      do {
+        const page = await worker.call(
+          "members",
+          {
+            actor,
+            workspace,
+            page: { limit: 2, include: ["displayName"], cursor },
+          },
+          undefined,
+          host,
+        );
+        assert(Array.isArray(page.items) && page.items.length <= 2);
+        pages.push(page.items);
+        cursor = page.nextCursor;
+        assert(pages.length <= members.size + 1, "Directory traversal did not terminate");
+      } while (cursor);
+      const rows = pages.flat();
+      assert.equal(rows.length, members.size);
+      assert.equal(new Set(rows.map(({ principal }) => principal)).size, members.size);
+      for (const { principal, kind, directRoles, status, displayName } of rows) {
+        const expected = members.get(principal);
+        assert(expected);
+        assert.equal(kind, expected.kind);
+        assert.equal(status, "active");
+        assert.deepEqual(directRoles.toSorted(), expected.roles.toSorted());
+        assert(kind === "human" ? typeof displayName === "string" : displayName === undefined);
+      }
+      if (stablePages) assert.deepEqual(pages, stablePages);
+      else stablePages = pages;
+      return { requests: 1, results: rows.length, decisions: pages.length };
+    },
+  );
   const delegated = {
     name: "deepest-delegated-check",
     async prepare() {
@@ -234,7 +238,7 @@ export function performanceWorkloads(ctx, limit) {
             actual.workspace === workspace,
         );
         assert.equal((await check(worker, read.permission)).allowed, true);
-        return { results: 1, decisions: 1 };
+        return { requests: 1, results: 1, decisions: 1 };
       };
     },
   };
