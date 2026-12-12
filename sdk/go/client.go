@@ -9,6 +9,7 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/modelbinding"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/outbound"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/postgres"
 	"maps"
 	"net/http"
@@ -102,6 +103,7 @@ type Sessions interface {
 }
 
 type Client struct {
+	outboundGuard       func(string) (outbound.Scope, outbound.Authorize[*Principal])
 	snapshot            *auditflow.SnapshotSource
 	authority           *authorityRuntime
 	bound               *boundIdentity
