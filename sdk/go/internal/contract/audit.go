@@ -199,7 +199,7 @@ func maintenanceAuditScope(e AuditEvent) bool {
 
 func productAuthorizationScope(e AuditEvent) bool {
 	switch e.Action {
-	case "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume":
+	case "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume", "sessions.list", "sessions.revoke", "sessions.revoke_all", "sessions.revoke_by_client", "enrollment.public":
 	default:
 		return false
 	}

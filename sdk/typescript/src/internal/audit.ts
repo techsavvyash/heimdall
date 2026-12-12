@@ -219,6 +219,11 @@ function productAuthorizationScope(event: AuditEvent): boolean {
       "workspace.create",
       "workspace.operation.read",
       "workspace.operation.resume",
+      "sessions.list",
+      "sessions.revoke",
+      "sessions.revoke_all",
+      "sessions.revoke_by_client",
+      "enrollment.public",
     ].includes(event.action ?? "") &&
     event.permission === event.action &&
     typeof event.productId === "string" &&

@@ -1,3 +1,5 @@
+import { captureIdentity, createBoundIdentity } from "./internal/identity-runtime/index.js";
+import type { BoundIdentity, IdentityOptions } from "./internal/identity-runtime/types.js";
 import type { BoundSessionStore } from "./internal/postgres/bound-storage.js";
 import type { ManagedExport } from "./internal/postgres/export.js";
 import type {
@@ -80,6 +82,7 @@ export type RuntimeStorage = {
   };
 };
 export type RuntimeOptions = {
+  identity?: IdentityOptions;
   policyVersion: string;
   tenantSSOPolicy?: TenantSSOPolicySource;
   resourceAccess?: ResourceAccess;
@@ -182,27 +185,40 @@ type ExportCall = (
   options: { signal: AbortSignal },
 ) => Promise<string>;
 
-export type Heimdall = Readonly<{
-  tenant(id: string): Tenant;
-  onboarding?: WorkspaceOnboarding;
-  reconcile?: WorkspaceOnboarding["reconcile"];
-  operationMetrics?: WorkspaceOnboarding["operationMetrics"];
-  exportManagedPage?: ExportCall;
-  exportManagedInventory?: ExportCall;
-  createWorkspaceDiscovery(options: DiscoveryOptions): WorkspaceDiscovery;
-  createSessions(options: SessionOptions, request: { signal: AbortSignal }): Promise<Sessions>;
-  verifyEnterpriseProviderTest(
-    actor: Principal,
-    verificationWorkspaceId: string,
-    candidate: TenantSSOPolicy,
-    request: { signal: AbortSignal },
-  ): Promise<void>;
-  tokens: Readonly<{
-    verify(accessToken: string, options: { signal: AbortSignal }): Promise<Principal>;
+export type Heimdall = Partial<BoundIdentity> &
+  Readonly<{
+    tenant(id: string): Tenant;
+    onboarding?: WorkspaceOnboarding;
+    reconcile?: WorkspaceOnboarding["reconcile"];
+    operationMetrics?: WorkspaceOnboarding["operationMetrics"];
+    exportManagedPage?: ExportCall;
+    exportManagedInventory?: ExportCall;
+    createWorkspaceDiscovery(options: DiscoveryOptions): WorkspaceDiscovery;
+    createSessions(options: SessionOptions, request: { signal: AbortSignal }): Promise<Sessions>;
+    verifyEnterpriseProviderTest(
+      actor: Principal,
+      verificationWorkspaceId: string,
+      candidate: TenantSSOPolicy,
+      request: { signal: AbortSignal },
+    ): Promise<void>;
+    tokens: Readonly<{
+      verify(accessToken: string, options: { signal: AbortSignal }): Promise<Principal>;
+    }>;
   }>;
-}>;
 
 /** Construct a scoped core runtime. Storage ports are trusted durable product integrations. */
+export function createHeimdall(
+  configJSON: string,
+  manifestJSON: string,
+  options: RuntimeOptions & { identity: IdentityOptions },
+  request: { signal: AbortSignal },
+): Promise<Heimdall & BoundIdentity>;
+export function createHeimdall(
+  configJSON: string,
+  manifestJSON: string,
+  options: RuntimeOptions,
+  request: { signal: AbortSignal },
+): Promise<Heimdall>;
 export async function createHeimdall(
   configJSON: string,
   manifestJSON: string,
@@ -251,7 +267,9 @@ function configureRuntime(
         options.identityFreshnessMs < 0 ||
         options.identityFreshnessMs > 60000)) ||
     // A bound store must never construct a legacy reader.
-    storage?.boundSessions !== undefined ||
+    (storage?.boundSessions !== undefined) !== (options.identity !== undefined) ||
+    (options.identity !== undefined &&
+      (!storage?.boundSessions || !!storage.browser || !!options.sessionStorage)) ||
     storage?.productId !== config.productId ||
     storage?.environment !== config.environment ||
     typeof storage?.ready !== "function" ||
@@ -360,7 +378,9 @@ function configureRuntime(
     throw new HeimdallError("invalid_argument");
   const scanExport = exportReader?.scan.bind(exportReader);
   const snapshotExport = exportReader?.withSnapshot.bind(exportReader);
-  const freshnessMs = options.identityFreshnessMs ?? 60000;
+  const identity = options.identity !== undefined ? captureIdentity(options.identity) : undefined;
+  const boundSessions = storage.boundSessions;
+  const freshnessMs = identity ? 0 : (options.identityFreshnessMs ?? 60000);
   const profile = config.transportProfile ?? "production";
   const directory =
     options.membershipDirectory === undefined
@@ -398,6 +418,8 @@ function configureRuntime(
     scanExport,
     snapshotExport,
     freshnessMs,
+    identity,
+    boundSessions,
     profile,
     directory,
   };
@@ -437,6 +459,8 @@ export function initializeRuntime(
       scanExport,
       snapshotExport,
       freshnessMs,
+      identity,
+      boundSessions,
       profile,
       directory,
     } = yield* domainSync(() => configureRuntime(configJSON, manifestJSON, options, signal));
@@ -863,7 +887,40 @@ export function initializeRuntime(
       authentication
         .verifyEffect(raw, "bearer", signal)
         .pipe(Effect.map((actor) => actor as Principal));
+    const bound =
+      identity && boundSessions
+        ? yield* providerPromise(
+            () =>
+              createBoundIdentity(
+                {
+                  auth: authentication,
+                  storage: boundSessions,
+                  append,
+                  tenant: (id) => tenant(id).promise,
+                  scope: Object.freeze({
+                    productId: config.productId,
+                    environment: config.environment,
+                    issuer: config.issuer,
+                    audience: config.audience,
+                  }),
+                  clientId: config.clientId,
+                  profile,
+                  clientSecret: secret,
+                  tenantSSO: tenantSSOPolicy,
+                  manifestVersion: config.manifestVersion,
+                  modelId: config.openfga.modelId,
+                  roles: new Set(Object.keys(manifest.roles)),
+                  ownerRole: manifest.ownerRole,
+                  tokenEndpoint: metadata.token_endpoint,
+                },
+                identity,
+                signal,
+              ),
+            signal,
+          )
+        : undefined;
     const promise: Heimdall = Object.freeze({
+      ...bound,
       ...(onboarding
         ? {
             onboarding,
@@ -923,6 +980,6 @@ export function initializeRuntime(
           runRequest(call, (signal) => verify(raw, signal)),
       }),
     });
-    return { promise, tenant, verify, createSessions };
+    return { promise, tenant, verify, createSessions, bound };
   });
 }

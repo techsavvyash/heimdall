@@ -125,7 +125,7 @@ function fake(name: string) {
   const kind =
     name === "strict-invitation-bypass"
       ? "invitation-only"
-      : name === "late-scim-unmapped"
+      : name === "late-scim-unmapped" || name === "directory-rejection"
         ? "scim-only"
         : "public";
   const enrollment: Enrollment =
@@ -175,7 +175,10 @@ function fake(name: string) {
     complete: completion,
     auditEnrollment,
     verifyInvitation,
-    readDirectory: async () => ({ issuer, organizationId, subject, state: "missing" }),
+    readDirectory: async () => {
+      if (name === "directory-rejection") return Promise.reject();
+      return { issuer, organizationId, subject, state: "missing" };
+    },
     policy: async () => ({
       revision,
       methods: strict ? ["password", "sso"] : ["password"],
@@ -426,6 +429,25 @@ describe("shared enrollment decisions", () => {
     expect(result && result.kind !== "public" ? result.roles : []).toEqual(roles);
     expect(await decide()).toEqual(decision);
   });
+});
+
+it("refuses a directory rejection without an error object and records it as unavailable", async () => {
+  const { flow, completion, auditEnrollment } = fake("directory-rejection");
+  const input = { clientId: "web", browserBinding };
+  const begin = await flow.begin(
+    { ...input, workspaceId: "target", intent: "sign-in", method: "password" },
+    signal,
+  );
+  const next = await flow.advance(
+    { ...input, ref: begin.ref, step: "password", identifier: "person", password: "private" },
+    signal,
+  );
+  if (next.kind !== "redirect") throw new Error("expected callback");
+  await expect(
+    flow.advance({ ...input, ref: next.ref, step: "callback", callbackUrl: next.url }, signal),
+  ).rejects.toMatchObject({ code: "unavailable" });
+  expect(completion).not.toHaveBeenCalled();
+  expect(auditEnrollment.mock.calls[0]?.[0]).toMatchObject({ outcome: "unavailable" });
 });
 
 it("uses the same challenge to complete public registration without an implicit grant", async () => {

@@ -124,6 +124,7 @@ type ObservedAccess struct {
 }
 
 type Completion struct {
+	PolicyStamp               string
 	Scope                     PolicyScope
 	Flow                      string
 	Evidence                  binding.Evidence
