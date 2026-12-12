@@ -14,19 +14,19 @@ const reference = (value) => {
 // supply missing observations or substitute a different language pairing.
 export function evidence() {
   const records = new Map();
-  function observer(lab, scenario, lane) {
-    const { productId, environment } = lab.options.config;
+  function observer({ productId, environment }, scenario, lane, deployment, profile = "standard") {
     return (name, result) => {
       const requirement = inventory.scenarios
         .find((s) => s.id === scenario)
         .cases.find((c) => c.name === name);
-      assert(requirement, "Unknown operational scenario");
-      const id = [
-        scenario + "." + name,
-        requirement.environments[0],
-        "standard",
-        lane.join("-"),
-      ].join("/");
+      assert(requirement, "Unknown acceptance scenario");
+      const target =
+        deployment ??
+        (requirement.environments.length === 1 ? requirement.environments[0] : undefined);
+      assert(requirement.environments.includes(target));
+      assert(requirement.profiles.includes(profile));
+      assert(lane.every((sdk) => sdk === "ts" || sdk === "go"));
+      const id = [scenario + "." + name, target, profile, lane.join("-")].join("/");
       assert(!records.has(id), "Duplicate operation");
       assert.equal(lane.length, requirement.topology === "pair" ? 2 : 1);
       assert.equal(result.outcome, requirement.expected.outcome);
@@ -46,7 +46,12 @@ export function evidence() {
         return { id: reference("pid-" + pid), sdk: lane[index] };
       });
       const receiptIds = (result.receiptIds ?? []).map(reference);
-      if (requirement.expected.observations.includes("durable-receipt")) assert(receiptIds.length);
+      if (
+        requirement.expected.observations.some((name) =>
+          /^durable-(audit|receipt|decision|recovery)$/.test(name),
+        )
+      )
+        assert(receiptIds.length);
       records.set(id, {
         id,
         outcome: result.outcome,

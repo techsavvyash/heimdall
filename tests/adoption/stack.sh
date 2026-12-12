@@ -14,6 +14,17 @@ case "$stack" in
   *) exit 2 ;;
 esac
 lab="heimdall-check-$(openssl rand -hex 6)"
+private=$(mktemp -d "${TMPDIR:-/tmp}/heimdall-adoption.XXXXXXXX")
+collect_images() {
+  if [ "$stack" = compose ]; then
+    compose config --images
+  else
+    for space in heimdall heimdall-db; do
+      kubectl --kubeconfig "$state/kubeconfig" --namespace "$space" get pods \
+        -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}'
+    done
+  fi
+}
 cluster=deploy/local/cluster/demo.sh
 overlay=()
 compose() {
@@ -39,11 +50,14 @@ cleanup() {
     fi
     "$cluster" stop
   fi
+  rm -rf -- "$private"
   exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 deploy/local/init.sh
+pnpm run build
+(cd examples/support && go build -trimpath -mod=readonly -o "$private/documents" ./cmd/documents)
 fingerprint() {
   shasum -a 256 deploy/local/.env deploy/local/secrets/{login,fixture-admin}.{crt,key}
 }
@@ -71,6 +85,10 @@ else
   "$cluster" enable-fixture
 fi
 node tests/adoption/readiness.mjs fixture
+collect_images > "$private/images"
+node tests/adoption/documents.mjs empty "$private"
+node examples/ledger/documents/launcher.mjs seed
+node tests/adoption/documents.mjs install "$private"
 if [ "$stack" = compose ]; then
   compose down
   compose up -d --wait --wait-timeout 300
@@ -79,4 +97,7 @@ else
 fi
 test "$secrets_before" = "$(fingerprint)"
 node tests/adoption/readiness.mjs restart
+collect_images > "$private/images"
+node examples/ledger/documents/launcher.mjs seed
+node tests/adoption/documents.mjs upgrade "$private"
 echo "Verified $stack readiness, opt-in bootstrap, stable keys and restart"

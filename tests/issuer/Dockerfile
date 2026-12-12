@@ -64,6 +64,7 @@ COPY --from=identity-go /out/identity-go ./identity-go
 COPY --from=identity-go /out/spiffe-host ./spiffe-host
 COPY tests/bindings/*.mjs tests/bindings/
 COPY tests/identity/*.mjs tests/identity/
+COPY tests/acceptance/evidence.mjs tests/acceptance/
 COPY deploy/local/database.mjs deploy/local/database.mjs
 COPY contracts/persistence/ contracts/persistence/
 COPY contracts/requirements/v0.6.json contracts/requirements/v0.6.json

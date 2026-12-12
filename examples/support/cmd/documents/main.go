@@ -163,7 +163,8 @@ func (a *app) logoutTarget(r *http.Request, handle string) (string, error) {
 func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", csp)
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Preserve Origin on form POSTs without disclosing the callback query.
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)

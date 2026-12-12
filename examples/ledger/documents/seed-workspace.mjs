@@ -185,7 +185,6 @@ export async function seedWorkspace(settings, pool, users, signal) {
 
 /**
  * Apply one explicit reader removal or restoration using the caller's operation key.
- * @public
  */
 export async function setReader(settings, pool, users, enabled, operationId, signal) {
   checkSettings(settings, users);
