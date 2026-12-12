@@ -42,6 +42,8 @@ export type LiveAccess = Readonly<{
 }>;
 export type Options = Readonly<{
   clients: Readonly<Record<string, ClientLimits>>;
+  // Only authorizes selection for the existing client cutoff command.
+  agentClients?: readonly string[];
   workspace?: WorkspacePolicy;
   cipher: RecordCipher;
   checkSession?(

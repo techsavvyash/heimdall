@@ -57,6 +57,7 @@ export class SessionRuntime {
   readonly #deployment: Deployment;
   readonly #options: Options;
   readonly #clients: ReadonlyMap<string, ClientLimits>;
+  readonly #agentClients: ReadonlySet<string>;
   readonly #workspace: WorkspacePolicy | undefined;
 
   constructor(
@@ -76,8 +77,8 @@ export class SessionRuntime {
       throw invalid();
     const { productId, environment, issuer, audience } = deployment;
     this.#deployment = Object.freeze({ productId, environment, issuer, audience });
-    const { clients, workspace } = copyPolicies(options);
-    for (const clientId of clients.keys())
+    const { clients, agentClients, workspace } = copyPolicies(options);
+    for (const clientId of new Set([...clients.keys(), ...agentClients]))
       new PostgresBindings(pool, { ...this.#deployment, clientId });
     this.#options = Object.freeze({
       clients: options.clients,
@@ -91,6 +92,7 @@ export class SessionRuntime {
         : {}),
     });
     this.#clients = clients;
+    this.#agentClients = agentClients;
     this.#workspace = workspace;
   }
 
@@ -470,6 +472,12 @@ export class SessionRuntime {
         if (!familyId(target)) throw invalid();
         return { selector: "family", target };
       case "revokeByClient":
+        if (
+          !validClientId(target) ||
+          (!this.#clients.has(target) && !this.#agentClients.has(target))
+        )
+          throw invalid();
+        return { selector: "client", target };
       case "retryProviderCleanup":
         if (!validClientId(target) || !this.#clients.has(target)) throw invalid();
         return { selector: "client", target };
@@ -550,8 +558,25 @@ export class SessionRuntime {
   }
 
   async cleanupOperation(operationId: string, signal: AbortSignal): Promise<ProviderCleanupStatus> {
+    return this.#cleanupCommitted([...this.#clients.keys()], operationId, signal);
+  }
+
+  async cleanupClientOperation(
+    clientId: string,
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<ProviderCleanupStatus> {
+    if (this.#clients.has(clientId)) return this.#cleanupCommitted([clientId], operationId, signal);
+    return this.#agentClients.has(clientId) ? "confirmed" : "pending";
+  }
+
+  async #cleanupCommitted(
+    clientIds: readonly string[],
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<ProviderCleanupStatus> {
     try {
-      return await this.#cleanup([...this.#clients.keys()], operationId, signal);
+      return await this.#cleanup(clientIds, operationId, signal);
     } catch {
       // The local receipt already committed. The same request or a separately
       // authorized worker can retry this exact immutable cohort.
