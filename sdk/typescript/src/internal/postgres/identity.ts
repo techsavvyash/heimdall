@@ -12,6 +12,18 @@ import {
 } from "./readiness.js";
 import { query, transaction } from "./query.js";
 
+export function identityHash(issuer: string, subject: string) {
+  return createHash("sha256").update(encodeIdentity(issuer, subject), "ascii").digest();
+}
+
+export function identityLock(productId: string, environment: string, identity: Buffer) {
+  return createHash("sha256")
+    .update(`heimdall.identity.v1|${productId}|${environment}|${identity.toString("hex")}`, "ascii")
+    .digest()
+    .readBigInt64BE()
+    .toString();
+}
+
 // Identity denial and exact-session invalidation never decrypt session payloads.
 export class IdentityRecords {
   private retainedRuntime = false;
@@ -78,17 +90,10 @@ export class IdentityRecords {
     };
   }
   identity(issuer: string, subject: string) {
-    return createHash("sha256").update(encodeIdentity(issuer, subject), "ascii").digest();
+    return identityHash(issuer, subject);
   }
   lock(identity: Buffer) {
-    return createHash("sha256")
-      .update(
-        `heimdall.identity.v1|${this.productId}|${this.environment}|${identity.toString("hex")}`,
-        "ascii",
-      )
-      .digest()
-      .readBigInt64BE()
-      .toString();
+    return identityLock(this.productId, this.environment, identity);
   }
   async invalidateSessionVersion(
     key: string,
