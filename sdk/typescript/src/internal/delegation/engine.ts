@@ -224,7 +224,11 @@ export class Engine {
     const executor = actorRef(command.executor);
     const target = targetRef(command.target);
     if (!identifier(instructionId) || !positive(expiresAt)) invalid();
-    if (caller.execution !== undefined && caller.execution.mode !== "independent") forbidden();
+    if (
+      caller.actor.subject === executor.subject ||
+      (caller.execution !== undefined && caller.execution.mode !== "independent")
+    )
+      forbidden();
     const digest = operationDigest(
       "authorize",
       instructionId,
@@ -262,7 +266,7 @@ export class Engine {
           ? {}
           : { issuerExecution: { id: bound.record.id, revision: bound.record.revision } }),
       };
-      await this.#request(scope, instruction, signal);
+      await this.#request(scope, instruction, signal, true);
       this.#checkLiveDeadline(expiresAt);
       await snapshot.put(instruction, 0, () => this.#checkLiveDeadline(expiresAt));
       return receipt(instruction);
@@ -452,6 +456,7 @@ export class Engine {
         !sameActor(evidence.executor, instruction.executor.actor)
       )
         forbidden();
+      if (instruction.initiator.actor.subject === instruction.executor.actor.subject) unavailable();
       await recheckParticipant(scope, this.live, instruction.initiator, signal);
       await recheckParticipant(scope, this.live, instruction.executor, signal);
       await requireIssuingExecution(
@@ -500,16 +505,20 @@ export class Engine {
     await requireAuthority(this.live, scope, { ...check, purpose: "exercise" }, signal);
   }
 
-  async #request(scope: Scope, instruction: InstructionRecord, signal: AbortSignal): Promise<void> {
+  async #request(
+    scope: Scope,
+    instruction: InstructionRecord,
+    signal: AbortSignal,
+    issuing = false,
+  ): Promise<void> {
     const { initiator, executor, clientId, audience, target } = instruction;
     const check = { actor: initiator.actor, subject: initiator.actor, clientId, audience, target };
-    if (instruction.issuerExecution !== undefined)
-      await requireAuthority(
-        this.live,
-        scope,
-        { ...check, purpose: "independent", authority: initiator.actor },
-        signal,
-      );
+    if (instruction.issuerExecution !== undefined) {
+      const ownTask = { ...check, authority: initiator.actor };
+      await requireAuthority(this.live, scope, { ...ownTask, purpose: "independent" }, signal);
+      if (issuing && initiator.actor.kind === "agent")
+        await requireAuthority(this.live, scope, { ...ownTask, purpose: "exercise" }, signal);
+    }
     await requireAuthority(
       this.live,
       scope,

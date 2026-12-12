@@ -217,7 +217,7 @@ func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command 
 		return OperationReceipt{}, contract.ErrInvalidArgument
 	}
 	caller := command.Caller
-	if caller.Execution != nil && caller.Execution.Mode != Independent {
+	if caller.Actor.Subject == command.Executor.Subject || (caller.Execution != nil && caller.Execution.Mode != Independent) {
 		return OperationReceipt{}, contract.ErrForbidden
 	}
 	fields := append([]string{command.InstructionID}, callerFields(caller)...)
@@ -256,7 +256,7 @@ func (e *Engine) AuthorizeInstruction(ctx context.Context, scope Scope, command 
 		if bound != nil {
 			instruction.IssuerExecution = &bound.RecordReference
 		}
-		if err := e.request(ctx, scope, instruction); err != nil {
+		if err := e.request(ctx, scope, instruction, true); err != nil {
 			return OperationReceipt{}, err
 		}
 		if err := e.checkLiveDeadline(command.ExpiresAt); err != nil {

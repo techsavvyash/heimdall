@@ -1471,10 +1471,54 @@
           "op": "instruct",
           "id": "request",
           "actor": "agentA",
+          "recipient": "agentA",
+          "target": "readA",
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "key": "authorized-agent-instruction",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "issuing",
+          "target": "readA",
+          "wantActor": "agentA",
+          "wantAuthority": "agentA"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": false,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
           "recipient": "agentB",
           "target": "readA",
           "expiresAt": 5000,
-          "parentTask": "issuing"
+          "parentTask": "issuing",
+          "key": "authorized-agent-instruction",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": true,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "target": "readA",
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "key": "authorized-agent-instruction"
         },
         {
           "op": "bind",
@@ -1551,6 +1595,194 @@
           "expected": "forbidden"
         }
       ]
+    },
+    {
+      "name": "self-instruction-refused-without-persistence",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "instruct",
+          "id": "instruction",
+          "actor": "humanA",
+          "recipient": "humanA",
+          "target": "readA",
+          "expiresAt": 7000,
+          "key": "authorize",
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "first",
+          "mode": "instructed",
+          "actor": "humanA",
+          "reference": "instruction",
+          "targets": ["readA"],
+          "expiresAt": 6000,
+          "key": "bind",
+          "expected": "forbidden"
+        },
+        {
+          "op": "instruct",
+          "id": "instruction",
+          "actor": "humanA",
+          "recipient": "humanB",
+          "target": "readA",
+          "expiresAt": 7000,
+          "key": "authorize",
+          "wantRevision": 1
+        },
+        {
+          "op": "bind",
+          "id": "first",
+          "mode": "instructed",
+          "actor": "humanB",
+          "reference": "instruction",
+          "targets": ["readA"],
+          "expiresAt": 6000,
+          "key": "bind",
+          "wantRevision": 1
+        },
+        {
+          "op": "check",
+          "id": "first",
+          "target": "readA",
+          "wantActor": "humanB",
+          "wantAuthority": "humanB",
+          "wantInitiator": "humanA"
+        }
+      ]
+    }
+  ],
+  "malformedState": [
+    {
+      "formatVersion": 1,
+      "revision": 1,
+      "issuedAt": 1000,
+      "expiresAt": 4000,
+      "kind": "instruction",
+      "id": "legacy-self",
+      "initiator": {
+        "actor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "humanA"
+        },
+        "generation": 1
+      },
+      "executor": {
+        "actor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "humanA"
+        },
+        "generation": 2
+      },
+      "clientId": "operator",
+      "audience": "product",
+      "target": {
+        "permission": "read",
+        "resourceType": "document",
+        "resourceId": "a"
+      }
+    },
+    {
+      "formatVersion": 1,
+      "revision": 1,
+      "issuedAt": 1000,
+      "expiresAt": 4000,
+      "kind": "execution",
+      "id": "legacy-self-task",
+      "executor": {
+        "actor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "humanA"
+        },
+        "generation": 2
+      },
+      "authority": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "humanA"
+      },
+      "initiator": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "humanA"
+      },
+      "reference": {
+        "id": "legacy-self",
+        "revision": 1
+      },
+      "targets": [
+        {
+          "permission": "read",
+          "resourceType": "document",
+          "resourceId": "a"
+        }
+      ],
+      "evidence": {
+        "executor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "humanA"
+        },
+        "clientId": "executor",
+        "audience": "product",
+        "executionId": "legacy-self-task",
+        "mode": "instructed",
+        "authorityId": "legacy-self",
+        "proofDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "formatVersion": 1,
+      "revision": 1,
+      "issuedAt": 1000,
+      "expiresAt": 4000,
+      "kind": "execution",
+      "id": "missing-instruction-reference",
+      "executor": {
+        "actor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "humanA"
+        },
+        "generation": 2
+      },
+      "authority": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "humanA"
+      },
+      "initiator": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "humanB"
+      },
+      "targets": [
+        {
+          "permission": "read",
+          "resourceType": "document",
+          "resourceId": "a"
+        }
+      ],
+      "evidence": {
+        "executor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "humanA"
+        },
+        "clientId": "executor",
+        "audience": "product",
+        "executionId": "missing-instruction-reference",
+        "mode": "instructed",
+        "authorityId": "legacy-self",
+        "proofDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     }
   ]
 }

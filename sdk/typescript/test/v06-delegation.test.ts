@@ -5,6 +5,7 @@ import { Pool } from "pg";
 import { expect, it } from "vitest";
 import { Engine } from "../src/internal/delegation/engine.js";
 import { PostgresStore } from "../src/internal/delegation/postgres.js";
+import { decodeState } from "../src/internal/delegation/state.js";
 import type {
   ActorRef,
   Caller,
@@ -68,6 +69,7 @@ const fixture = JSON.parse(
   actors: Record<string, ActorRef>;
   targets: Record<string, Target>;
   invalidLimits: Limits[];
+  malformedState: Pick<StateRecord, "id" | "kind">[];
   cases: Case[];
 };
 const signal = new AbortController().signal;
@@ -331,6 +333,10 @@ async function runCase(
 
 it.each(fixture.cases)("$name", async (testCase) => {
   expect(await runCase(testCase, new MemoryStore(), "north")).toBe(testCase.steps.length);
+});
+
+it.each(fixture.malformedState)("refuses malformed durable authorization $id", (record) => {
+  expect(() => decodeState(record, record.kind, record.id)).toThrow("unavailable");
 });
 
 it.each(fixture.invalidLimits)("rejects invalid limits %j", (limits) => {

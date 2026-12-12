@@ -123,6 +123,7 @@ export function decodeState(body: unknown, kind: StateRecord["kind"], id: string
         !validClient(record.clientId, record.audience) ||
         !validParticipant(record.initiator) ||
         !validParticipant(record.executor) ||
+        record.initiator.actor.subject === record.executor.actor.subject ||
         !validTarget(record.target) ||
         (record.issuerExecution !== undefined && !validReference(record.issuerExecution))
       )
@@ -143,6 +144,15 @@ export function decodeState(body: unknown, kind: StateRecord["kind"], id: string
       !validTargets(record.targets) ||
       (record.initiator !== undefined && !validActor(record.initiator)) ||
       (record.reference !== undefined && !validReference(record.reference))
+    )
+      unavailable();
+    if (
+      record.evidence.mode === "instructed" &&
+      (record.initiator === undefined ||
+        record.initiator.subject === record.executor.actor.subject ||
+        !sameActor(record.authority, record.executor.actor) ||
+        record.reference?.id !== record.evidence.authorityId ||
+        record.targets.length !== 1)
     )
       unavailable();
     return record;
