@@ -38,6 +38,7 @@ type RolePolicyRecovery = Readonly<
 >;
 
 export type WorkspaceRolePolicyOptions = {
+  previousDeployments?: readonly Readonly<{ configJSON: string; manifestJSON: string }>[];
   authorize(
     actor: Principal,
     request: RolePolicyAuthorization,
@@ -90,6 +91,7 @@ type FacadePorts = Pick<Ports, "store" | "generation" | "hasRole" | "apply" | "m
     signal: AbortSignal,
   ): Promise<boolean>;
   audit(scope: Scope, actor: Principal, event: Audit, signal: AbortSignal): Promise<void>;
+  verifyBinding?(binding: Definition["binding"], signal: AbortSignal): Promise<void>;
 };
 const maintenance = new Set<Authorization["action"]>([
   "initialize",
@@ -153,8 +155,8 @@ export function tenantRolePolicy(
         (await bound.authorizeGrant(actor, scoped, permission, operation)) &&
         (await ports.hasPermission(scoped, actor, permission, operation)),
       audit: (_scope, event, operation) => ports.audit(scoped, actor, event, operation),
-      verifyQuiescence: (_scope, binding, operationId, proof, operation) =>
-        bound.verifyQuiescence(
+      verifyQuiescence: async (_scope, binding, operationId, proof, operation) => {
+        const quiescent = await bound.verifyQuiescence(
           actor,
           Object.freeze({
             scope: scoped,
@@ -163,7 +165,10 @@ export function tenantRolePolicy(
             proof,
           }),
           operation,
-        ),
+        );
+        if (quiescent) await ports.verifyBinding?.(binding, operation);
+        return quiescent;
+      },
     });
     return run(api, user, signal);
   }

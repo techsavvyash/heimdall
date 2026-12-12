@@ -24,8 +24,12 @@ type RolePolicyRecovery struct {
 	OperationID, Proof                  string
 }
 
+// RolePolicyDeployment identifies a previously published deployment of this product.
+type RolePolicyDeployment struct{ ConfigJSON, ManifestJSON []byte }
+
 // WorkspaceRolePolicyOptions supplies product permissions for workspace role administration.
 type WorkspaceRolePolicyOptions struct {
+	PreviousDeployments  []RolePolicyDeployment
 	Authorize            func(context.Context, *Principal, RolePolicyAuthorization) (bool, error)
 	AuthorizeMaintenance func(context.Context, *Principal, RolePolicyAuthorization) (bool, error)
 	AuthorizeGrant       func(context.Context, *Principal, RolePolicyAuthorization, string) (bool, error)
@@ -82,6 +86,7 @@ type rolePolicyPorts struct {
 	VerifyActor   func(context.Context, rolepolicy.Scope, *Principal, rolepolicy.Action) (string, error)
 	HasPermission func(context.Context, rolepolicy.Scope, *Principal, string) (bool, error)
 	Audit         func(context.Context, rolepolicy.Scope, *Principal, rolepolicy.Audit) error
+	VerifyBinding func(context.Context, rolepolicy.Binding) error
 	Options       WorkspaceRolePolicyOptions
 }
 
@@ -143,11 +148,20 @@ func (p *RolePolicy) scoped(ctx context.Context, actor *Principal, action rolepo
 			return p.ports.Audit(ctx, scope, actor, event)
 		},
 		VerifyQuiescence: func(ctx context.Context, scope rolepolicy.Scope, binding rolepolicy.Binding, operationID, proof string) (bool, error) {
-			return options.VerifyQuiescence(ctx, actor, RolePolicyRecovery{
+			quiescent, err := options.VerifyQuiescence(ctx, actor, RolePolicyRecovery{
 				ProductID: scope.ProductID, Environment: scope.Environment, WorkspaceID: scope.WorkspaceID,
 				StoreID: binding.StoreID, ModelID: binding.ModelID, ModelHash: binding.ModelHash, ManifestVersion: binding.ManifestVersion,
 				OperationID: operationID, Proof: proof,
 			})
+			if err != nil || !quiescent {
+				return quiescent, err
+			}
+			if p.ports.VerifyBinding != nil {
+				if err := p.ports.VerifyBinding(ctx, binding); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
 		},
 	})
 	return service, user, err

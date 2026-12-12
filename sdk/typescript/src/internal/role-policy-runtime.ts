@@ -53,6 +53,10 @@ export function createRolePolicyRuntime(input: Input) {
     !pool ||
     typeof pool.connect !== "function" ||
     !options ||
+    (options.previousDeployments !== undefined &&
+      (!Array.isArray(options.previousDeployments) ||
+        (options.previousDeployments.length > 0 && typeof modelForBinding !== "function"))) ||
+    (modelForBinding !== undefined && typeof modelForBinding !== "function") ||
     !graph ||
     [
       verifyActor,
@@ -70,7 +74,6 @@ export function createRolePolicyRuntime(input: Input) {
   )
     throw new HeimdallError("invalid_argument");
   const capturedOptions = Object.freeze({
-    ...options,
     authorize: options.authorize,
     authorizeGrant: options.authorizeGrant,
     authorizeMaintenance: options.authorizeMaintenance,
@@ -155,6 +158,9 @@ export function createRolePolicyRuntime(input: Input) {
         verifyActor,
         hasPermission,
         audit,
+        verifyBinding: async (binding, signal) => {
+          await resolve(binding, signal);
+        },
       });
     },
   });

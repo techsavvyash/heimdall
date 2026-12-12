@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
-import { expect, it } from "vitest";
-import { validateManifestShape } from "../src/internal/configuration.js";
+import { expect, it, vi } from "vitest";
+import { parseDeployment, validateManifestShape } from "../src/internal/configuration.js";
 import { HeimdallError } from "../src/internal/errors.js";
 import {
   tenantRolePolicy,
@@ -10,6 +10,7 @@ import {
   type WorkspaceRolePolicyOptions,
 } from "../src/internal/role-policy.js";
 import type { Principal } from "../src/runtime.js";
+import { capturePreviousRolePolicyModels } from "../src/internal/role-policy-models.js";
 import { createRolePolicyRuntime } from "../src/internal/role-policy-runtime.js";
 import { postgresRolePolicyStore } from "../src/internal/rolepolicy/postgres.js";
 import { createRolePolicy } from "../src/internal/rolepolicy/service.js";
@@ -622,4 +623,94 @@ it("migrates only after quiescence, preserving overrides and removing retired re
     switches: { editor: { "document.publish": { enabled: true, overridden: true } } },
   });
   await expect(prior.read(scope, actor, signal)).rejects.toThrow("unavailable");
+});
+
+it("captures matching historical pins without I/O and verifies the published model before use", async () => {
+  const config = {
+    ...scope,
+    schemaVersion: 1,
+    issuer: "https://issuer.example.com",
+    audience: "workspace-api",
+    clientId: "web-client",
+    zitadelProjectId: "project",
+    clientKey: "web",
+    manifestVersion: 1,
+    openfga: { url: "https://fga.example.com", storeId: "store", modelId: "previous" },
+  };
+  const { workspaceId: _workspace, ...deployment } = config;
+  const oldManifest = definition(true, true).manifest;
+  const currentManifest = { ...definition(false, true).manifest, version: 2 };
+  const current = parseDeployment(
+    JSON.stringify({
+      ...deployment,
+      manifestVersion: 2,
+      openfga: { ...config.openfga, modelId: "candidate" },
+    }),
+    JSON.stringify(currentManifest),
+  );
+  const old = { configJSON: JSON.stringify(deployment), manifestJSON: JSON.stringify(oldManifest) };
+  const previous = parseDeployment(old.configJSON, old.manifestJSON);
+  let credentialLoads = 0;
+  const options: WorkspaceRolePolicyOptions = {
+    authorize: async () => true,
+    authorizeGrant: async () => true,
+    authorizeMaintenance: async () => true,
+    verifyQuiescence: async () => true,
+    previousDeployments: [old],
+  };
+  const credential = async () => {
+    credentialLoads++;
+    return "current-key";
+  };
+  for (const mismatched of [
+    { ...deployment, environment: "other" },
+    { ...deployment, clientId: "alternate" },
+    { ...deployment, openfga: { ...deployment.openfga, url: "https://other.example.com" } },
+    { ...deployment, openfga: { ...deployment.openfga, storeId: "other" } },
+  ]) {
+    const result = () =>
+      capturePreviousRolePolicyModels(
+        current,
+        { ...options, previousDeployments: [{ ...old, configJSON: JSON.stringify(mismatched) }] },
+        credential,
+      );
+    expect(result).toThrow("invalid_argument");
+  }
+  const resolve = capturePreviousRolePolicyModels(current, options, credential)!;
+  old.configJSON = JSON.stringify({
+    ...deployment,
+    openfga: { ...deployment.openfga, url: "https://other.example.com" },
+  });
+  expect(credentialLoads).toBe(0);
+  const pin = {
+    storeId: deployment.openfga.storeId,
+    modelId: deployment.openfga.modelId,
+    modelHash: previous.artifact.modelHash,
+    manifestVersion: deployment.manifestVersion,
+  };
+  const wrong = { ...pin, modelId: "unknown" };
+  await expect(resolve(wrong, signal)).rejects.toThrow("unavailable");
+  expect(credentialLoads).toBe(0);
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        authorization_model: { ...(previous.artifact.model as object), id: pin.modelId },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        authorization_model: { ...(current.artifact.model as object), id: pin.modelId },
+      }),
+    );
+  vi.stubGlobal("fetch", request);
+  try {
+    await expect(resolve(pin, signal)).resolves.toBeDefined();
+    await expect(resolve(pin, signal)).rejects.toThrow("unavailable");
+    const [url, init] = request.mock.calls[0]!;
+    expect(url).toBe("https://fga.example.com/stores/store/authorization-models/previous");
+    expect(new Headers(init!.headers).get("authorization")).toBe("Bearer current-key");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
