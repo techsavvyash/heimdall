@@ -325,8 +325,8 @@ func (p *PinnedModel) checkObject(ctx context.Context, user, object, relation, p
 	if err != nil {
 		return false, err
 	}
-	var reply map[string]any
-	if json.Unmarshal(raw, &reply) != nil {
+	reply, err := contract.DecodeObjectJSON(raw)
+	if err != nil {
 		return false, contract.ErrUnavailable
 	}
 	allowed, ok := reply["allowed"].(bool)

@@ -3,6 +3,8 @@ import { ProviderThrottled } from "./provider-backoff.js";
 import { bounded } from "./audited-decision.js";
 import { isDeepStrictEqual } from "node:util";
 import { compileTenantModel } from "./tenant-model.js";
+import { readObjectJSON } from "./object-json.js";
+import { queryBatch } from "./permission-batch.js";
 import { openFGAHTTP } from "./openfga-http.js";
 import { validateOpenFGAEndpoint } from "./endpoints.js";
 import { HeimdallError, checkCancellation } from "./errors.js";
@@ -159,6 +161,22 @@ export class PinnedModel {
     if (!Object.hasOwn(this.compiled.permissions, permission))
       throw new HeimdallError("invalid_argument");
     return this.checkRelation(user, workspace, this.compiled.permissions[permission]!, signal);
+  }
+  async checkBatch(
+    user: string,
+    workspace: string,
+    permissions: readonly string[],
+    signal: AbortSignal,
+  ) {
+    return queryBatch(
+      permissions,
+      this.compiled.permissions,
+      user,
+      workspace,
+      this.config.modelId,
+      (body) => this.request("/batch-check", signal, body),
+      signal,
+    );
   }
   checkMembership(user: string, workspace: string, signal: AbortSignal) {
     return this.checkRelation(user, workspace, "member", signal);
@@ -435,10 +453,11 @@ export class PinnedModel {
         await reader.cancel();
       }
       checkCancellation(signal);
+      const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        Buffer.concat(parts),
+      );
       return object(
-        JSON.parse(
-          new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(parts)),
-        ),
+        path === "/batch-check" || path === "/check" ? readObjectJSON(raw) : JSON.parse(raw),
       );
     } catch (error) {
       checkCancellation(signal);
