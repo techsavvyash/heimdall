@@ -8,29 +8,31 @@ aliases:
 
 ## One workspace, minimal wiring
 
-1. Register one product and environment, client and audience. Provision the pinned OpenFGA model and seed one workspace using the existing authorized onboarding path. Keep owner bootstrap credentials out of the request process.
-2. Construct the SDK once with the trusted deployment, manifest, credentials and durable storage. Configure a fixed workspace ID in backend configuration. Use the normal sign-in flow. No workspace picker or discovery call is necessary.
-3. At the API boundary extract the access token, verify the principal and enforce the intended action. Ignore caller-provided workspace overrides. Existing strict SSO policy still applies if configured.
+Start with [[guides/v06-deployment|the Documents example]] to run the same product with either SDK. A product with one workspace can keep that ID in backend configuration. No picker or discovery call is necessary.
+
+1. An operator registers the client, provisions its audience and OpenFGA store, and creates the workspace. Keep bootstrap credentials out of the web server.
+2. The application configures [[guides/v06-identity|bound sign-in and session storage]] for its client. It holds the session handle in an HTTP-only cookie, checks the request origin for form writes and rejects attempts to change the fixed workspace.
+3. A handler authenticates the handle against the registered client and requires the action. Only then does it query the product database with the same workspace ID.
 
 ```typescript
-// Application startup
-const tenant = auth.tenant(config.workspaceId)
-
-// Protected handler
-const actor = await auth.tokens.verify(token, { signal })
-await tenant.require(actor, "document.read", { signal })
+// The server selects config.clientId and config.workspaceId.
+if (!auth.authenticate) throw new Error("Bound sign-in is required")
+const credential = { clientId: config.clientId, handle }
+const actor = await auth.authenticate(credential, { signal, activity: true })
+await auth.tenant(config.workspaceId).require(actor, "document.read", { signal })
 return documents.list(config.workspaceId)
 ```
 
 ```go
-tenant := auth.Tenant(cfg.WorkspaceID)
-actor, err := auth.Tokens().Verify(ctx, token)
+credential := heimdall.SessionCredential{ClientID: cfg.ClientID, Handle: handle}
+actor, err := auth.Authenticate(ctx, credential, heimdall.AuthenticateOptions{Activity: true})
 if err != nil { return err }
+tenant := auth.Tenant(cfg.WorkspaceID)
 if err := tenant.Require(ctx, actor, "document.read"); err != nil { return err }
 return documents.List(ctx, cfg.WorkspaceID)
 ```
 
-The product still scopes its data query. For a multi-workspace product, replace the configured ID with the selected workspace and use that same value in the data query. Discovery helps present choices. It cannot authorize the request. Map unauthenticated calls to sign-in, forbidden actions to access denied and dependency failures to a retryable error. Never render an unavailable directory as empty.
+Classify activity on the server. A background refresh should not extend an idle session. For a multi-workspace product, use the selected workspace ID for both the decision and the product query. Discovery helps present choices. It cannot authorize a request. Map unauthenticated calls to sign-in, forbidden actions to access denied and dependency failures to a retryable error. Never render an unavailable directory as empty.
 
 ## Durable audit and product-owned views
 
@@ -54,46 +56,27 @@ flowchart LR
 
 ## Docker Compose and Helm
 
-**Required for v0.6.0** Ship both deployment options alongside the SDKs. The paths, commands and defaults below are proposals. The current verification Compose files are test infrastructure. The developer stack and chart remain to be implemented.
+See [[guides/v06-deployment|Deploy Heimdall and run Documents]] for commands, secrets, upgrades and restoration. Both deployments run ZITADEL, Login and OpenFGA. The SDK runs inside the product. Adding a workspace requires no new Helm release.
 
-| | Docker Compose | Helm |
+| Choice | Suitable for | Operator responsibilities |
 | --- | --- | --- |
-| Intended use | Local development and integration CI | Kubernetes environments |
-| Proposed path | `deploy/local/` | `deploy/helm/heimdall/` |
-| Identity and authorization | Pinned ZITADEL API, Login and OpenFGA | Same tested versions, with configurable service endpoints |
-| Database | Local PostgreSQL with separate databases and roles | Existing PostgreSQL by default, separate databases and credentials |
-| Sample data | Explicit, repeatable seed command | No example identities or workspaces by default |
-| Application | Run the chosen TS or Go example separately | Product deploys its own backend with the embedded SDK |
+| Docker Compose in `deploy/local` | Local development and integration tests | Generate and retain local keys. Use the fixture overlay and the explicit seed command only in a disposable environment. |
+| Helm in `deploy/helm/heimdall` | Kubernetes with existing PostgreSQL | Supply TLS, scoped database roles and stable Secrets. The chart runs ordered provider migrations. The product owns its database migrations. |
+| Disposable Kind cluster | Trying the chart with the same Documents example | Start the cluster and explicitly enable the fixture. Stop the cluster only when its data can be discarded. |
 
-### Docker Compose
+### What the integration checks exercise
 
-Proposed commands from `deploy/local/`.
+In a **clean disposable checkout** with Go, Node, pnpm, Docker and Chromium installed, run one of these checks. The Helm check also needs Kind, kubectl and Helm. Each test starts and removes its own deployment. Never point it at an existing stack.
 
 ```sh
-docker compose up -d
-pnpm run seed
+bash tests/adoption/stack.sh compose
+# Or use a separate clean checkout for Kubernetes.
+bash tests/adoption/stack.sh helm
 ```
 
-Use pinned ZITADEL, OpenFGA and PostgreSQL with isolated local data and least-privilege service credentials. Bind local interfaces only. Wait for readiness and migrations. Generate disposable credentials in ignored local files. Seed an example product, fixed workspace and one test identity per declared role. Rerunning seed checks existing state and reports drift. Require a separate explicit reset for deletion.
+The tests first check that the stack is ready and has no demo users or stores. They provision Documents and a second test product, Archive, with distinct audiences, stores, session keys and workspaces. Both use the same three accounts. A real browser reads, attempts to publish and tests membership removal and restoration. An independent database connection checks the requested and completed audit records and the queued delivery.
 
-A successful smoke test signs in through the real browser flow, allows a reader to view a document, denies publishing, changes membership and verifies the next request and corresponding durable audit. Repeat against both backends. Add an optional second workspace to exercise isolation.
-
-### Helm chart
-
-Proposed installation from the repository root after supplying deployment-specific configuration.
-
-```sh
-helm upgrade --install heimdall ./deploy/helm/heimdall \
-  --namespace identity --create-namespace \
-  --values ./values.local.yaml
-```
-
-- Install the shared infrastructure once per environment. Onboard multiple products with separate ZITADEL projects and OpenFGA stores. Adding a workspace requires no new Helm release.
-- Configure a public issuer, TLS and login routes. Keep OpenFGA and database access internal. Reference existing Kubernetes Secrets for credentials and stable key material. Never regenerate keys on routine upgrades.
-- Run service migrations with explicit ordering and readiness checks. Keep product-owned SDK storage migrations under the product deployment's control. An application can use its existing PostgreSQL server with isolated databases and least-privilege roles.
-- Document backup, recovery and upgrade prerequisites. Block an incompatible migration and preserve persistent data. A Helm rollback alone cannot reverse database changes.
-
-**Release evidence** Exercise clean Compose startup, seed replay and restart. Lint and render the chart, install it in a disposable Kubernetes cluster, verify readiness, repeat the upgrade and confirm existing identities and permissions survive. Run the same TS and Go sign-in, denial, membership revocation and audit smoke tests against both environments. Verify the Kubernetes default creates no demo users.
+After a Compose restart or a Helm upgrade, replaying setup must preserve credentials, identities, workspaces and grants. A session from Documents must fail in Archive. Each product must accept its own existing sessions through the other SDK. Logging out must invalidate the saved handle even if a browser kept a copy.
 
 ## In-memory product tests
 
@@ -108,6 +91,8 @@ See [[guides/v06-testing|Test a protected application service in memory]] for
 both package entry points, runnable test patterns and the supported policy
 profile. Use the real integration profiles for issuer validation, provider
 revocation, graph behavior and durable storage.
+
+Run `pnpm run test:helpers` to exercise installed consumers with external networking disabled, then compare the supported behavior with the same SDK installations against live local providers. The test uses a local Go module proxy built from the committed SDK tree and a freshly packed TypeScript archive. It requires a Git checkout and Docker.
 
 ## Upgrade and distribution
 
