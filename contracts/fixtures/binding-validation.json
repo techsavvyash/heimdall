@@ -1,0 +1,87 @@
+{
+  "scope": {
+    "productId": "ledger",
+    "environment": "verification",
+    "issuer": "http://127.0.0.1:49893",
+    "clientId": "client-id@ledger",
+    "audience": "ledger-audience"
+  },
+  "subject": "Mira 🧩",
+  "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "cases": [
+    { "name": "matching human flow", "dispatch": "issue" },
+    { "name": "matching machine assertion key and flow", "op": "machine", "dispatch": "issue" },
+    { "name": "refresh bound to the existing family", "op": "refresh", "dispatch": "finish" },
+    { "name": "issuer-bound stored family", "op": "verify", "dispatch": "verify" },
+    {
+      "name": "wrong signed audience",
+      "evidence": { "audience": ["another"] },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "matching audience with a malformed entry",
+      "evidence": { "audience": ["ledger-audience", ""] },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "wrong signed issuer",
+      "evidence": { "issuer": "https://other.example" },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "wrong verified application client",
+      "evidence": { "clientId": "another-client" },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "expired provider evidence",
+      "evidence": { "expiresAt": 1 },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "unsafe provider expiry",
+      "evidence": { "expiresAt": 9007199254740992 },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "proof from another flow",
+      "evidence": {
+        "flowDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "missing verified machine key",
+      "op": "machine",
+      "evidence": { "keyId": "" },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "refresh must not carry login flow evidence",
+      "op": "refresh",
+      "evidence": {
+        "flowDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "error": "unauthenticated"
+    },
+    {
+      "name": "noncanonical handle padding bits",
+      "op": "verify",
+      "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+      "error": "unauthenticated"
+    },
+    {
+      "name": "noncanonical issuer origin",
+      "scopeIssuer": "https://issuer.example.",
+      "error": "invalid_argument"
+    },
+    { "name": "cancelled before database dispatch", "cancelled": true, "error": "cancelled" },
+    {
+      "name": "stored principal from another issuer",
+      "op": "verify",
+      "storedIssuer": "https://other.example",
+      "dispatch": "verify",
+      "error": "unavailable"
+    }
+  ]
+}

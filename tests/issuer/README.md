@@ -20,7 +20,7 @@ contains only versions, statuses, field names and flags.
 ## Single-container verification
 
 From the repository root, build and run the same probe with Docker used only
-to start the outer container.
+to start the outer container. The default image runs the issuer trials and then the paired binding proof. Select `--target issuer-lab` to run only the issuer trials.
 
 ```sh
 node --test tests/issuer/process-stack.test.mjs
@@ -37,7 +37,7 @@ service variables. Keep other workloads out of its Railway environment.
 Use the deployment logs and exit status to collect evidence. A successful
 trial exits zero after emitting the sanitized JSON with
 `"runtime": "single-container"`, `"cleanRuns": 2` and
-`"cleanupAfterSuccessAndInjectedFailure": true`.
+`"cleanupAfterSuccessAndInjectedFailure": true`. The default image must also emit `bindingProof` with all four ordered process pairs, the pinned SQL digest and every required check set to true.
 
 PostgreSQL listens on loopback. The probe connects to ZITADEL over loopback
 on a newly allocated high port. The pinned ZITADEL process listens on all
@@ -47,7 +47,7 @@ disables the provider's cloud metadata fallback. The image declares no ingress
 or volume and runs without Docker inside the container. It runs as an
 unprivileged user and discards the service output streams. Credentials are generated in each run. The fixture
 stops both services and removes the private temporary directory after success,
-failure or cancellation. The container has an eight-minute overall deadline.
+failure or cancellation. The combined job has a twelve-minute overall deadline.
 
 For additional test probes, call `withProcessIssuer(callback)` from
 `process-stack.mjs` inside the runner image. The callback receives the same
