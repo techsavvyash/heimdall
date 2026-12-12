@@ -78,11 +78,17 @@ func (x *Executions) identity(ctx context.Context, scope delegation.Scope, p tas
 			if err := p.current(ctx, authorized); err != nil {
 				return err
 			}
-			_, err := x.engine.VerifyExecution(ctx, scope, p.evidence)
-			return err
+			verified, err := x.engine.VerifyExecution(ctx, scope, p.evidence)
+			if err != nil {
+				return err
+			}
+			return execution.CheckTaskContext(ctx, current, verified)
 		},
 		Allows: func(ctx context.Context, target identity.BusinessTarget) (bool, error) {
-			_, err := x.engine.CheckExecution(ctx, scope, p.evidence, delegation.Target(target))
+			verified, err := x.engine.CheckExecution(ctx, scope, p.evidence, delegation.Target(target))
+			if err == nil {
+				err = execution.CheckTaskContext(ctx, current, verified)
+			}
 			if errors.Is(err, contract.ErrForbidden) {
 				return false, nil
 			}
