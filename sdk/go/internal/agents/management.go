@@ -7,14 +7,17 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
 
-func (r *Runtime) authorize(ctx context.Context, operation string, input ManagementInput, agent, credential string) (fields, error) {
+func (r *Runtime) authorize(ctx context.Context, operation string, input ManagementInput, target OperationTarget) (fields, error) {
 	if !visible(input.Actor, 4096) || !identifier(input.OperationID) ||
-		(agent != "" && !logicalSubject(agent)) || (credential != "" && !identifier(credential)) {
+		(target.AgentSubject != "" && !logicalSubject(target.AgentSubject)) ||
+		(target.CredentialID != "" && !identifier(target.CredentialID)) ||
+		(target.ProviderSubject != "" && !providerSubject(target.ProviderSubject)) ||
+		(target.KeyID != "" && !identifier(target.KeyID)) {
 		return nil, contract.ErrInvalidArgument
 	}
 	_, err := trusted(ctx, func(bounded context.Context) (struct{}, error) {
-		target := OperationTarget{OperationID: input.OperationID, AgentSubject: agent, CredentialID: credential}
-		return struct{}{}, r.options.Authorize(bounded, input.Actor, "auth.agents."+operation, target)
+		target.OperationID = input.OperationID
+		return struct{}{}, r.options.Authorize(bounded, input.Actor, "auth.agents."+operation, target, input.ActorEvidence)
 	})
 	if err != nil {
 		return nil, err
@@ -64,7 +67,7 @@ func (r *Runtime) receipt(ctx context.Context, request fields) (Receipt, error) 
 }
 
 func (r *Runtime) Register(ctx context.Context, input ManagementInput) (Receipt, error) {
-	fields, err := r.authorize(ctx, string(RegisterOperation), input, "", "")
+	fields, err := r.authorize(ctx, string(RegisterOperation), input, OperationTarget{})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -76,7 +79,9 @@ func (r *Runtime) attach(ctx context.Context, action Operation, input Credential
 	if !logicalSubject(input.AgentSubject) || !providerSubject(input.ProviderSubject) || !identifier(input.KeyID) {
 		return Receipt{}, contract.ErrInvalidArgument
 	}
-	request, err := r.authorize(ctx, string(action), input.ManagementInput, input.AgentSubject, previousID)
+	request, err := r.authorize(ctx, string(action), input.ManagementInput, OperationTarget{
+		AgentSubject: input.AgentSubject, CredentialID: previousID, ProviderSubject: input.ProviderSubject, KeyID: input.KeyID,
+	})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -127,7 +132,7 @@ func (r *Runtime) RevokeCredential(ctx context.Context, input CredentialTarget) 
 	if !logicalSubject(input.AgentSubject) || !identifier(input.CredentialID) {
 		return Receipt{}, contract.ErrInvalidArgument
 	}
-	request, err := r.authorize(ctx, string(RevokeCredentialOperation), input.ManagementInput, input.AgentSubject, input.CredentialID)
+	request, err := r.authorize(ctx, string(RevokeCredentialOperation), input.ManagementInput, OperationTarget{AgentSubject: input.AgentSubject, CredentialID: input.CredentialID})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -139,7 +144,7 @@ func (r *Runtime) Disable(ctx context.Context, input AgentTarget) (Receipt, erro
 	if !logicalSubject(input.AgentSubject) {
 		return Receipt{}, contract.ErrInvalidArgument
 	}
-	request, err := r.authorize(ctx, string(DisableOperation), input.ManagementInput, input.AgentSubject, "")
+	request, err := r.authorize(ctx, string(DisableOperation), input.ManagementInput, OperationTarget{AgentSubject: input.AgentSubject})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -147,7 +152,7 @@ func (r *Runtime) Disable(ctx context.Context, input AgentTarget) (Receipt, erro
 }
 
 func (r *Runtime) Status(ctx context.Context, input ManagementInput) (Receipt, error) {
-	request, err := r.authorize(ctx, "status", input, "", "")
+	request, err := r.authorize(ctx, "status", input, OperationTarget{})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -158,7 +163,7 @@ func (r *Runtime) Status(ctx context.Context, input ManagementInput) (Receipt, e
 type cleanupTarget struct{ CredentialID, ProviderSubject, Outcome string }
 
 func (r *Runtime) RetryCleanup(ctx context.Context, input ManagementInput) (Receipt, error) {
-	request, err := r.authorize(ctx, "retryCleanup", input, "", "")
+	request, err := r.authorize(ctx, "retryCleanup", input, OperationTarget{})
 	if err != nil {
 		return Receipt{}, err
 	}

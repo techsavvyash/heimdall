@@ -384,23 +384,38 @@ export class AgentRuntime {
 
   async #authorize(
     action: Parameters<AuthorizeAgentManagement>[1],
-    input: ManagementInput & { agentSubject?: string; credentialId?: string },
+    input: ManagementInput & Omit<OperationTarget, "operationId">,
     signal: AbortSignal,
   ) {
-    const { actor, operationId, agentSubject, credentialId } = input;
+    const {
+      actor,
+      actorEvidence,
+      operationId,
+      agentSubject,
+      credentialId,
+      providerSubject: subject,
+      keyId,
+    } = input;
     if (
       !ascii(actor, 4096) ||
       !identifier(operationId) ||
       (agentSubject !== undefined && !logicalSubject(agentSubject)) ||
-      (credentialId !== undefined && !identifier(credentialId))
+      (credentialId !== undefined && !identifier(credentialId)) ||
+      (subject !== undefined && !providerSubject(subject)) ||
+      (keyId !== undefined && !identifier(keyId))
     )
       throw invalid();
     const target: OperationTarget = {
       operationId,
       ...(agentSubject === undefined ? {} : { agentSubject }),
       ...(credentialId === undefined ? {} : { credentialId }),
+      ...(subject === undefined ? {} : { providerSubject: subject }),
+      ...(keyId === undefined ? {} : { keyId }),
     };
-    await trusted((bounded) => this.#authorizeManagement(actor, action, target, bounded), signal);
+    await trusted(
+      (bounded) => this.#authorizeManagement(actor, action, target, bounded, actorEvidence),
+      signal,
+    );
     return { actor, operationId };
   }
 
@@ -456,8 +471,11 @@ export class AgentRuntime {
       `auth.agents.${action}`,
       {
         actor: input.actor,
+        actorEvidence: input.actorEvidence,
         operationId: input.operationId,
         agentSubject,
+        providerSubject: subject,
+        keyId,
         ...(previousId === undefined ? {} : { credentialId: previousId }),
       },
       signal,

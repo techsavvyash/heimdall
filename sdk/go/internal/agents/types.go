@@ -106,14 +106,19 @@ const (
 )
 
 type OperationTarget struct {
-	OperationID  string `json:"operationId"`
-	AgentSubject string `json:"agentSubject,omitempty"`
-	CredentialID string `json:"credentialId,omitempty"`
+	OperationID     string `json:"operationId"`
+	AgentSubject    string `json:"agentSubject,omitempty"`
+	CredentialID    string `json:"credentialId,omitempty"`
+	ProviderSubject string `json:"providerSubject,omitempty"`
+	KeyID           string `json:"keyId,omitempty"`
 }
 
-type AuthorizeAgentManagement func(context.Context, string, string, OperationTarget) error
+type AuthorizeAgentManagement func(context.Context, string, string, OperationTarget, any) error
 
-type ManagementInput struct{ Actor, OperationID string }
+type ManagementInput struct {
+	Actor, OperationID string
+	ActorEvidence      any
+}
 
 type AgentTarget struct {
 	ManagementInput

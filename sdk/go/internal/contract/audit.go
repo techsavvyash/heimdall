@@ -2,6 +2,7 @@ package contract
 
 import (
 	"math"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ var AuditTypes = map[string][]string{
 	"heimdall.ownership.intent":               {"requested"},
 	"heimdall.ownership.attempt":              {"attempted"},
 	"heimdall.ownership.completed":            {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.agent_login.completed":          {"succeeded"},
 	"heimdall.authentication.completed":       {"succeeded", "deny", "invalid", "unavailable", "cancelled"},
 	"heimdall.recovery.completed":             {"succeeded", "failed", "outcome_unknown"},
 	"heimdall.policy.completed":               {"succeeded", "failed"},
@@ -35,12 +37,12 @@ type AuditEvent struct {
 		Kind, Subject, ClientID string
 		Execution               map[string]any
 	}
-	TenantID                                                    *string
-	Source, Outcome, Action                                     string
-	Target                                                      struct{ Type, ID string }
-	Attributes                                                  map[string]any
-	DecisionID, OperationID, Permission, ModelID, PolicyVersion string
-	ManifestVersion                                             int
+	TenantID                                                               *string
+	Source, Outcome, Action                                                string
+	Target                                                                 struct{ Type, ID string }
+	Attributes                                                             map[string]any
+	DecisionID, OperationID, RequestID, Permission, ModelID, PolicyVersion string
+	ManifestVersion                                                        int
 }
 
 var forbiddenAttributes = map[string]bool{
@@ -177,7 +179,21 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 		(!hasTenant || e.Source != "sdk" || e.Target.Type != "workspace" || e.Target.ID != *e.TenantID || e.PolicyVersion == "") {
 		return ErrInvalidArgument
 	}
-	if e.EventType == "heimdall.policy.completed" && e.PolicyVersion == "" {
+	if e.EventType == "heimdall.agent_login.completed" &&
+		(e.Source != "sdk" || hasTenant || e.Actor.Kind != "unknown" ||
+			(e.Action != "agents.begin" && e.Action != "agents.issue") ||
+			e.Target.Type != "agent_login" || !agentAuditDigest.MatchString(e.Target.ID) ||
+			e.RequestID != e.Target.ID || e.DecisionID != "" || e.OperationID != "" || e.Permission != "" ||
+			e.PolicyVersion == "") {
+		return ErrInvalidArgument
+	}
+	if e.EventType == "heimdall.policy.completed" &&
+		(e.PolicyVersion == "" || (agentAdministration(e.Action) &&
+			(e.Source != "sdk" || hasTenant || e.Actor.Kind != "user" ||
+				e.Actor.Execution != nil || e.Actor.ClientID == "" || e.OperationID == "" || e.DecisionID == "" ||
+				e.ModelID == "" || e.ManifestVersion == 0 || e.Permission != e.Action ||
+				e.Target.Type != "agent_operation" || !agentAuditDigest.MatchString(e.Target.ID) ||
+				!agentAuditDigest.MatchString(e.RequestID)))) {
 		return ErrInvalidArgument
 	}
 	return nil
@@ -200,9 +216,26 @@ func maintenanceAuditScope(e AuditEvent) bool {
 		e.Permission == e.Action && e.Action != "managed.export.operations"
 }
 
+var agentAuditDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func agentAdministration(action string) bool {
+	switch action {
+	case "agents.register", "agents.add_credential", "agents.rotate_credential", "agents.revoke_credential",
+		"agents.disable", "agents.status", "agents.retry_cleanup":
+		return true
+	default:
+		return false
+	}
+}
+
 func productAuthorizationScope(e AuditEvent) bool {
+	if agentAdministration(e.Action) {
+		return e.TenantID == nil && e.Source == "sdk" && e.Actor.Kind == "user" && e.Actor.Execution == nil &&
+			e.Actor.ClientID != "" && e.Permission == e.Action &&
+			e.Target.Type == "agent_operation" && agentAuditDigest.MatchString(e.Target.ID)
+	}
 	switch e.Action {
-	case "agents.register", "agents.add_credential", "agents.rotate_credential", "agents.revoke_credential", "agents.disable", "agents.status", "agents.retry_cleanup", "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume", "sessions.list", "sessions.revoke", "sessions.revoke_all", "sessions.revoke_by_client", "sessions.retry_provider_cleanup", "enrollment.public":
+	case "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume", "sessions.list", "sessions.revoke", "sessions.revoke_all", "sessions.revoke_by_client", "sessions.retry_provider_cleanup", "enrollment.public":
 	default:
 		return false
 	}
