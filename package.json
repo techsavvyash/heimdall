@@ -30,7 +30,7 @@
     "probe:resource-model": "node tests/integration/resource-model.mjs",
     "probe:tenant-model": "node tests/integration/tenant-model.mjs",
     "check:package": "node scripts/check-runtime-package.mjs",
-    "test:issuer": "node tests/issuer/probe.mjs",
+    "test:issuer": "node --test tests/issuer/provisioning.test.mjs tests/issuer/process-stack.test.mjs && node tests/issuer/probe.mjs",
     "check:acceptance": "node tests/acceptance/check.mjs && node --test tests/acceptance/*.test.mjs",
     "test:qualify": "node tests/acceptance/check.mjs qualify",
     "test:functional": "node tests/functional/run.mjs"
