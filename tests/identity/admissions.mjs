@@ -120,6 +120,10 @@ async function directory(lab, a, b, workspace, reader, manager) {
     return a.call(op, { ...owner, target, key: randomUUID(), ...fields });
   };
   assert.equal((await update("assignRoles", { roles: ["admin"] })).status, "confirmed");
+  assert.equal(
+    (await update("add", { target: lab.options.directoryAgent, roles: ["viewer"] })).status,
+    "confirmed",
+  );
   const page = { limit: 1 };
   await load(b, "reader");
   const first = await b.call("members", { actor: "reader", workspace, page });
@@ -143,12 +147,18 @@ async function directory(lab, a, b, workspace, reader, manager) {
       result.push(...page.items);
       nextCursor = page.nextCursor;
     }
-    assert.equal(result.length, 3);
-    assert.equal(new Set(result.map((m) => m.principal)).size, 3);
+    assert.equal(result.length, 4);
+    assert.equal(new Set(result.map((m) => m.principal)).size, 4);
+    assert.deepEqual(
+      result.filter((m) => m.kind === "agent").map((m) => m.directRoles),
+      [["viewer"]],
+    );
+    assert(!result.some((m) => m.kind === "agent" && "displayName" in m));
     assert.deepEqual(result.map((m) => m.directRoles.join(",")).sort(), [
       "admin",
       "approver",
       "owner",
+      "viewer",
     ]);
     return result;
   }
@@ -165,19 +175,42 @@ async function directory(lab, a, b, workspace, reader, manager) {
   const names = { ...owner, page: { include: ["displayName"], limit: 3 } };
   await load(b, "owner");
   const visible = await collect("owner", names.page, await b.call("members", names));
-  assert(visible.every((m) => m.kind === "human" && typeof m.displayName === "string"));
+  assert.equal(
+    visible.filter((m) => m.kind === "human" && typeof m.displayName === "string").length,
+    3,
+  );
+  assert.deepEqual(visible.map((m) => m.principal).sort(), plain.map((m) => m.principal).sort());
+  await load(a, "reader");
+  const enrichedPage = { include: ["displayName"], limit: 1 };
+  const enriched = await a.call("members", { actor: "reader", workspace, page: enrichedPage });
+  assert(enriched.nextCursor);
+  const continued = { ...enrichedPage, cursor: enriched.nextCursor };
+  await load(b, "owner");
+  await b.call("members", { ...owner, page: continued }, "invalid_argument");
+  await load(b, "reader");
+  await b.call(
+    "members",
+    { actor: "reader", workspace, page: { ...continued, cursor: continued.cursor + "a" } },
+    "invalid_argument",
+  );
   await load(a, "owner");
   await a.call("members", names, "unavailable", { enrichmentDown: true });
   await load(b, "reader");
   lab.graph.online(false);
   try {
     await b.call("members", { actor: "reader", workspace, page }, "unavailable");
+    await load(a, "reader");
+    await a.call("members", { actor: "reader", workspace, page: enrichedPage }, "unavailable");
   } finally {
     lab.graph.online(true);
   }
   assert.equal((await update("remove")).status, "confirmed");
   await load(b, "reader");
   await b.call("members", { actor: "reader", workspace, page: nextPage }, "forbidden");
+  await load(a, "reader");
+  await a.call("members", { actor: "reader", workspace, page: continued }, "forbidden", {
+    enrichmentDown: true,
+  });
   await a.call("authenticate", { actor: "still-valid", credential: reader });
   assert.equal(
     (await a.call("can", { actor: "still-valid", workspace, permission: "invoice.read" })).allowed,

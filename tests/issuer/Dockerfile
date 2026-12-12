@@ -85,7 +85,7 @@ function identityEvidence(output) {
   if (line.includes("\n") || line.includes("\r")) return;
   try {
     const checks = JSON.parse(line)?.identityProof?.checks;
-    if (!Number.isSafeInteger(checks) || checks < 950) return;
+    if (!Number.isSafeInteger(checks) || checks < 1000) return;
     const expected = JSON.stringify({
       identityProof: {
         pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],

@@ -88,7 +88,7 @@ test("qualification runs all three private probes in order and stops on failure"
     identityProof: {
       pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
       profiles: ["browser", "native", "cli"],
-      checks: 950,
+      checks: 1000,
     },
   });
   const printProof = `console.log(${JSON.stringify(proof)});`;
@@ -149,7 +149,7 @@ test("qualification runs all three private probes in order and stops on failure"
     ["extra output", printProof + 'console.log("private diagnostic");', genericFailure],
     [
       "insufficient checks",
-      `console.log(${JSON.stringify(proof.replace('"checks":950', '"checks":949'))});`,
+      `console.log(${JSON.stringify(proof.replace('"checks":1000', '"checks":999'))});`,
       genericFailure,
     ],
     [
@@ -159,7 +159,7 @@ test("qualification runs all three private probes in order and stops on failure"
     ],
     [
       "extra proof fields",
-      `console.log(${JSON.stringify(proof.replace('"checks":950', '"checks":950,"details":"private diagnostic"'))});`,
+      `console.log(${JSON.stringify(proof.replace('"checks":1000', '"checks":1000,"details":"private diagnostic"'))});`,
       genericFailure,
     ],
     [
