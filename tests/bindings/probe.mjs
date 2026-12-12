@@ -57,6 +57,19 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     const primary = await login(user);
     const sibling = await login(user, native);
     const unaffected = await login(other);
+    // Hold issuer, subject, audience and client constant. Each deployment
+    // still owns a separate login and a separate revocation namespace.
+    const otherProduct = { ...scope, productId: scope.productId + "-other" };
+    const otherEnvironment = { ...scope, environment: scope.environment + "-other" };
+    const sameHumanOtherProduct = await login(user, otherProduct);
+    const sameHumanOtherEnvironment = await login(user, otherEnvironment);
+    const checkOtherDeployments = async () => {
+      await verify(sameHumanOtherProduct.family, undefined, otherProduct);
+      await verify(sameHumanOtherEnvironment.family, undefined, otherEnvironment);
+      await verify(sameHumanOtherProduct.family, denied);
+      await verify(sameHumanOtherEnvironment.family, denied);
+    };
+    await checkOtherDeployments();
     const live = await verify(primary.family);
     assert.equal(live.familyId, primary.family.familyId);
     assert.equal(live.revision, 1);
@@ -169,6 +182,7 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     await write.request(scope, request("revoke", { targetType: "human", targetId: user.subject }));
     await verify(fresh.family, denied);
     await verify(sibling.family, denied, native);
+    await checkOtherDeployments();
     await verify(alternate.family);
     await pool.query(
       "ALTER FUNCTION heimdall_bindings.apply(jsonb) RENAME TO temporarily_unavailable",
@@ -285,6 +299,7 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     await verify(alternate.family);
     await write.request(scope, request("revoke", { targetType: "product", targetId: "*" }));
     await verify(alternate.family, denied);
+    await checkOtherDeployments();
     return {
       writer,
       reader,
@@ -292,6 +307,7 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
       heldRefreshDiscarded: true,
       siblingSurvived: true,
       scopeIsolation: true,
+      siblingDeploymentsSurvived: true,
       receiptRollback: true,
       staleFlowRefused: true,
       clientReplayPreservedFreshLogin: true,
@@ -315,7 +331,29 @@ async function prove(stack, paths, languages) {
       new URL("../../contracts/persistence/bindings/0001.sql", import.meta.url),
       "utf8",
     );
+    assert.equal(
+      digest(sql),
+      "2bc787933c8aa70acf3ffd28189f1a4170b600e86fec1abf4c240483ff068993",
+      "Unexpected binding schema. Use a new numbered migration",
+    );
     await pool.query(sql);
+    const connection = await pool.connect();
+    try {
+      for (const mode of ["READ ONLY", "ISOLATION LEVEL REPEATABLE READ"]) {
+        await connection.query("BEGIN " + mode);
+        try {
+          const guard = await connection.query(
+            "SELECT heimdall_bindings.apply($1::jsonb) AS result",
+            [JSON.stringify({ version: 1, op: "verify" })],
+          );
+          assert.equal(guard.rows[0].result.code, "unavailable");
+        } finally {
+          await connection.query("ROLLBACK");
+        }
+      }
+    } finally {
+      connection.release();
+    }
     await pool.query(`CREATE FUNCTION heimdall_bindings.fail_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
        BEGIN RAISE EXCEPTION 'Simulated receipt outage'; END $$`);
     const pairs = [];
