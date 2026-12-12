@@ -4,6 +4,12 @@ import { Pool } from "pg";
 import { PostgresBindings } from "../../src/internal/binding.js";
 import { RecordCipher } from "../../src/internal/envelopes.js";
 import { HeimdallError } from "../../src/internal/errors.js";
+import { createDirectoryDeactivation } from "../../src/internal/postgres/directory-deactivations.js";
+import {
+  createDirectoryReactivation,
+  createDirectoryReactivationRelease,
+} from "../../src/internal/postgres/directory-reactivation.js";
+import { IdentityRecords } from "../../src/internal/postgres/identity.js";
 import { SessionRuntime } from "../../src/internal/sessions-v06/runtime.js";
 import { ReauthenticationRequired } from "../../src/internal/sessions-v06/types.js";
 import type {
@@ -32,6 +38,7 @@ type Command = {
   actor: Actor;
   target: string;
   operationId: string;
+  revision: string;
   page: PageQuery;
   key?: "initial" | "successor";
   credential: Parameters<PostgresBindings["bind"]>[0] & { previousId: string };
@@ -62,6 +69,19 @@ async function dispatch(command: Command, signal: AbortSignal) {
     authorizeManagement: async (_scope, actor) => actor.principal === "operator",
   });
   const bindings = new PostgresBindings(pool, { ...deployment, clientId });
+  const options = {
+    ...deployment,
+    organizationId: "org",
+    token: "test-directory",
+    transportProfile: "loopback" as const,
+  };
+  const identityGate = IdentityRecords.forRetainedRuntime(
+    pool,
+    deployment.productId,
+    deployment.environment,
+    true,
+  );
+  const identity = { issuer: deployment.issuer, subject: command.target };
   switch (command.op) {
     case "begin":
       return runtime.begin(clientId, signal, command.execution);
@@ -87,6 +107,29 @@ async function dispatch(command: Command, signal: AbortSignal) {
       return runtime.revokeAll(command.actor, command.target, command.operationId, signal);
     case "revokeByClient":
       return runtime.revokeByClient(command.actor, command.target, command.operationId, signal);
+    case "observeDirectory":
+      return createDirectoryDeactivation(pool, options)(command.target, signal);
+    case "prepareDirectoryReactivation":
+      return createDirectoryReactivation(pool, options)(command.target, command.revision, signal);
+    case "releaseDirectoryReactivation":
+      await createDirectoryReactivationRelease(pool, options)(
+        { subject: command.target, revision: command.revision, enrollments: [] },
+        signal,
+      );
+      return {};
+    case "readIdentityDenial":
+      return { denied: await identityGate.check(identity, signal) };
+    case "observeIdentityInactive":
+      await identityGate.invalidate(
+        {
+          ...identity,
+          context: "bearer",
+          tokenDigest: "a".repeat(64),
+          reason: "identity_inactive",
+        },
+        signal,
+      );
+      return {};
     case "bind":
       return bindings.bind(command.credential, signal);
     case "rotate":

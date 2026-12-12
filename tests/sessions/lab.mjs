@@ -9,11 +9,11 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { prepareDatabase } from "../identity/database.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { Pool } = createRequire(new URL("../../sdk/typescript/package.json", import.meta.url))("pg");
 const fixture = resolve(root, "contracts/fixtures/sessions/runtime-v1.json");
-const testRole = "session_runtime_test";
 
 function docker(args, env) {
   return execFileSync("docker", args, {
@@ -44,6 +44,7 @@ async function withDatabase(run) {
     { POSTGRES_PASSWORD: password },
   );
   let admin;
+  let database;
   try {
     const address = docker(["port", process, "5432/tcp"]);
     assert.match(address, /^127\.0\.0\.1:\d+$/);
@@ -61,29 +62,43 @@ async function withDatabase(run) {
       if (n === 99) throw new Error("PostgreSQL session lab did not start");
       await delay(100);
     }
-    for (const revision of ["0001", "0002"]) {
-      await admin.query(
-        await readFile(resolve(root, `contracts/persistence/bindings/${revision}.sql`), "utf8"),
-      );
+    database = await prepareDatabase(adminURL, {
+      productId: "editor",
+      environment: "sessions",
+      storeId: "store",
+      modelId: "model",
+      modelHash: "0".repeat(64),
+      manifestVersion: 1,
+    });
+    await admin.end();
+    admin = new Pool({ connectionString: database.adminURL });
+    const testRole = new URL(database.writerURL).username;
+    assert.match(testRole, /^heimdall_identity_[a-f0-9]{24}_writer$/);
+    for (const revision of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      const path = `contracts/persistence/directory/000${revision}.sql`;
+      await admin.query(await readFile(resolve(root, path), "utf8"));
     }
-    // The password format is locally generated hex. This administrative
-    // setup runs only in a disposable database on loopback.
-    const runtimePassword = randomBytes(24).toString("hex");
-    await admin.query(`CREATE ROLE ${testRole} LOGIN PASSWORD '${runtimePassword}'`);
     await admin.query(`
-      GRANT USAGE ON SCHEMA heimdall_bindings TO ${testRole};
-      GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA heimdall_bindings TO ${testRole};
-      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA heimdall_bindings TO ${testRole};
+      GRANT USAGE ON SCHEMA heimdall_directory TO ${testRole};
+      GRANT USAGE ON SEQUENCE heimdall_directory.cleanup_revision TO ${testRole};
+      GRANT SELECT, INSERT, UPDATE ON heimdall_directory.deactivations TO ${testRole};
+      GRANT SELECT ON heimdall_directory.enrollments TO ${testRole};
+      GRANT DELETE ON heimdall.identity_denials TO ${testRole};
     `);
     async function setAvailable(allow) {
       await admin.query(`${allow ? "GRANT" : "REVOKE"} EXECUTE ON FUNCTION
         heimdall_bindings.apply_session(jsonb) ${allow ? "TO" : "FROM"} ${testRole}`);
     }
-    const dbURL = `postgresql://${testRole}:${runtimePassword}@${address}/postgres?sslmode=disable`;
-    return await run({ admin, dbURL, setAvailable });
+    return await run({
+      admin,
+      dbURL: database.writerURL,
+      activate: database.activate,
+      setAvailable,
+    });
   } finally {
     try {
       await admin?.end();
+      await database?.close();
     } finally {
       docker(["rm", "-f", "-v", process]);
     }

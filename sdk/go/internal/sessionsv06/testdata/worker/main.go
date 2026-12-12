@@ -9,12 +9,17 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/binding"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
+	internalpostgres "github.com/techsavvyash/heimdall/sdk/go/internal/postgres"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/sessionsv06"
+	"github.com/techsavvyash/heimdall/sdk/go/postgres"
+	"github.com/techsavvyash/heimdall/sdk/go/provisioning"
 )
 
 type command struct {
@@ -27,6 +32,7 @@ type command struct {
 	Actor       sessionsv06.Actor
 	Target      string
 	OperationID string
+	Revision    string
 	Page        sessionsv06.PageQuery
 	Key         string
 	Credential  binding.RotateCredential
@@ -132,6 +138,25 @@ func dispatch(ctx context.Context, db *sql.DB, provider issuer, f fixtureFile, c
 		return runtime.RevokeAll(ctx, c.Actor, c.Target, c.OperationID)
 	case "revokeByClient":
 		return runtime.RevokeByClient(ctx, c.Actor, c.Target, c.OperationID)
+	case "observeIdentityInactive", "readIdentityDenial":
+		records, err := internalpostgres.NewBoundIdentityRecords(db, scope.ProductID, scope.Environment)
+		if err != nil {
+			return nil, err
+		}
+		if c.Op == "readIdentityDenial" {
+			denied, err := records.IsIdentityDenied(ctx, scope.Issuer, c.Target)
+			return map[string]bool{"denied": denied}, err
+		}
+		gate, err := records.IdentityGate(scope.ProductID, scope.Environment)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, gate.Invalidate(ctx, identity.Negative{
+			Identity: identity.Identity{Issuer: scope.Issuer, Subject: c.Target},
+			Context:  "bearer", TokenDigest: strings.Repeat("a", 64), Reason: "identity_inactive",
+		})
+	case "observeDirectory", "prepareDirectoryReactivation", "releaseDirectoryReactivation":
+		return directoryCommand(ctx, db, scope, c)
 	case "bind", "rotate":
 		store, err := binding.NewStore(db)
 		if err != nil {
@@ -141,6 +166,33 @@ func dispatch(ctx context.Context, db *sql.DB, provider issuer, f fixtureFile, c
 			return store.Bind(ctx, bound, c.Credential.BindCredential)
 		}
 		return store.Rotate(ctx, bound, c.Credential)
+	default:
+		return nil, contract.ErrInvalidArgument
+	}
+}
+
+func directoryCommand(ctx context.Context, db *sql.DB, scope sessionsv06.Deployment, c command) (any, error) {
+	options := provisioning.DirectoryReaderOptions{Issuer: scope.Issuer, OrganizationID: "org", Token: "test-directory", TransportProfile: "loopback"}
+	switch c.Op {
+	case "observeDirectory":
+		observe, err := postgres.NewDirectoryDeactivation(db, scope.ProductID, scope.Environment, options)
+		if err != nil {
+			return nil, err
+		}
+		result, err := observe(ctx, c.Target)
+		return map[string]string{"state": result.State}, err
+	case "prepareDirectoryReactivation":
+		prepare, err := postgres.NewDirectoryReactivation(db, scope.ProductID, scope.Environment, options)
+		if err != nil {
+			return nil, err
+		}
+		return prepare(ctx, c.Target, c.Revision)
+	case "releaseDirectoryReactivation":
+		release, err := postgres.NewDirectoryReactivationRelease(db, scope.ProductID, scope.Environment, options)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, release(ctx, c.Target, c.Revision, nil)
 	default:
 		return nil, contract.ErrInvalidArgument
 	}

@@ -372,6 +372,82 @@ async function pair(lab, issuer, writer, reader) {
     await value(first, "revoke", auditFailure);
     await refuse(second, "use", using(freshWeb), "unauthenticated");
 
+    // Retire every family of a deactivated person, including refresh already
+    // at the provider. The provider port keeps accepting the old material.
+    const directoryDeployment = { ...deployment, issuer: issuer.address };
+    const employee = "employee";
+    const directoryCommand = { deployment: directoryDeployment, target: employee };
+    const employeeWeb = await issue(first, "web", employee, { deployment: directoryDeployment });
+    const employeeMobile = await issue(second, "mobile", employee, {
+      deployment: directoryDeployment,
+    });
+    const heldLogin = await prepare(second, "cli", employee, { deployment: directoryDeployment });
+    const otherIdentity = await issue(first, "web", "sibling", { deployment: directoryDeployment });
+    const otherDeployment = await issue(first, "web", employee, {
+      deployment: { ...directoryDeployment, environment: `${deployment.environment}-other` },
+    });
+    const otherDirectoryProduct = await issue(first, "web", employee, {
+      deployment: { ...directoryDeployment, productId: "directory-sibling" },
+    });
+    const refreshHold = issuer.holdRefresh(employeeMobile.request.issue.tokens.refreshToken);
+    const employeeRefresh = send(second, "refresh", using(employeeMobile));
+    try {
+      await Promise.race([
+        refreshHold.arrived,
+        employeeRefresh.then(() => {
+          throw new Error("Directory refresh did not reach the provider");
+        }),
+      ]);
+      issuer.setDirectoryState(employee, "INACTIVE");
+      await lab.admin.query(`
+        CREATE FUNCTION heimdall_bindings.fail_directory_receipt() RETURNS trigger LANGUAGE plpgsql AS
+        'BEGIN RAISE EXCEPTION ''simulated directory cutoff audit failure''; END';
+        CREATE TRIGGER fail_directory_receipt BEFORE INSERT ON heimdall_bindings.receipts
+          FOR EACH ROW EXECUTE FUNCTION heimdall_bindings.fail_directory_receipt();
+      `);
+      try {
+        await refuse(first, "observeDirectory", directoryCommand, "audit_unavailable");
+        assert.equal((await value(first, "readIdentityDenial", directoryCommand)).denied, false);
+        await value(first, "use", using(employeeWeb));
+      } finally {
+        await lab.admin.query(`
+          DROP TRIGGER fail_directory_receipt ON heimdall_bindings.receipts;
+          DROP FUNCTION heimdall_bindings.fail_directory_receipt();
+        `);
+      }
+      assert.equal((await value(first, "observeDirectory", directoryCommand)).state, "inactive");
+      assert.equal((await value(first, "readIdentityDenial", directoryCommand)).denied, true);
+      await refuse(first, "use", using(employeeWeb), "unauthenticated");
+      const cleanup = await lab.admin.query(
+        `
+        UPDATE heimdall_directory.deactivations SET completed=true
+        WHERE product_id=$1 AND environment=$2 AND issuer=$3 AND subject=$4
+        RETURNING revision::text`,
+        [deployment.productId, deployment.environment, issuer.address, employee],
+      );
+      assert.equal(cleanup.rowCount, 1);
+      issuer.setDirectoryState(employee, "ACTIVE");
+      const reactivation = { ...directoryCommand, revision: cleanup.rows[0].revision };
+      await value(first, "prepareDirectoryReactivation", reactivation);
+      await value(first, "releaseDirectoryReactivation", reactivation);
+      assert.equal((await value(first, "readIdentityDenial", directoryCommand)).denied, false);
+      refreshHold.release();
+      assert.equal((await employeeRefresh).error, "unauthenticated");
+      assert.equal((await value(second, "readIdentityDenial", directoryCommand)).denied, false);
+      await refuse(second, "use", using(employeeWeb), "unauthenticated");
+      await refuse(second, "refresh", using(employeeWeb), "unauthenticated");
+      await refuse(second, "issue", heldLogin, "unauthenticated");
+      for (const unaffected of [otherIdentity, otherDeployment, otherDirectoryProduct])
+        await value(second, "use", using(unaffected));
+      const reactivated = await issue(second, "web", employee, { deployment: directoryDeployment });
+      await value(first, "use", using(reactivated));
+      await value(first, "observeIdentityInactive", directoryCommand);
+      await refuse(second, "use", using(reactivated), "unauthenticated");
+    } finally {
+      refreshHold.release();
+      await employeeRefresh;
+    }
+
     // Two provider identities for one agent. Swapping execution evidence or
     // retiring one credential never allows that slot to ride on the other.
     const register = (id) => ({
@@ -461,8 +537,37 @@ async function pair(lab, issuer, writer, reader) {
   console.log(`session runtime ${writer} → ${reader} passed`);
 }
 
+async function legacyDenial(lab, issuer, language) {
+  const deployment = { ...fixture, environment: `legacy-${language}`, issuer: issuer.address };
+  const target = "legacy-employee";
+  const hash = Buffer.from(digest(principal(deployment.issuer, target)), "hex");
+  await lab.admin.query(
+    `
+    INSERT INTO heimdall.records(product_id,environment,kind,key_hash,key_id,envelope,expires_at,identity_hash)
+    VALUES($1,$2,'session',$3,'fixture','test',0,$3)`,
+    [deployment.productId, deployment.environment, hash],
+  );
+  issuer.setDirectoryState(target, "INACTIVE");
+  const peer = worker(lab.commands[language], lab.dbURL, issuer.address);
+  try {
+    const result = await peer.call({ op: "observeDirectory", deployment, target });
+    assert.equal(result.ok?.state, "inactive", `${language} legacy directory denied its writer`);
+    const { rows } = await lab.admin.query(
+      `
+      SELECT EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$1 AND environment=$2 AND identity_hash=$3) AS denied,
+        EXISTS(SELECT 1 FROM heimdall.records WHERE product_id=$1 AND environment=$2 AND identity_hash=$3) AS existing`,
+      [deployment.productId, deployment.environment, hash],
+    );
+    assert.deepEqual(rows, [{ denied: true, existing: false }]);
+  } finally {
+    await peer.stop();
+  }
+}
+
 await withLab((lab) =>
   withIssuerPort(async (issuer) => {
+    for (const language of ["ts", "go"]) await legacyDenial(lab, issuer, language);
+    await lab.activate();
     for (const writer of ["ts", "go"]) {
       for (const reader of ["ts", "go"]) await pair(lab, issuer, writer, reader);
     }
