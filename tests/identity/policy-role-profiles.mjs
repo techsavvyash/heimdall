@@ -136,26 +136,21 @@ async function roleControls(ctx, results, profile) {
   );
 }
 
-export async function roleProfiles(lab, results) {
-  const compiler = lab.open("go");
-  try {
-    for (const profile of profiles) {
-      const manifest = structuredClone(lab.options.manifest);
-      const controls = manifest.workspaceRoleControls;
-      controls.editPredefined = profile.edit;
-      if (!profile.custom) controls.customRoles = { enabled: false };
-      await withPolicyProfile(lab, compiler, manifest, "roles-" + profile.name, async (peer) => {
-        const configured = policyOptions(peer);
-        for (const pair of matrix)
-          await pairLab(
-            peer,
-            pair,
-            async (base) => roleControls(await setup(base), results, profile),
-            configured,
-          );
-      });
-    }
-  } finally {
-    await compiler.close();
+export async function roleProfiles(lab, results, processMode) {
+  for (const profile of profiles) {
+    const manifest = structuredClone(lab.options.manifest);
+    const controls = manifest.workspaceRoleControls;
+    controls.editPredefined = profile.edit;
+    if (!profile.custom) controls.customRoles = { enabled: false };
+    await withPolicyProfile(lab, processMode, manifest, "roles-" + profile.name, async (peer) => {
+      const configured = policyOptions(peer);
+      for (const pair of matrix)
+        await pairLab(
+          peer,
+          pair,
+          async (base) => roleControls(await setup(base), results, profile),
+          configured,
+        );
+    });
   }
 }

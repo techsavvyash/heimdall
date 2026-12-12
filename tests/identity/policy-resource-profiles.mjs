@@ -164,19 +164,14 @@ async function timeline(ctx, results) {
   }
 }
 
-export async function resourceProfiles(lab, results) {
-  const compiler = lab.open("go");
-  try {
-    const manifest = structuredClone(lab.options.manifest);
-    manifest.resources.invoice.permissions.excluded = [
-      ["relation:reviewer", "workspace:invoice.read"],
-    ];
-    await withPolicyProfile(lab, compiler, manifest, "resource-profiles", async (peer) => {
-      const configured = timelineOptions(peer);
-      for (const pair of matrix)
-        await pairLab(peer, pair, async (base) => timeline(await setup(base), results), configured);
-    });
-  } finally {
-    await compiler.close();
-  }
+export async function resourceProfiles(lab, results, processMode) {
+  const manifest = structuredClone(lab.options.manifest);
+  manifest.resources.invoice.permissions.excluded = [
+    ["relation:reviewer", "workspace:invoice.read"],
+  ];
+  await withPolicyProfile(lab, processMode, manifest, "resource-profiles", async (peer) => {
+    const configured = timelineOptions(peer);
+    for (const pair of matrix)
+      await pairLab(peer, pair, async (base) => timeline(await setup(base), results), configured);
+  });
 }

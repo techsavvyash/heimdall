@@ -68,9 +68,9 @@ try {
         policyProof.pairs.push(pair.join("-"));
       }
       report("role-profiles");
-      await roleProfiles(lab, results);
+      await roleProfiles(lab, results, processMode);
       report("resource-profiles");
-      await resourceProfiles(lab, results);
+      await resourceProfiles(lab, results, processMode);
       report("products");
       await products(lab, references, results);
       report("audit");

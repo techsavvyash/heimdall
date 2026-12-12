@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	h "github.com/techsavvyash/heimdall/sdk/go"
-	"github.com/techsavvyash/heimdall/sdk/go/internal/configuration"
-	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"github.com/techsavvyash/heimdall/sdk/go/policy"
 	"time"
 )
@@ -108,15 +106,6 @@ func (w *worker) policyCommand(ctx context.Context, q request, actor *h.Principa
 		return policyContract(ctx, q)
 	case "policy.batch-contract":
 		return policyBatchContract(ctx, q)
-	case "policy.compile-model":
-		manifest, err := configuration.ParseManifest(q.Input)
-		if err != nil {
-			return nil, err
-		}
-		return contract.CompileTenantModel(manifest, contract.Binding{
-			ProductID: manifest.ProductID, ClientKey: "web",
-			ManifestVersion: manifest.Version, TransportProfile: "loopback",
-		})
 	}
 	t := w.app.Tenant(q.Workspace)
 	p := t.RolePolicy()

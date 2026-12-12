@@ -14,6 +14,7 @@ FROM bindings-go AS identity-go
 COPY sdk/go/ ./
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/heimdall-migrate ./cmd/heimdall-migrate
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/identity-go ./testdata/identity-worker
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/model-compiler ./testdata/model-compiler
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/spiffe-host ./testdata/spiffe-host
 
 FROM javascript AS bindings-node
@@ -61,6 +62,7 @@ COPY --from=identity-node /workspace/sdk/typescript/dist/ ./sdk/typescript/dist/
 COPY --from=bindings-go /out/worker-go ./worker-go
 COPY --from=identity-go /out/heimdall-migrate ./heimdall-migrate
 COPY --from=identity-go /out/identity-go ./identity-go
+COPY --from=identity-go /out/model-compiler ./model-compiler
 COPY --from=identity-go /out/spiffe-host ./spiffe-host
 COPY tests/bindings/*.mjs tests/bindings/
 COPY tests/identity/*.mjs tests/identity/

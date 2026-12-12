@@ -1,5 +1,6 @@
 import { withProduct } from "./lab.mjs";
 import { authorityOptions } from "./authority-host.mjs";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const administration = [
@@ -86,8 +87,20 @@ export async function setup(ctx) {
 
 // Each manifest uses a fresh model and database. The public SDK runtimes
 // compile the manifest again and verify the model before accepting requests.
-export async function withPolicyProfile(lab, compiler, manifest, environment, run) {
-  const expected = await compiler.call("policy.compile-model", { input: manifest });
+export async function withPolicyProfile(lab, processMode, manifest, environment, run) {
+  const expected = JSON.parse(
+    execFileSync(
+      processMode ? "/app/model-compiler" : "go",
+      processMode ? [] : ["run", "-mod=readonly", "./testdata/model-compiler"],
+      {
+        ...(processMode ? {} : { cwd: new URL("../../sdk/go/", import.meta.url) }),
+        input: JSON.stringify(manifest),
+        encoding: "utf8",
+        timeout: 60_000,
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    ),
+  );
   const graph = await lab.graph.sibling("ledger", { manifest, expected });
   const options = {
     ...lab.options,
