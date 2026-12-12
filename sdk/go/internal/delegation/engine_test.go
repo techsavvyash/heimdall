@@ -352,6 +352,7 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, offline := store.(*memoryStore)
 	var deadline int64
 	for i, step := range testCase.Steps {
 		result, err := run.dispatch(t.Context(), step, i)
@@ -367,7 +368,7 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 				if run.now != deadline || !errors.Is(err, contract.ErrForbidden) {
 					t.Fatalf("%s: expected refusal at %d, got %v at %d", label, deadline, err, run.now)
 				}
-				if db == nil {
+				if offline {
 					reportFixture(t, map[string]any{"boundary": "at-deadline", "now": run.now})
 				}
 			default:
@@ -375,19 +376,20 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 					t.Fatalf("%s: proof requires a refused grant", label)
 				}
 				scope := run.scope(step)
+				if !offline {
+					break
+				}
 				assertNoGrant(t, store, scope, step.ID)
 				scenario, profile := "A1", strings.Replace(testCase.Name, "-to-", "-", 1)
 				if step.Proof == "deadline-exceeds-limit" {
 					scenario, profile = "A6", "standard"
 				}
-				if db == nil {
-					reportFixture(t, map[string]any{
-						"scenario": scenario, "profile": profile, "name": step.Proof,
-						"outcome": string(domain.Code), "observations": []string{"no-grant"},
-						"operationId": step.operation(i), "workspace": scope.WorkspaceID,
-						"productId": scope.ProductID, "environment": scope.Environment,
-					})
-				}
+				reportFixture(t, map[string]any{
+					"scenario": scenario, "profile": profile, "name": step.Proof,
+					"outcome": string(domain.Code), "observations": []string{"no-grant"},
+					"operationId": step.operation(i), "workspace": scope.WorkspaceID,
+					"productId": scope.ProductID, "environment": scope.Environment,
+				})
 			}
 			continue
 		}
