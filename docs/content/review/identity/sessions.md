@@ -161,7 +161,11 @@ These are independent operations. Self-service requires verified ownership. Mana
 
 ### Fetch a page of authorized members
 
-API sketch for a product that needs a simple list. Omit display names to avoid profile lookups.
+Enable the directory on the managed runtime with `membershipDirectory` in TypeScript or `Options.MembershipDirectory` in Go. Set the workspace permission name declared in the product manifest. Configure the same active cursor key ID and 32-byte keys on replicas that share pages. Retain a previous key for the remaining cursor lifetime during rotation.
+
+Use `humanOnly: true` or `HumanOnly: true` for deployments that admit only human members. For mixed deployments, supply `resolveKind` or `ResolveKind` backed by trusted identity bindings and logical agent registrations. A registration must have one graph identity across its instances and credentials. Unknown kind and lookup failure make the page unavailable.
+
+For display names, also configure the ZITADEL reader with a separate manifest permission and a workspace-scoped service credential supplier. The SDK requests the human profile by its verified provider subject and returns only the permitted display name. A missing profile has no display-name field. An empty display name remains an empty string. Omit `include` to avoid profile requests.
 
 ```typescript
 const page = await tenant.memberships.list(actor, {
@@ -176,9 +180,11 @@ page, err := tenant.Memberships().List(ctx, actor, heimdall.MemberQuery{
 if err != nil { return err }
 ```
 
-Heimdall verifies the caller, workspace, applicable SSO and directory permission on each page. Bind opaque cursors to the caller, scope, requested fields, policy revision and expiry. Check current membership and assigned roles against OpenFGA. Include owners even without a separate member tuple. A temporary delegation alone does not make an agent a member.
+Heimdall verifies the caller, workspace, applicable SSO and directory permission on each page. The opaque continuation binds the caller, product, environment, workspace, requested fields, page size, model, manifest and policy revision. Its lifetime is 15 minutes from the first page. Check current membership and assigned roles against OpenFGA. Include owners even without a separate member tuple. A temporary delegation alone does not make an agent a member.
 
 Return stable principal references, type, direct roles and current membership status. Verify field access before fetching optional attributes. Distinguish unavailable enrichment from an empty value. An authorization failure cannot produce a successful empty list. Record directory access in durable audit.
+
+The page contains `items` and a continuation. Follow the continuation even when a page is empty. Heimdall reads live relationships on each request. Stable data yields one result per principal across the traversal. Changes to ownership or membership between pages can change the observed set. A blocked workspace or a changed workspace revision during the request prevents release of that page.
 
 ### When a product needs richer queries
 
