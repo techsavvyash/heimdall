@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { captureDecision, policyObserver } from "./policy-evidence.mjs";
+import { captureDecision } from "./policy-evidence.mjs";
 
 function perItem({ decision, events }, expected) {
   assert.equal(decision.outcome, "allow");
@@ -23,12 +23,10 @@ function perItem({ decision, events }, expected) {
   return finished.map(({ eventId }) => eventId);
 }
 
-export async function snapshots({ lab, a, b, scoped, workspace, observe, results }) {
+export async function snapshots({ lab, a, b, scoped, workspace, observe }) {
   const actions = lab.options.manifest.permissions.toReversed();
   assert.equal(actions.length, 40);
   const { batches, faults } = lab.graph;
-  const single = (p) => policyObserver(results, lab, [p], workspace, "contract");
-  const sameSDK = a.language === b.language;
   for (const actor of ["operator", "reader"]) {
     const start = batches.length;
     const reverse = faults.length;
@@ -73,10 +71,6 @@ export async function snapshots({ lab, a, b, scoped, workspace, observe, results
         ["equivalent-individual-decisions", "bounded-dependencies", "per-item-audit"],
         receiptIds,
       );
-      if (sameSDK)
-        single(a)("P1", "reordered-batch-results", decisionId, "parity", [
-          "items-correlated-by-id",
-        ]);
     }
   }
   for (const mode of ["batch-invalid", "batch-incomplete", "batch-duplicate", "batch-unexpected"]) {
@@ -89,14 +83,6 @@ export async function snapshots({ lab, a, b, scoped, workspace, observe, results
     assert.equal(decision.outcome, "unavailable");
     assert.equal(faults.length, count + 1);
     assert.equal(faults[count].kind, mode);
-    if (sameSDK && (mode === "batch-incomplete" || mode === "batch-unexpected"))
-      single(b)(
-        "P1",
-        mode === "batch-incomplete" ? "incomplete-batch-results" : "malformed-batch-results",
-        decision.decisionId,
-        decision.outcome,
-        ["no-partial-snapshot"],
-      );
   }
   // A 40-item group also needs capacity for its parent. Leave room for
   // only 40 outstanding decisions. The atomic group must fail before any

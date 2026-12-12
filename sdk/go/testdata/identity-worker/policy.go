@@ -106,6 +106,8 @@ func (w *worker) policyCommand(ctx context.Context, q request, actor *h.Principa
 	switch q.Op {
 	case "policy.contract":
 		return policyContract(ctx, q)
+	case "policy.batch-contract":
+		return policyBatchContract(ctx, q)
 	case "policy.compile-model":
 		manifest, err := configuration.ParseManifest(q.Input)
 		if err != nil {

@@ -80,7 +80,7 @@ try {
     { resources: "policy", signal: AbortSignal.timeout(900000) },
   );
   assert.equal(policyProof.pairs.length, 4);
-  results.finish(process.env.HEIMDALL_POLICY_EVIDENCE, 146);
+  results.finish(process.env.HEIMDALL_POLICY_EVIDENCE, 140);
   console.log(JSON.stringify({ policyProof }));
 } catch (error) {
   console.error("Policy qualification failed at " + stage);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evidence } from "../acceptance/evidence.mjs";
 import { worker } from "../bindings/lab.mjs";
+import { batchContract } from "./policy-batch-contract.mjs";
 
 const fixture = JSON.parse(
   readFileSync(new URL("../../contracts/fixtures/portable-policy.json", import.meta.url)),
@@ -156,9 +157,10 @@ try {
       });
       attest(results, p, profile, observed, native["ts-builder"]);
     }
+  await batchContract(results, workers);
   console.log(
     JSON.stringify({
-      policyContractRecords: results.finish(process.env.HEIMDALL_POLICY_CONTRACT_EVIDENCE, 56),
+      policyContractRecords: results.finish(process.env.HEIMDALL_POLICY_CONTRACT_EVIDENCE, 62),
     }),
   );
 } finally {
