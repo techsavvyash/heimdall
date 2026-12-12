@@ -53,6 +53,8 @@ jobs:
           pnpm exec playwright install --with-deps --only-shell chromium
       - name: Prove issuer behavior on two clean databases
         run: pnpm run test:issuer
+      - name: Check session cutoffs between independent TypeScript and Go processes
+        run: pnpm run test:bindings
       - name: Exercise the Ledger and Support products in a browser
         run: pnpm run test:functional
 

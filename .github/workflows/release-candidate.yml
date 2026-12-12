@@ -44,6 +44,8 @@ jobs:
           pnpm exec playwright install --with-deps --only-shell chromium
       - name: Prove issuer behavior on two clean databases
         run: pnpm run test:issuer
+      - name: Check session cutoffs between independent TypeScript and Go processes
+        run: pnpm run test:bindings
       - name: Exercise the Ledger and Support products in a browser
         run: pnpm run test:functional
       - name: Verify pinned-service fault scenarios
@@ -51,6 +53,10 @@ jobs:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"
           HEIMDALL_PROBE_SDK_RECOVERY: "1"
         run: python3 tests/integration/postgres-records.py
+      - name: Test migration against the pinned v0.5 baseline
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/sdk/go/v0.5.0:refs/tags/sdk/go/v0.5.0
+          python3 tests/integration/v06-contract-migration.py
       - name: Verify product resource authorization against pinned OpenFGA
         run: sh tests/integration/resource-model-local.sh
       - name: Verify Go module tag in a clean consumer
