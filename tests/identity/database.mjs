@@ -52,7 +52,9 @@ async function installBaseline(adminURL, generations = false, extensions = false
             "--capacity-events",
             "10000",
             "--capacity-bytes",
-            "150000000",
+            // Every pending decision reserves two 1.5 MB records. Budget for
+            // a full 256-action snapshot plus its parent and existing history.
+            "1000000000",
             "--capacity-deliveries",
             "32000",
           ],
@@ -62,10 +64,11 @@ async function installBaseline(adminURL, generations = false, extensions = false
           [
             "--prepare-retention-upgrade",
             ...directory,
+            // The four pairings share an append-only decision and event history.
             "--retention-rows",
-            "10000",
+            "18000",
             "--retention-bytes",
-            "81920000",
+            "147456000",
           ],
           ["--backfill-retention-upgrade", ...drained],
           ["--backfill-retention-upgrade", ...drained],
@@ -272,6 +275,23 @@ export async function prepareDatabase(databaseURL, scope) {
   return {
     adminURL,
     writerURL,
+    async installProduct() {
+      const product = scope.productId;
+      assert(["ledger", "support"].includes(product));
+      const ddl = await readFile(join(root, "examples", product, "schema.sql"), "utf8");
+      await transact(adminURL, async (client) => {
+        await client.query(ddl);
+        if (product === "ledger")
+          await client.query(`
+        ALTER TABLE ledger.invoices ADD COLUMN version integer NOT NULL DEFAULT 1;
+        CREATE TABLE ledger.jobs(workspace_id text NOT NULL,invoice_id text NOT NULL,operation_id text PRIMARY KEY);
+        CREATE TABLE ledger.uses(workspace_id text NOT NULL,invoice_id text NOT NULL,receipt text PRIMARY KEY);
+        GRANT UPDATE(version) ON ledger.invoices TO ${writer};
+        GRANT INSERT ON ledger.jobs,ledger.uses TO ${writer};`);
+        await client.query(`GRANT USAGE ON SCHEMA ${product} TO ${writer};
+        GRANT SELECT ON ALL TABLES IN SCHEMA ${product} TO ${writer}`);
+      });
+    },
     async activate() {
       assert(createdDatabase && !activated, "Identity lab activation requires a staged database");
       const artifacts = await Promise.all(

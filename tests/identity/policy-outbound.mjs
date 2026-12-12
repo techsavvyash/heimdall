@@ -74,6 +74,25 @@ export async function outbound(ctx, rows, dispatch) {
     await dispatch(b, "reader", resource, "forbidden", change);
   await dispatch(a, "reader", resource, "forbidden", {}, { approved: false });
   await dispatch(b, "reader", resource, "unauthenticated", {}, { age: 1 });
+  // Fail the write of the final dispatch check, after authorization has
+  // resolved the destination. No successfully recorded intent means no call.
+  await ctx.lab.sql.query(`CREATE FUNCTION public.reject_dispatch() RETURNS trigger
+   LANGUAGE plpgsql AS $$
+   DECLARE encoded text := translate(NEW.event->>'payload','-_','+/');
+   BEGIN
+    IF convert_from(decode(encoded || repeat('=',(4-length(encoded)%4)%4),'base64'),'utf8')::jsonb->>'action'='guard.dispatch'
+    THEN RAISE EXCEPTION 'injected receipt outage'; END IF;
+    RETURN NEW;
+   END $$;
+   CREATE TRIGGER reject_dispatch BEFORE INSERT ON heimdall.audit_events
+    FOR EACH ROW EXECUTE FUNCTION public.reject_dispatch()`);
+  try {
+    await dispatch(b, "reader", resource, "audit_unavailable");
+  } finally {
+    await ctx.lab.sql.query(
+      "DROP TRIGGER reject_dispatch ON heimdall.audit_events; DROP FUNCTION public.reject_dispatch()",
+    );
+  }
   await dispatch(a, "reader", resource, undefined, {}, { age: 360000 });
   const execution = humanExecution("reader", reader, {
     targets: [approve, target(resource.incarnation)],

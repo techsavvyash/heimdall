@@ -36,7 +36,7 @@ RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown test/fixtures/binding
 FROM bindings-node AS identity-node
 COPY sdk/typescript/rolldown.config.ts ./sdk/typescript/rolldown.config.ts
 RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown -c
-COPY sdk/typescript/test/fixtures/identity-worker.mjs sdk/typescript/test/fixtures/authority-worker.mjs /out/sdk/typescript/test/fixtures/
+COPY sdk/typescript/test/fixtures/identity-worker.mjs sdk/typescript/test/fixtures/authority-worker.mjs sdk/typescript/test/fixtures/policy-*.mjs /out/sdk/typescript/test/fixtures/
 
 # Copy the PostgreSQL filesystem without inheriting its VOLUME, EXPOSE or entrypoint.
 FROM scratch AS issuer-lab
@@ -65,7 +65,9 @@ COPY --from=identity-go /out/spiffe-host ./spiffe-host
 COPY tests/bindings/*.mjs tests/bindings/
 COPY tests/identity/*.mjs tests/identity/
 COPY contracts/persistence/ contracts/persistence/
-COPY contracts/fixtures/tenant-model-v1.json contracts/fixtures/resource-model-v1.json contracts/fixtures/
+COPY contracts/fixtures/tenant-model-v1.json contracts/fixtures/resource-model-v1.json contracts/fixtures/policy-stack.json contracts/fixtures/
+COPY examples/ledger/schema.sql examples/ledger/
+COPY examples/support/schema.sql examples/support/
 COPY <<'NODE' /app/qualification.mjs
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -78,11 +80,14 @@ const identityDiagnostic =
   /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|admissions|timeouts|cutoffs|audit|cleanup)(?![\s\S])/;
 const authorityDiagnostic =
   /^Authority qualification failed at (?:setup|graph|issuer|cutover|configure|workspaces|registration|tasks|rotation|cutoffs|directions|lineage|instructions|depth|audit|cleanup)(?![\s\S])/;
+const policyDiagnostic =
+  /^Policy qualification failed at (?:startup|issuer|cutover|migrations|workspaces|initialize|snapshots|roles|resources|outbound|lifecycle|products|audit|cleanup)(?![\s\S])/;
 const stages = [
   { label: "issuer", script: "tests/issuer/probe.mjs", diagnostic: issuerDiagnostic },
   { label: "cross-SDK binding", script: "tests/bindings/probe.mjs", diagnostic: bindingDiagnostic },
   { label: "public identity", script: "tests/identity/probe.mjs", diagnostic: identityDiagnostic, evidence: identityEvidence },
   { label: "public authority", script: "tests/identity/authority.mjs", diagnostic: authorityDiagnostic, evidence: authorityEvidence },
+  { label: "public policy", script: "tests/identity/policy.mjs", diagnostic: policyDiagnostic, evidence: policyEvidence },
 ];
 
 function identityEvidence(output) {
@@ -117,6 +122,25 @@ function authorityEvidence(output) {
     if (line === expected) return expected;
   } catch {
     // Never forward raw output from a failed private worker.
+  }
+}
+
+function policyEvidence(output) {
+  const line = output.endsWith("\n") ? output.slice(0, -1) : output;
+  if (line.includes("\n") || line.includes("\r")) return;
+  try {
+    const { checks, events, decisions, policyWrites, completeBatches, incompleteBatches } =
+      JSON.parse(line).policyProof;
+    if (![checks, events, decisions, policyWrites, completeBatches, incompleteBatches].every(Number.isSafeInteger)) return;
+    if (checks < 2000 || decisions < 2000 || events < decisions * 2 + policyWrites ||
+        policyWrites < 200 || completeBatches < 16 || incompleteBatches < 8) return;
+    const expected = JSON.stringify({
+      policyProof: { pairs: ["ts-ts", "ts-go", "go-ts", "go-go"], checks, events, decisions,
+        policyWrites, completeBatches, incompleteBatches },
+    });
+    if (line === expected) return expected;
+  } catch {
+    // Only the exact public aggregate above can leave the private worker.
   }
 }
 

@@ -19,6 +19,7 @@ import (
 )
 
 type options struct {
+	FixedWorkspace                                                                                        string
 	PolicyStack                                                                                           *policyConfig
 	Authority                                                                                             *authorityConfig
 	Config, Manifest                                                                                      json.RawMessage
@@ -56,6 +57,7 @@ type request struct {
 	Page                                                     h.MemberQuery
 }
 type worker struct {
+	fixedWorkspace               string
 	app                          *h.Client
 	db                           *sql.DB
 	actors                       map[string]*h.Principal
@@ -125,6 +127,10 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 				return s.AdminToken, nil
 			}}},
 	}
+	if cfg.ProductID == "support" {
+		opt.MembershipDirectory = nil
+	}
+	w.fixedWorkspace = s.FixedWorkspace
 	if !q.Legacy {
 		opt.Identity = &h.IdentityOptions{
 			Clients: s.Clients, ZitadelAPIAudience: s.ZitadelAPIAudience, FederationCallbackURI: s.FederationCallbackURI,
@@ -185,6 +191,9 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 
 func (w *worker) command(ctx context.Context, q request) (any, error) {
 	actor := w.actors[q.Actor]
+	if strings.HasPrefix(q.Op, "product.") {
+		return w.productRequest(ctx, q, actor)
+	}
 	if strings.HasPrefix(q.Op, "policy.") {
 		return w.policyCommand(ctx, q, actor)
 	}

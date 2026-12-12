@@ -94,6 +94,7 @@ export async function withSessionDatabase(run) {
       dbURL: database.writerURL,
       activate: database.activate,
       activateAuthority: database.activateAuthority,
+      activatePolicies: database.activatePolicies,
       adminURL: database.adminURL,
       setAvailable,
     });

@@ -45,44 +45,7 @@ export async function withIdentityLab(
             report("issuer");
             const fixture = await identityFixture(stack, graph);
             report("cutover");
-            const { config } = fixture.options;
-            const db = await prepareDatabase(stack.databaseAdminURL ?? stack.databaseURL, {
-              productId: config.productId,
-              environment: config.environment,
-              manifestVersion: config.manifestVersion,
-              modelId: graph.openfga.modelId,
-              storeId: graph.openfga.storeId,
-              modelHash: graph.expected.modelHash,
-            });
-            const processes = new Set();
-            function open(language) {
-              // Give the SDK's 18-second deadline time to return a typed failure.
-              const child = worker(language, paths, db.writerURL, 21000);
-              processes.add(child);
-              return {
-                language,
-                pid: child.pid,
-                async close() {
-                  if (processes.delete(child)) await child.close();
-                },
-                async call(op, fields = {}, expected, settings = {}) {
-                  const result = await child.request(settings, { op, ...fields }, expected);
-                  report("checked");
-                  return result;
-                },
-              };
-            }
-            try {
-              return await withDatabase(db.adminURL, (sql) =>
-                run({ stack, db, sql, graph, open, ...fixture }),
-              );
-            } finally {
-              try {
-                await Promise.all([...processes].map((p) => p.close()));
-              } finally {
-                await db.close();
-              }
-            }
+            return withProduct({ stack, graph, paths, report, ...fixture }, run);
           },
           resources,
         ),
@@ -90,6 +53,47 @@ export async function withIdentityLab(
     );
   } finally {
     await rm(temp, { recursive: true, force: true });
+  }
+}
+
+export async function withProduct({ stack, graph, paths, report, ...fixture }, run) {
+  const { config } = fixture.options;
+  const db = await prepareDatabase(stack.databaseAdminURL ?? stack.databaseURL, {
+    productId: config.productId,
+    environment: config.environment,
+    manifestVersion: config.manifestVersion,
+    modelId: graph.openfga.modelId,
+    storeId: graph.openfga.storeId,
+    modelHash: graph.expected.modelHash,
+  });
+  const processes = new Set();
+  function open(language) {
+    // Give the SDK's 18-second deadline time to return a typed failure.
+    const child = worker(language, paths, db.writerURL, 21000);
+    processes.add(child);
+    return {
+      language,
+      pid: child.pid,
+      async close() {
+        if (processes.delete(child)) await child.close();
+      },
+      async call(op, fields = {}, expected, settings = {}) {
+        const result = await child.request(settings, { op, ...fields }, expected);
+        report("checked");
+        return result;
+      },
+    };
+  }
+  try {
+    return await withDatabase(db.adminURL, (sql) =>
+      run({ stack, db, sql, graph, open, paths, report, ...fixture }),
+    );
+  } finally {
+    try {
+      await Promise.all([...processes].map((p) => p.close()));
+    } finally {
+      await db.close();
+    }
   }
 }
 

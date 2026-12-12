@@ -10,6 +10,9 @@ export async function discover(q, tenant, actor, run, call) {
           exhausted: true,
         }),
       },
+      ...(q.input
+        ? { conditions: async ({ incarnation }) => ({ incarnation, attributes: q.input }) }
+        : {}),
       queryKey: "current",
       activeKeyId: "lab",
       keys: { lab: randomBytes(32) },

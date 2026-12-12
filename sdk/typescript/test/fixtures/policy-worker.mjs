@@ -20,9 +20,15 @@ export function policyOptions(s, settings) {
     },
     resourceManagement: {
       creatorRelations: { invoice: "author", expense: "author" },
-      authorizeLifecycle: operator,
+      authorizeLifecycle: async (actor, record, action) => {
+        const author = settings().authors?.[record.incarnation];
+        if (record.type === "expense" && action === "initialize" && author)
+          return actor.subject === author;
+        return operator(actor);
+      },
       lookup: async ({ workspaceId, type, id }) =>
         settings().records?.[[workspaceId, type, id].join("/")] ?? null,
+      authorizeRecovery: operator,
       verifyQuiescence: async ({ operationId }, proof) => drained(operationId, proof),
     },
     resourcePolicies: {

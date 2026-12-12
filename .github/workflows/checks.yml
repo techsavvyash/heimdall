@@ -101,10 +101,29 @@ jobs:
           go-version-file: sdk/go/go.mod
           cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Verify generation upgrades and cross-language PostgreSQL receipts
+      - name: Verify generation upgrades, storage receipts and policy migrations
         run: pnpm run test:authority:storage
       - name: Verify machine credentials, delegation, instructions and durable decisions
         run: pnpm run test:authority
+
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Verify managed policy, resources, recovery and outbound decisions
+        run: pnpm run test:policy
 
   customer-federation:
     runs-on: ubuntu-latest

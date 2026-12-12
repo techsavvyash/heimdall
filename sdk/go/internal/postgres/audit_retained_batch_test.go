@@ -71,7 +71,7 @@ func TestRetainedSnapshotBatchValidatesAllChildrenBeforeIO(t *testing.T) {
 	}
 }
 
-func testRetainedSnapshotBatchAtomicCommit(t *testing.T) {
+func TestRetainedSnapshotBatchAtomicCommit(t *testing.T) {
 	url := os.Getenv("HEIMDALL_TEST_RETAINED_RUNTIME_URL")
 	if url == "" || os.Getenv("HEIMDALL_TEST_RETAINED_RUNTIME_REJECT") == "1" || os.Getenv("HEIMDALL_TEST_RETAINED_RUNTIME_LOSS") == "1" {
 		t.Skip("prepared retained runtime PostgreSQL required")
@@ -157,7 +157,7 @@ FROM heimdall_capacity.policy p CROSS JOIN heimdall_retention.capacity c WHERE p
 			t.Fatal(err)
 		}
 		if !fits {
-			t.Skip("fixture needs capacity for 256 outstanding authorization decisions")
+			t.Fatal("fixture needs capacity for 256 outstanding authorization decisions")
 		}
 		requests := make([]map[string]any, contract.MaxAuditSnapshotChildren)
 		template := retainedSnapshotRequests(t)[0]

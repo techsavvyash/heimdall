@@ -13,9 +13,9 @@ type policyConfig struct {
 	Clients      []h.ClientPolicy
 }
 type policyHost struct {
-	Connection       connection
-	Limits           map[string]int64
-	Records, Drained map[string]string
+	Connection                connection
+	Limits                    map[string]int64
+	Records, Drained, Authors map[string]string
 }
 
 func configurePolicies(opt *h.Options, s options) error {
@@ -47,11 +47,18 @@ func configurePolicies(opt *h.Options, s options) error {
 	}
 	opt.ResourceManagement = &h.ResourceManagementOptions{
 		CreatorRelations: map[string]string{"invoice": "author", "expense": "author"},
-		AuthorizeLifecycle: func(_ context.Context, a *h.Principal, _ h.ResourceRef, _, _ string) (bool, error) {
+		AuthorizeLifecycle: func(ctx context.Context, a *h.Principal, ref h.ResourceRef, incarnation, action string) (bool, error) {
+			author := settings(ctx).Authors[incarnation]
+			if ref.Type == "expense" && action == "initialize" && author != "" {
+				return a.Identity().Subject == author, nil
+			}
 			return a.Identity().Subject == s.Operator, nil
 		},
 		Lookup: func(ctx context.Context, r h.ResourceRef) (string, error) {
 			return settings(ctx).Records[r.WorkspaceID+"/"+r.Type+"/"+r.ID], nil
+		},
+		AuthorizeRecovery: func(_ context.Context, a *h.Principal, _, _ string) (bool, error) {
+			return a.Identity().Subject == s.Operator, nil
 		},
 		VerifyQuiescence: func(ctx context.Context, r h.ResourceRecoveryContext, proof string) (bool, error) {
 			return drained(ctx, r.OperationID, proof)

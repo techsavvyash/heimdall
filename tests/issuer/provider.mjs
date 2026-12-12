@@ -278,6 +278,11 @@ export async function createFixture(
     project,
     refresh,
     unrelated,
+    unrelatedProject,
+    async registerPreview() {
+      const { projectId } = await api("POST", projectService, { organizationId, name: "Preview" });
+      return { project: projectId, web: await register("preview", projectId) };
+    },
     verifiedJWT,
     web,
     native,

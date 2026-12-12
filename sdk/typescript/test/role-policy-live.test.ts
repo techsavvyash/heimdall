@@ -55,7 +55,13 @@ it.skipIf(!dbURL || !fgaURL)(
     async function fga<T>(path: string, body: unknown): Promise<T> {
       const response = await fetch(fgaURL + path, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(process.env.HEIMDALL_ROLEPOLICY_TEST_OPENFGA_KEY
+            ? { authorization: "Bearer " + process.env.HEIMDALL_ROLEPOLICY_TEST_OPENFGA_KEY }
+            : {}),
+        },
+        redirect: "error",
         body: JSON.stringify(body),
         signal,
       });

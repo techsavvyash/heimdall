@@ -252,6 +252,27 @@ flowchart LR
   F -->|Audit failure| I[Return audit unavailable]
 ```
 
+### Size the managed audit budget
+
+Each snapshot opens one parent decision and one child per action. With
+PostgreSQL the SDK commits the child requests as a group before querying
+OpenFGA. A second transaction records their outcomes. Every child keeps its
+own receipt and the original workspace revision.
+
+The audit store reserves **two events, 3,000,000 bytes and 64 delivery slots**
+for each pending decision so that completion or recovery can still be
+recorded. The 40-action example needs room for 41 simultaneous reservations,
+or 123,000,000 bytes. At 256 actions that becomes 771,000,000 bytes. These
+figures describe quota headroom. Actual payloads are charged separately.
+Allow space for existing history, concurrent requests, sink deliveries and
+retention metadata as well. Each new pending decision accounts for four
+retention rows including its two reserved rows.
+
+Changing the OpenFGA chunk size leaves those reservations unchanged. If the
+store cannot admit the requests, the SDK returns `audit_unavailable` and
+withholds the snapshot. Show an unavailable state and investigate capacity.
+A product that needs just a few permissions can request them explicitly.
+
 Use the snapshot to render the current UI and run a fresh check in every
 protected handler. [[design/audit-contract|Durable decision audit]],
 [[guides/v06-roles|Configure workspace role policies]]

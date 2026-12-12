@@ -5,6 +5,8 @@ import { policyOptions, setup } from "./policy-host.mjs";
 import { withConnector, outbound } from "./policy-outbound.mjs";
 import { resources, lifecycle } from "./policy-resources.mjs";
 import { roles } from "./policy-roles.mjs";
+import { policyAudit } from "./policy-audit.mjs";
+import { products } from "./policy-products.mjs";
 import { snapshots } from "./policy-snapshots.mjs";
 
 const processMode = process.argv[2] === "--process";
@@ -27,6 +29,9 @@ try {
       report("migrations");
       await lab.db.activateAuthority();
       await lab.db.activatePolicies();
+      const references = [];
+      await lab.db.installProduct();
+      const secrets = new Set();
       const configured = policyOptions(lab);
       for (const pair of matrix) {
         report("workspaces");
@@ -36,6 +41,7 @@ try {
           async (base) => {
             report("initialize");
             const ctx = await setup(base);
+            references.push({ reader: ctx.reader, workspace: ctx.workspace, pair });
             report("snapshots");
             await snapshots(ctx);
             report("roles");
@@ -47,12 +53,17 @@ try {
               await outbound(ctx, rows, dispatch);
               report("lifecycle");
               await lifecycle(ctx, rows, dispatch);
+              for (const secret of ctx.secrets) secrets.add(secret);
             });
           },
           configured,
         );
         policyProof.pairs.push(pair.join("-"));
       }
+      report("products");
+      await products(lab, references);
+      report("audit");
+      Object.assign(policyProof, await policyAudit(lab, secrets, policyProof.pairs.length));
       report("cleanup");
     },
     { resources: "policy", signal: AbortSignal.timeout(900000) },
@@ -72,7 +83,9 @@ try {
     );
     if (
       error.code === "ERR_ASSERTION" &&
-      (error.message.includes("result category") || error.message.includes("worker ended"))
+      (error.message.includes("result category") ||
+        error.message.includes("worker ended") ||
+        error.message.startsWith("Missing audit decision"))
     )
       console.error(error.message.slice(0, 116));
     if (error.message.startsWith("Identity lab ")) console.error(error.message.slice(0, 96));

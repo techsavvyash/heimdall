@@ -20,7 +20,17 @@ func (s policySource) Scan(context.Context, h.ScanOptions) (h.ResourceCandidateP
 func discoverRecords(ctx context.Context, q request, t *h.Tenant, actor *h.Principal) (any, error) {
 	key := make([]byte, 32)
 	rand.Read(key)
-	d, err := t.NewResourceDiscovery(q.Name, q.Permission, h.ResourceDiscoveryOptions{Source: policySource{q.Target}, QueryKey: "current", ActiveKeyID: "lab", Keys: map[string][]byte{"lab": key}})
+	opt := h.ResourceDiscoveryOptions{Source: policySource{q.Target}, QueryKey: "current", ActiveKeyID: "lab", Keys: map[string][]byte{"lab": key}}
+	if len(q.Input) > 0 {
+		var attributes h.Attributes
+		if json.Unmarshal(q.Input, &attributes) != nil {
+			return nil, h.ErrInvalidArgument
+		}
+		opt.Conditions = func(_ context.Context, ref h.ResourceDiscoveryRecord, _ *h.Principal) (h.ResourceConditions, error) {
+			return h.ResourceConditions{Attributes: attributes, Incarnation: ref.Incarnation}, nil
+		}
+	}
+	d, err := t.NewResourceDiscovery(q.Name, q.Permission, opt)
 	if err != nil {
 		return nil, err
 	}

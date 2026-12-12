@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { withGraph } from "./graph.mjs";
 import { withSessionDatabase } from "../sessions/lab.mjs";
 
 // Use the disposable administrator only for fixture seeding and failure injection.
@@ -97,7 +98,28 @@ const ts = (step, args, vars) => {
     rmSync(folder, { recursive: true, force: true });
   }
 };
-await withSessionDatabase(async ({ adminURL, activate, activateAuthority }) => {
+// Use a separate database so the retention-quota injection cannot alter the
+// workspace and recovery fixtures. Run each SDK with the runtime grants only.
+await withSessionDatabase(async ({ dbURL, adminURL, activate }) => {
+  await activate();
+  const vars = {
+    HEIMDALL_TEST_RETAINED_RUNTIME_URL: dbURL,
+    HEIMDALL_TEST_RETAINED_RUNTIME_ADMIN: adminURL,
+    HEIMDALL_TEST_RETAINED_RUNTIME_FRESH: "1",
+  };
+  ts(
+    "TypeScript retained snapshot rollback and exact retry",
+    ["test/postgres-retained-runtime.test.ts"],
+    vars,
+  );
+  go(
+    "Go retained snapshot rollback and exact retry",
+    "TestRetainedSnapshotBatchAtomicCommit",
+    ["postgres"],
+    vars,
+  );
+});
+await withSessionDatabase(async ({ adminURL, activate, activateAuthority, activatePolicies }) => {
   await activate();
   go("managed upgrade and writer gate", "TestMembershipGenerationUpgrade", ["postgres"], {
     HEIMDALL_TEST_MEMBERSHIP_GENERATION_UPGRADE_URL: adminURL,
@@ -137,5 +159,25 @@ await withSessionDatabase(async ({ adminURL, activate, activateAuthority }) => {
   ts("TypeScript observes Go revocation", [delegation], {
     ...settings,
     HEIMDALL_TEST_DELEGATION_PAIR: "check",
+  });
+  await activatePolicies();
+  const sql = { HEIMDALL_TEST_RESOURCE_DATABASE_URL: adminURL };
+  go(
+    "Go resource recovery and retirement",
+    "TestPostgresRecoveryAndRetirement",
+    ["resources"],
+    sql,
+  );
+  await withGraph(false, async (graph) => {
+    ts(
+      "TypeScript resource recovery, live workspace roles and migration",
+      ["test/resource-runtime.test.ts", "test/role-policy-live.test.ts"],
+      {
+        ...sql,
+        HEIMDALL_ROLEPOLICY_TEST_DATABASE_URL: adminURL,
+        HEIMDALL_ROLEPOLICY_TEST_OPENFGA_URL: graph.directUrl,
+        HEIMDALL_ROLEPOLICY_TEST_OPENFGA_KEY: graph.key,
+      },
+    );
   });
 });

@@ -1,4 +1,5 @@
 // An installed-consumer boundary. No imports from the SDK implementation.
+import { productRequest } from "./policy-product.mjs";
 import { policyCommand, policyOptions } from "./policy-worker.mjs";
 import { authorityCommand, authorityOptions } from "./authority-worker.mjs";
 import { createInterface } from "node:readline";
@@ -25,6 +26,7 @@ const principals = new Map();
 let app;
 let service;
 let config;
+let fixedWorkspace;
 let claims = 0;
 let settings;
 const fail = () => {
@@ -114,6 +116,8 @@ async function command(q, call) {
   if (q.op === "ready" || q.op === "init") {
     const s = q.options;
     const options = makeOptions(s, q.legacy);
+    if (s.config.productId === "support") delete options.membershipDirectory;
+    fixedWorkspace = s.fixedWorkspace;
     if (q.op === "ready") {
       await options.storage.ready(call.signal);
       return { ready: true };
@@ -135,6 +139,8 @@ async function command(q, call) {
   }
   const run = (action) => (service ? service.runPromise(action, { signal: call.signal }) : action);
   const actor = principals.get(q.actor);
+  if (q.op.startsWith("product."))
+    return productRequest(q, pool, config.productId, fixedWorkspace, app, actor, run, call);
   if (q.op.startsWith("policy."))
     return policyCommand(q, app, actor, run, call, !!service, settings);
   if (q.op.startsWith("agent.") || q.op.startsWith("task."))

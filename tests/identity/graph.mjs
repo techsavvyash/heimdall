@@ -124,8 +124,16 @@ export async function withGraph(processMode, run, resources = false) {
         const entries = Object.entries(page.result).reverse();
         if (fault === "batch-incomplete") entries.pop();
         if (fault === "batch-invalid") entries[0][1] = { error: { message: "synthetic" } };
-        page.result = Object.fromEntries(entries);
-        bytes = Buffer.from(JSON.stringify(page));
+        if (fault === "batch-unexpected") entries[0][0] = "unexpected";
+        if (fault === "batch-duplicate") entries.push(entries[0]);
+        // Serialize pairs directly so duplicate JSON keys reach the SDK decoder.
+        bytes = Buffer.from(
+          '{"result":{' +
+            entries
+              .map(([id, value]) => JSON.stringify(id) + ":" + JSON.stringify(value))
+              .join(",") +
+            "}}",
+        );
         fault = undefined;
       }
       res.writeHead(result.status, { "content-type": "application/json" }).end(bytes);
@@ -167,16 +175,27 @@ export async function withGraph(processMode, run, resources = false) {
               (x) => x.name === "ledger-authority",
             )
           : read("contracts/fixtures/tenant-model-v1.json").find((x) => x.name === "ledger");
-    const { id: storeId } = await post("/stores", { name: "Heimdall identity lab" });
-    const { authorization_model_id: modelId } = await post(
-      "/stores/" + storeId + "/authorization-models",
-      expected.model,
-    );
+    async function newStore(name, definition) {
+      const { manifest, expected } = definition;
+      const { id: storeId } = await post("/stores", { name });
+      const { authorization_model_id: modelId } = await post(
+        "/stores/" + storeId + "/authorization-models",
+        expected.model,
+      );
+      return { key, openfga: { url, storeId, modelId }, manifest, expected };
+    }
+    const active = await newStore("Heimdall identity lab", { manifest, expected });
+    const { storeId } = active.openfga;
     return await run({
-      key,
-      openfga: { url, storeId, modelId },
-      manifest,
-      expected,
+      ...active,
+      directUrl: service.base,
+      sibling(productId) {
+        const definitions = read("contracts/fixtures/tenant-model-v1.json");
+        return newStore(
+          "Heimdall " + productId,
+          definitions.find((x) => x.name === productId),
+        );
+      },
       batches,
       writes,
       inject(mode) {

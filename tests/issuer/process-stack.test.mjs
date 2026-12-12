@@ -104,6 +104,20 @@ test("qualification runs all four private probes in order and stops on failure",
   });
   const printAuthority = `console.log(${JSON.stringify(authorityProof)});`;
   await writeFile(authority, identityCheck + printAuthority);
+  const policy = join(dir, "tests", "identity", "policy.mjs");
+  const policyProof = JSON.stringify({
+    policyProof: {
+      pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
+      checks: 2200,
+      events: 6000,
+      decisions: 2100,
+      policyWrites: 220,
+      completeBatches: 16,
+      incompleteBatches: 8,
+    },
+  });
+  const printPolicy = `console.log(${JSON.stringify(policyProof)});`;
+  await writeFile(policy, identityCheck + printPolicy);
   const execute = () =>
     promisify(execFile)(process.execPath, [entryPath], {
       cwd: dir,
@@ -115,9 +129,38 @@ test("qualification runs all four private probes in order and stops on failure",
     });
 
   const result = await execute();
-  assert.equal(result.stdout, `issuer\nbinding\n${proof}\n${authorityProof}\n`);
+  const previous = `issuer\nbinding\n${proof}\n${authorityProof}\n`;
+  assert.equal(result.stdout, previous + policyProof + "\n");
   assert.equal(result.stderr, "");
 
+  const policyFailure = "The public policy qualification did not complete successfully.";
+  for (const [name, script, diagnostic = policyFailure] of [
+    ["missing", ""],
+    ["mixed", printPolicy + 'console.log("private diagnostic");'],
+    ["wrong pairs", printPolicy.replace("go-go", "ts-ts")],
+    ["too few checks", printPolicy.replace("2200", "1999")],
+    ["missing events", printPolicy.replace("6000", "4200")],
+    ["incomplete batches", printPolicy.replace("16", "15")],
+    [
+      "wrong stage",
+      'console.error("Policy qualification failed at products private diagnostic");process.exitCode=1;',
+    ],
+    [
+      "failed",
+      printPolicy + 'console.error("Policy qualification failed at resources");process.exitCode=1;',
+      "Policy qualification failed at resources",
+    ],
+  ])
+    await t.test("policy " + name, async () => {
+      await writeFile(policy, identityCheck + script);
+      await assert.rejects(execute(), (failure) => {
+        assert.equal(failure.code, 1);
+        assert.equal(failure.stdout, previous);
+        assert.equal(failure.stderr, diagnostic + "\n");
+        return true;
+      });
+    });
+  await writeFile(policy, identityCheck + printPolicy);
   const rejected = "The public authority qualification did not complete successfully.";
   for (const [name, script, diagnostic] of [
     ["missing", "", rejected],
