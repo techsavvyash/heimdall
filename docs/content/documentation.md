@@ -1,5 +1,5 @@
 ---
-title: Heimdall
+title: Heimdall documentation
 ---
 
 Heimdall adds authentication and workspace authorization to a product backend through TypeScript and Go SDKs. Multiple products can share ZITADEL and OpenFGA while keeping memberships and policies separate.

@@ -1,0 +1,423 @@
+:root {
+  color-scheme: dark;
+  --gold: #ffd470;
+  --line: #35304d;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  background: #090819;
+  color: #f8f6ff;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+a {
+  text-decoration: none;
+  color: inherit;
+}
+button {
+  background: none;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 3px solid #6de7ff;
+  outline-offset: 3px;
+}
+.wrap {
+  width: min(86%, 1320px);
+  margin: auto;
+}
+header {
+  background: #09081b;
+  border-bottom: 1px solid #2b2342;
+}
+nav,
+nav a,
+.actions,
+.actions a,
+.tabs,
+button,
+.command,
+.preview {
+  display: flex;
+  align-items: center;
+}
+nav {
+  height: 78px;
+  gap: clamp(22px, 3vw, 50px);
+  font-size: 15px;
+  font-weight: 550;
+  color: #dedbed;
+}
+nav a {
+  gap: 10px;
+}
+.brand {
+  margin-right: auto;
+  color: white;
+  font-weight: 820;
+  font-size: 24px;
+  letter-spacing: -0.8px;
+}
+.github {
+  border: 1px solid #504664;
+  border-radius: 7px;
+  padding: 8px 15px;
+}
+.github span {
+  color: #b4aacb;
+}
+nav a:hover,
+.tabs a:hover,
+.preview:hover,
+#features a:hover h2 {
+  color: var(--gold);
+}
+.hero {
+  background:
+    linear-gradient(0deg, #090819, transparent 14%),
+    linear-gradient(90deg, #0a0922aa 10%, #0a092287 34%, transparent 54%),
+    url("@hero") right top / 100% auto no-repeat,
+    #0a0922;
+  padding: clamp(52px, 5.2vw, 104px) 0 clamp(68px, 7vw, 135px);
+  min-height: 50vw;
+}
+.preview {
+  width: fit-content;
+  gap: 10px;
+  color: #d5b7ff;
+  font: 600 13px var(--mono);
+  padding: 7px 11px;
+  border: 1px solid #59427e;
+  background: #241742c9;
+  border-radius: 5px;
+}
+.preview span {
+  border-left: 1px solid #584073;
+  padding-left: 10px;
+  font-weight: 400;
+}
+.preview i {
+  width: 7px;
+  height: 7px;
+  background: #bd8aff;
+  box-shadow: 0 0 10px #a675ff;
+}
+h1 {
+  margin: 28px 0 20px;
+}
+h1 img {
+  width: min(39vw, 600px);
+  height: auto;
+  display: block;
+}
+.lead {
+  font-size: clamp(25px, 2.25vw, 36px);
+  line-height: 1.23;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+strong {
+  color: var(--gold);
+}
+.intro {
+  color: #c3bfd8;
+  font-size: clamp(16px, 1.17vw, 19px);
+  max-width: min(36vw, 535px);
+  margin-top: 16px;
+  line-height: 1.6;
+}
+.actions {
+  gap: 16px;
+  margin: 28px 0 36px;
+}
+.actions a {
+  gap: 12px;
+  height: 49px;
+  border-radius: 6px;
+  font-weight: 700;
+  padding: 0 23px;
+  transition: transform 0.15s;
+}
+.primary {
+  color: #241534;
+  background: var(--gold);
+  box-shadow:
+    0 4px #b5702e,
+    inset 0 2px #fff1b6;
+}
+.secondary {
+  border: 1px solid #63567e;
+  background: #19152e;
+  box-shadow: 0 3px #33284c;
+}
+.actions a:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.12);
+}
+.actions a:active {
+  transform: translateY(2px);
+}
+.install {
+  position: relative;
+  width: min(100%, 545px);
+  border: 1px solid #494063;
+  background: #0b0a1bf5;
+  box-shadow: 0 12px 36px #05041840;
+  border-radius: 10px;
+  font: 14px var(--mono);
+}
+.tabs {
+  background: #19162e;
+  border-radius: 9px 9px 0 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 17px;
+  gap: 23px;
+}
+.tabs button {
+  height: 44px;
+  padding: 0 3px;
+  gap: 8px;
+  border-bottom: 2px solid transparent;
+  font: 600 14px system-ui;
+  color: #b1aacc;
+}
+.tabs button[aria-pressed="true"] {
+  border-color: var(--gold);
+  color: white;
+}
+.tabs b {
+  background: #368ae2;
+  color: white;
+  font: bold 11px/17px Arial;
+  width: 17px;
+  border-radius: 2px;
+}
+.tabs em {
+  font: italic 1000 14px Arial;
+  color: #3acbe8;
+  letter-spacing: -1px;
+}
+.release {
+  margin-left: auto;
+  color: #c3b9df;
+  font-size: 12px;
+}
+.command {
+  gap: 12px;
+  padding: 8px 12px 8px 19px;
+}
+.command span {
+  color: #bb94fd;
+  font-weight: bold;
+}
+code {
+  font: inherit;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.copy {
+  margin-left: auto;
+  padding: 10px;
+  color: #b9b1d0;
+}
+.copy:hover,
+.tabs button:hover,
+.hint a:hover {
+  color: white;
+}
+.hint {
+  padding: 0 18px 15px;
+  font: 13px/1.5 system-ui;
+  color: #b2abc9;
+}
+.hint a {
+  color: var(--gold);
+}
+output:not(:empty) {
+  position: absolute;
+  bottom: 68%;
+  right: 10px;
+  padding: 7px;
+  background: #382863;
+  border-radius: 5px;
+  font-size: 12px;
+}
+#features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 46px 0 72px;
+  border-top: 1px solid var(--line);
+}
+#features a {
+  padding: 0 3vw;
+  border-left: 1px solid var(--line);
+}
+#features a:first-child {
+  padding-left: 0;
+  border: 0;
+}
+#features a:last-child {
+  padding-right: 0;
+}
+#features svg {
+  width: 40px;
+  shape-rendering: crispEdges;
+}
+h2 {
+  font-size: 21px;
+  margin: 12px 0 9px;
+  letter-spacing: -0.5px;
+}
+small {
+  color: #cbacff;
+  font: 12px var(--mono);
+  letter-spacing: 0;
+}
+#features p {
+  color: #b9b5ce;
+  line-height: 1.65;
+}
+@media (min-width: 1750px) {
+  .hero {
+    background-size:
+      auto,
+      auto,
+      1750px auto;
+    background-position: center;
+    min-height: 875px;
+  }
+}
+@media (max-width: 1220px) {
+  .hero {
+    background-size:
+      auto,
+      auto,
+      auto 100%;
+    background-position:
+      center,
+      center,
+      68% top;
+    background-image:
+      linear-gradient(0deg, #090819, transparent 15%),
+      linear-gradient(90deg, #0a0922 5%, #0a0922ce 40%, transparent 64%), url("@hero");
+  }
+  .intro {
+    max-width: 42vw;
+  }
+  .wrap {
+    width: 90%;
+  }
+}
+@media (max-width: 930px) {
+  .hero {
+    background-position:
+      center,
+      center,
+      76% top;
+  }
+  .intro {
+    max-width: 47vw;
+  }
+  .install {
+    max-width: 63vw;
+  }
+  #features {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  #features a {
+    padding: 0;
+    border: 0;
+  }
+}
+@media (max-width: 760px) {
+  nav {
+    height: 64px;
+    gap: 18px;
+    font-size: 14px;
+  }
+  nav a[href="#features"],
+  nav a[href="/review/"],
+  .github span {
+    display: none;
+  }
+  .brand {
+    font-size: 20px;
+    gap: 7px;
+  }
+  .brand img {
+    width: 30px;
+    height: 30px;
+  }
+  .github {
+    padding: 7px 9px;
+    gap: 6px;
+  }
+  .hero {
+    background:
+      linear-gradient(0deg, #090819 0%, transparent 28%) top / 100% 70vw no-repeat,
+      url("@hero") right top / auto 70vw no-repeat;
+    padding: 59vw 0 45px;
+    text-align: center;
+  }
+  .preview {
+    margin: auto;
+    background: #211638;
+    font-size: 12px;
+  }
+  h1 {
+    margin: 23px 0 17px;
+  }
+  h1 img {
+    width: min(87vw, 450px);
+    margin: auto;
+  }
+  .lead {
+    font-size: clamp(20px, 5.6vw, 29px);
+  }
+  .intro {
+    max-width: 460px;
+    margin: 14px auto 0;
+    font-size: 15px;
+  }
+  .actions {
+    justify-content: center;
+    gap: 12px;
+    margin: 22px 0 30px;
+  }
+  .actions a {
+    font-size: 14px;
+    padding: 0 14px;
+    gap: 8px;
+    height: 45px;
+  }
+  .install {
+    max-width: 100%;
+    margin: auto;
+    text-align: left;
+    font-size: 13px;
+  }
+  .tabs {
+    gap: 13px;
+    padding: 0 11px;
+  }
+  .command {
+    gap: 8px;
+    padding: 9px 4px 9px 13px;
+  }
+  .hint {
+    padding: 0 13px 12px;
+  }
+}

@@ -48,13 +48,29 @@ tests/integration/       Cross-service scenarios
 deploy/local/            Future local auth deployment
 scripts/                 Workspace checks and hook installation
 .githooks/               Fast pre-commit and full pre-push checks
+packages/homepage/       Vite and React homepage
 docs/                    Quartz site in the pnpm workspace
 ```
 
-See [the documentation index](docs/content/index.md), [shared SDK contract](docs/content/design/shared-sdk-contract.md), and [task list](docs/content/design/task-list.md). See the [adapter design](docs/content/design/built-in-adapters.md) for PostgreSQL integration boundaries. Read [AGENTS.md](AGENTS.md) for the agent feedback loop.
+See [the documentation index](docs/content/documentation.md), [shared SDK contract](docs/content/design/shared-sdk-contract.md), and [task list](docs/content/design/task-list.md). See the [adapter design](docs/content/design/built-in-adapters.md) for PostgreSQL integration boundaries. Read [AGENTS.md](AGENTS.md) for the agent feedback loop.
 
 ## Dependency policy
 
 `pnpm-workspace.yaml` includes the TypeScript SDK and Quartz. `minimumReleaseAge: 43200` requires releases to be at least 30 days old, including transitive dependencies. Strict mode rejects versions that cannot satisfy the age limit. Both projects share one frozen lockfile.
 
 Documentation: https://docs-production-7570859e.up.railway.app/. First-release scope includes both SDKs, PostgreSQL adapters, tenant SSO, SCIM user lifecycle and durable SIEM integration.
+
+## Homepage and Vercel
+
+Run `pnpm run homepage:dev` for the React homepage. The default artwork is the portal.
+Set `VITE_HERO=portrait` in `packages/homepage/.env.local` and restart Vite to select the portrait.
+Use `VITE_HERO=portal` to switch back. Each production build bundles only the selected image.
+
+Run `pnpm run homepage:build` for the standalone app or `pnpm run docs:build` for the full site.
+The full build generates Quartz first, then adds the homepage at `/` in `docs/public`.
+The documentation entry point is `/documentation`. For docs-only development, run
+`pnpm run docs:dev` and open `http://localhost:8080/documentation`.
+
+Import the repository root into Vercel and choose Node.js 24. The root `vercel.json` configures
+the frozen install, full build, output directory and clean URLs. Set `VITE_HERO` in the Vercel
+project environment and redeploy to change the artwork.
