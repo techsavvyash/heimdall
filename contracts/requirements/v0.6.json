@@ -1,0 +1,1811 @@
+{
+  "version": "0.6.0",
+  "scenarios": [
+    {
+      "id": "I1",
+      "phase": 2,
+      "ownerIssue": 78,
+      "contract": "docs/content/review/identity/sign-in.md",
+      "cases": [
+        {
+          "name": "custom-login",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["verified-principal", "verified-client"]
+          }
+        },
+        {
+          "name": "cancel-login",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "cancelled",
+            "observations": ["no-session"]
+          }
+        },
+        {
+          "name": "wrong-callback-state",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-session"]
+          }
+        },
+        {
+          "name": "wrong-callback-client",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-session"]
+          }
+        },
+        {
+          "name": "replay-callback",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-extra-session"]
+          }
+        },
+        {
+          "name": "expired-login-step",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-session"]
+          }
+        },
+        {
+          "name": "sms-delivery-and-expiry",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["sms-enabled"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": [
+              "permitted-number",
+              "expiry",
+              "retry-limits",
+              "replay-refusal",
+              "strict-sso"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I2",
+      "phase": 2,
+      "ownerIssue": 78,
+      "contract": "docs/content/review/identity/sign-in.md",
+      "cases": [
+        {
+          "name": "public-admission",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["public"],
+          "expected": {
+            "outcome": "enrolled",
+            "observations": ["verified-identity", "no-implicit-workspace-grant"]
+          }
+        },
+        {
+          "name": "invitation-admission",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["invite-only"],
+          "expected": {
+            "outcome": "enrolled",
+            "observations": ["recipient-binding", "only-approved-roles", "retry-safe"]
+          }
+        },
+        {
+          "name": "invitation-sso-bypass",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-grant", "no-invitation-consumption"]
+          }
+        },
+        {
+          "name": "domain-admission",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["verified-domain"],
+          "expected": {
+            "outcome": "enrolled",
+            "observations": ["exact-verified-domain", "only-mapped-role"]
+          }
+        },
+        {
+          "name": "invalid-domain",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["verified-domain"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-grant"]
+          }
+        },
+        {
+          "name": "scim-admission",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["scim-only"],
+          "expected": {
+            "outcome": "enrolled",
+            "observations": ["explicit-mapping", "only-mapped-roles"]
+          }
+        },
+        {
+          "name": "unmapped-directory-user",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["scim-only"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-grant"]
+          }
+        },
+        {
+          "name": "enrollment-policy-change",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["public", "invite-only", "verified-domain", "scim-only"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["current-policy", "no-stale-grant"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I3",
+      "phase": 2,
+      "ownerIssue": 78,
+      "contract": "docs/content/review/identity/sign-in.md",
+      "cases": [
+        {
+          "name": "target-sso-switch",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["target-sso-evidence", "independent-subjects"]
+          }
+        },
+        {
+          "name": "source-evidence-at-target",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-identity-merge", "no-membership-leak"]
+          }
+        },
+        {
+          "name": "scim-user-create",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "provisioned",
+            "observations": ["scoped-directory", "durable-receipt"]
+          }
+        },
+        {
+          "name": "scim-user-update",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "updated",
+            "observations": ["scoped-directory", "durable-receipt"]
+          }
+        },
+        {
+          "name": "scim-user-disable",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["old-session-refused", "sibling-directory-usable"]
+          }
+        },
+        {
+          "name": "scim-user-remove",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["no-access", "sibling-directory-usable"]
+          }
+        },
+        {
+          "name": "replay-stale-activation",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-resurrection"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I4",
+      "phase": 2,
+      "ownerIssue": 79,
+      "contract": "docs/content/review/identity/sessions.md",
+      "cases": [
+        {
+          "name": "edit-workspace-timeout",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "reauthentication-required",
+            "observations": ["next-request", "south-usable", "policy-audit"]
+          }
+        },
+        {
+          "name": "policy-deadline",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "parity",
+            "observations": [
+              "absolute-deadline",
+              "workspace-deadline",
+              "idle-deadline",
+              "exact-millisecond"
+            ]
+          }
+        },
+        {
+          "name": "refresh-without-activity",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["native"],
+          "expected": {
+            "outcome": "refreshed",
+            "observations": [
+              "unchanged-auth-age",
+              "unchanged-idle-deadline",
+              "unchanged-absolute-deadline"
+            ]
+          }
+        },
+        {
+          "name": "concurrent-policy-edits",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "conflict",
+            "observations": ["no-stale-overwrite", "durable-receipt"]
+          }
+        },
+        {
+          "name": "unapproved-policy-change",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["unchanged-policy"]
+          }
+        },
+        {
+          "name": "policy-store-outage",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-write", "no-weaker-policy"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I5",
+      "phase": 2,
+      "ownerIssue": 79,
+      "contract": "docs/content/review/identity/sessions.md",
+      "cases": [
+        {
+          "name": "scoped-session-cutoffs",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["session", "subject", "client"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": [
+              "confirmed-cutoff",
+              "old-family-refused",
+              "sibling-session-usable",
+              "fresh-login-usable"
+            ]
+          }
+        },
+        {
+          "name": "replay-revocation",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["session", "subject", "client"],
+          "expected": {
+            "outcome": "idempotent",
+            "observations": ["post-cutoff-login-survives"]
+          }
+        },
+        {
+          "name": "concurrent-login-and-refresh",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["session", "subject", "client"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["no-stale-registration", "no-stale-refresh"]
+          }
+        },
+        {
+          "name": "unauthorized-client-revocation",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["client"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["unchanged-generation"]
+          }
+        },
+        {
+          "name": "audit-failure-during-revocation",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["session", "subject", "client"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["unchanged-generation", "no-success-response"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I6",
+      "phase": 2,
+      "ownerIssue": 79,
+      "contract": "docs/content/review/identity/sessions.md",
+      "cases": [
+        {
+          "name": "first-post-commit-request",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli", "bearer", "agent", "delegated", "saml", "oidc"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["causal-order", "no-wait", "no-protected-write"]
+          }
+        },
+        {
+          "name": "refresh-after-cutoff",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli", "saml", "oidc"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["causal-order", "no-wait", "no-new-family"]
+          }
+        },
+        {
+          "name": "sibling-survival",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli", "bearer", "agent", "delegated", "saml", "oidc"],
+          "expected": {
+            "outcome": "authorized",
+            "observations": ["surviving-credential", "verified-scope"]
+          }
+        },
+        {
+          "name": "revocation-store-outage",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli", "bearer", "agent", "delegated", "saml", "oidc"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-protected-write", "no-cached-allow"]
+          }
+        },
+        {
+          "name": "refresh-store-outage",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli", "saml", "oidc"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-new-family"]
+          }
+        },
+        {
+          "name": "incompatible-profile-activation",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["bearer", "agent", "delegated"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-unbound-activation"]
+          }
+        },
+        {
+          "name": "in-flight-work",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["browser"],
+          "expected": {
+            "outcome": "completed",
+            "observations": ["separately-authorized", "no-post-cutoff-allow"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I7",
+      "phase": 2,
+      "ownerIssue": 78,
+      "contract": "docs/content/review/identity/sign-in.md",
+      "cases": [
+        {
+          "name": "disabled-method-enrollment",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["not-offered", "no-session", "no-account", "no-grant"]
+          }
+        },
+        {
+          "name": "disabled-method-recovery",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["not-offered", "no-session", "no-recovery-bypass"]
+          }
+        },
+        {
+          "name": "phone-only-enrollment",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-session", "no-account", "no-grant"]
+          }
+        },
+        {
+          "name": "sms-unavailable",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["sms-disabled"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["not-offered", "no-session"]
+          }
+        },
+        {
+          "name": "strict-sso-fallback",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["saml", "oidc"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-alternate-factor"]
+          }
+        },
+        {
+          "name": "enabled-method-control",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["browser", "native", "cli"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["verified-principal"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "I8",
+      "phase": 2,
+      "ownerIssue": 78,
+      "contract": "docs/content/review/identity/sign-in.md",
+      "cases": [
+        {
+          "name": "native-system-browser",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["native"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["s256", "platform-redirect", "protected-device-storage"]
+          }
+        },
+        {
+          "name": "separate-cli-session",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["cli"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["distinct-client", "distinct-family"]
+          }
+        },
+        {
+          "name": "wrong-verifier",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-session"]
+          }
+        },
+        {
+          "name": "wrong-redirect",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-session"]
+          }
+        },
+        {
+          "name": "callback-replay",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["native", "cli"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-extra-session"]
+          }
+        },
+        {
+          "name": "rotate-refresh-and-logout",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["native", "cli"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["old-family-cannot-return", "unrelated-client-usable"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A1",
+      "phase": 3,
+      "ownerIssue": 82,
+      "contract": "docs/content/review/identity/agents.md",
+      "cases": [
+        {
+          "name": "delegation-directions",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["human-human", "human-agent", "agent-agent", "agent-human"],
+          "expected": {
+            "outcome": "authorized",
+            "observations": ["separate-actor-and-authority", "durable-decision"]
+          }
+        },
+        {
+          "name": "ineligible-recipient",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["human-human", "human-agent", "agent-agent", "agent-human"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-grant"]
+          }
+        },
+        {
+          "name": "delegation-cycle",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["human-human", "human-agent", "agent-agent", "agent-human"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-grant"]
+          }
+        },
+        {
+          "name": "child-scope-expansion",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["human-human", "human-agent", "agent-agent", "agent-human"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["unchanged-scope"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "phase": 3,
+      "ownerIssue": 82,
+      "contract": "docs/content/review/identity/agents.md",
+      "cases": [
+        {
+          "name": "concurrent-isolated-tasks",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "authorized",
+            "observations": ["separate-read-and-delete", "receipts-linked-to-task"]
+          }
+        },
+        {
+          "name": "credential-substitution",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-write"]
+          }
+        },
+        {
+          "name": "authority-mode-fallback",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-write"]
+          }
+        },
+        {
+          "name": "task-target-substitution",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-write"]
+          }
+        },
+        {
+          "name": "parent-revocation",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["all-descendants-refused", "queued-work-revalidated"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "phase": 3,
+      "ownerIssue": 82,
+      "contract": "docs/content/review/identity/agents.md",
+      "cases": [
+        {
+          "name": "separate-instruction-and-execution",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "authorized",
+            "observations": [
+              "request-permission",
+              "executor-authority",
+              "separate-audit-principals"
+            ]
+          }
+        },
+        {
+          "name": "missing-request-permission",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-dispatch"]
+          }
+        },
+        {
+          "name": "missing-executor-authority",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-dispatch"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "phase": 3,
+      "ownerIssue": 81,
+      "contract": "docs/content/review/identity/sessions.md",
+      "cases": [
+        {
+          "name": "credential-lineage",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["distinct-immutable-bindings", "same-logical-agent"]
+          }
+        },
+        {
+          "name": "revoke-agent-credential",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": [
+              "first-request-refused",
+              "old-refresh-refused",
+              "sibling-credential-usable",
+              "memberships-unchanged"
+            ]
+          }
+        },
+        {
+          "name": "revoke-credential-upstream-cleanup",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "reconciled",
+            "observations": ["local-block-remains", "issuer-rejection", "durable-receipt"]
+          }
+        },
+        {
+          "name": "ambiguous-credential-activation",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-unbound-activation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "phase": 3,
+      "ownerIssue": 82,
+      "contract": "docs/content/review/identity/agents.md",
+      "cases": [
+        {
+          "name": "fourth-hop",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-grant", "no-mode-fallback"]
+          }
+        },
+        {
+          "name": "exact-task-deadline",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-dispatch", "no-mode-fallback"]
+          }
+        },
+        {
+          "name": "remove-initiator-before-dispatch",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-dispatch", "no-mode-fallback"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A6",
+      "phase": 3,
+      "ownerIssue": 82,
+      "contract": "docs/content/review/identity/agents.md",
+      "cases": [
+        {
+          "name": "missing-depth",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "invalid-config",
+            "observations": ["delegation-disabled"]
+          }
+        },
+        {
+          "name": "missing-lifetime",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "invalid-config",
+            "observations": ["delegation-disabled"]
+          }
+        },
+        {
+          "name": "zero-limits",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "invalid-config",
+            "observations": ["delegation-disabled"]
+          }
+        },
+        {
+          "name": "unbounded-limits",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "invalid-config",
+            "observations": ["delegation-disabled"]
+          }
+        },
+        {
+          "name": "depth-one-direct-grant",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "granted",
+            "observations": ["finite-deadline"]
+          }
+        },
+        {
+          "name": "depth-one-child-grant",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-child-grant"]
+          }
+        },
+        {
+          "name": "deadline-exceeds-limit",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-grant"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "A7",
+      "phase": 3,
+      "ownerIssue": 81,
+      "contract": "docs/content/review/contracts/providers.md",
+      "cases": [
+        {
+          "name": "verified-agent-client-instance",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": [
+              "distinct-agent",
+              "distinct-client",
+              "verified-instance",
+              "across-ingress"
+            ]
+          }
+        },
+        {
+          "name": "spoofed-client",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-dispatch"]
+          }
+        },
+        {
+          "name": "ambiguous-execution-evidence",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-dispatch"]
+          }
+        },
+        {
+          "name": "restricted-admin-route",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-admin-mutation"]
+          }
+        },
+        {
+          "name": "rotated-credential",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["agent"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["restricted-routes-remain-restricted", "retired-binding-refused"]
+          }
+        },
+        {
+          "name": "spiffe-rotation",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["spiffe-enabled"],
+          "expected": {
+            "outcome": "authenticated",
+            "observations": ["verified-workload", "previous-credential-refused"]
+          }
+        },
+        {
+          "name": "spiffe-wrong-trust-domain",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["spiffe-enabled"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-dispatch"]
+          }
+        },
+        {
+          "name": "unsupported-spiffe-activation",
+          "topology": "sdk",
+          "environments": ["issuer"],
+          "profiles": ["spiffe-disabled"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-unverified-activation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P1",
+      "phase": 4,
+      "ownerIssue": 83,
+      "contract": "docs/content/review/authorization/decisions.md",
+      "cases": [
+        {
+          "name": "batch-versus-individual",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["forty-actions", "equivalent-individual-decisions", "per-item-audit"]
+          }
+        },
+        {
+          "name": "forced-batch-split",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "parity",
+            "observations": [
+              "equivalent-individual-decisions",
+              "bounded-dependencies",
+              "per-item-audit"
+            ]
+          }
+        },
+        {
+          "name": "reordered-batch-results",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["items-correlated-by-id"]
+          }
+        },
+        {
+          "name": "incomplete-batch-results",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-partial-snapshot"]
+          }
+        },
+        {
+          "name": "malformed-batch-results",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-partial-snapshot"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "phase": 4,
+      "ownerIssue": 84,
+      "contract": "docs/content/review/authorization/resources.md",
+      "cases": [
+        {
+          "name": "authoring-equivalence",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["same-canonical-model", "same-decisions", "same-errors"]
+          }
+        },
+        {
+          "name": "changing-trusted-facts",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "parity",
+            "observations": [
+              "per-call-values",
+              "resolver-values",
+              "combined-values",
+              "fresh-on-every-call"
+            ]
+          }
+        },
+        {
+          "name": "missing-facts-under-negation",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-implicit-allow"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P3",
+      "phase": 4,
+      "ownerIssue": 86,
+      "contract": "docs/content/review/authorization/roles.md",
+      "cases": [
+        {
+          "name": "independent-role-controls",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["roles-neither", "roles-edit", "roles-custom", "roles-both"],
+          "expected": {
+            "outcome": "enforced",
+            "observations": ["product-bounds", "tenant-isolation", "durable-receipt"]
+          }
+        },
+        {
+          "name": "concurrent-role-revisions",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["roles-neither", "roles-edit", "roles-custom", "roles-both"],
+          "expected": {
+            "outcome": "enforced",
+            "observations": ["stale-or-disabled-edit-refused", "no-other-tenant-mutation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P4",
+      "phase": 4,
+      "ownerIssue": 85,
+      "contract": "docs/content/review/authorization/resources.md",
+      "cases": [
+        {
+          "name": "lost-resource-grant-reply",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "outcome-unknown",
+            "observations": ["workspace-paused", "recovery-reference"]
+          }
+        },
+        {
+          "name": "resource-retirement",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "retired",
+            "observations": ["old-grants-inactive"]
+          }
+        },
+        {
+          "name": "resource-business-id-reuse",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-inherited-old-rights"]
+          }
+        },
+        {
+          "name": "restored-member-after-retirement",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-reactivated-old-rights"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P5",
+      "phase": 2,
+      "ownerIssue": 80,
+      "contract": "docs/content/review/identity/sessions.md",
+      "cases": [
+        {
+          "name": "authorized-member-page",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["directory-plain", "directory-enriched"],
+          "expected": {
+            "outcome": "listed",
+            "observations": [
+              "human-and-agent-refs",
+              "stable-pages",
+              "owners-included",
+              "least-privilege-enrichment"
+            ]
+          }
+        },
+        {
+          "name": "revoked-reader-next-page",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["directory-plain", "directory-enriched"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-profile-leak", "no-cross-tenant-count"]
+          }
+        },
+        {
+          "name": "tampered-or-copied-cursor",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["directory-plain", "directory-enriched"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-profile-leak"]
+          }
+        },
+        {
+          "name": "enrichment-provider-outage",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["directory-enriched"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-empty-success", "no-profile-leak"]
+          }
+        },
+        {
+          "name": "directory-graph-outage",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["directory-plain", "directory-enriched"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["no-empty-success"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P6",
+      "phase": 4,
+      "ownerIssue": 87,
+      "contract": "docs/content/review/authorization/outbound.md",
+      "cases": [
+        {
+          "name": "changed-connector-account",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-dispatch", "no-consumption"]
+          }
+        },
+        {
+          "name": "changed-target-or-facts",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-dispatch", "no-consumption"]
+          }
+        },
+        {
+          "name": "guarded-connector-success",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "authorized",
+            "observations": ["external-credentials", "exactly-one-dispatch", "no-sdk-consumption"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P7",
+      "phase": 4,
+      "ownerIssue": 84,
+      "contract": "docs/content/review/authorization/resources.md",
+      "cases": [
+        {
+          "name": "safe-integer-boundaries",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["integer-min-max", "unsafe-values-refused"]
+          }
+        },
+        {
+          "name": "timestamp-precision",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["utc-milliseconds", "exact-deadline"]
+          }
+        },
+        {
+          "name": "missing-attribute",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["no-negated-missing-allow"]
+          }
+        },
+        {
+          "name": "subject-selection",
+          "topology": "sdk",
+          "environments": ["contract"],
+          "profiles": ["json", "yaml", "ts-builder", "go-builder"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["explicit-actor-subject", "no-mode-fallback"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P8",
+      "phase": 4,
+      "ownerIssue": 85,
+      "contract": "docs/content/review/contracts/state.md",
+      "cases": [
+        {
+          "name": "late-graph-writer",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "outcome-unknown",
+            "observations": ["matching-read-insufficient", "north-gate-closed", "south-usable"]
+          }
+        },
+        {
+          "name": "gated-workspace-interfaces",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": [
+              "checks-closed",
+              "snapshots-closed",
+              "discovery-closed",
+              "administration-closed",
+              "queued-work-closed"
+            ]
+          }
+        },
+        {
+          "name": "failed-reconciliation",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "unavailable",
+            "observations": ["workspace-closed", "after-restart"]
+          }
+        },
+        {
+          "name": "verified-graph-quiescence",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "recovered",
+            "observations": ["old-writers-drained", "reconciled", "durable-recovery", "safe-reopen"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P9",
+      "phase": 4,
+      "ownerIssue": 85,
+      "contract": "docs/content/review/authorization/resources.md",
+      "cases": [
+        {
+          "name": "resource-access-time-boundaries",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": [
+            "resource-direct",
+            "resource-inherited",
+            "resource-creator",
+            "resource-excluded"
+          ],
+          "expected": {
+            "outcome": "enforced",
+            "observations": ["before-at-after", "checks-and-discovery-agree"]
+          }
+        },
+        {
+          "name": "rejoin-after-membership-removal",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": [
+            "resource-direct",
+            "resource-inherited",
+            "resource-creator",
+            "resource-excluded"
+          ],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["old-generation-inactive"]
+          }
+        },
+        {
+          "name": "consumption-confirmation",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "authorized",
+            "observations": ["no-sdk-consumption", "product-confirmation-only"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P10",
+      "phase": 4,
+      "ownerIssue": 83,
+      "contract": "docs/content/review/delivery/scenarios.md",
+      "cases": [
+        {
+          "name": "cross-replica-membership-removal",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": [
+              "first-post-cutoff-request",
+              "south-usable",
+              "no-write",
+              "no-job",
+              "no-connector-call",
+              "durable-receipt"
+            ]
+          }
+        },
+        {
+          "name": "wrong-product-audience",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "unauthenticated",
+            "observations": ["no-cross-store-access"]
+          }
+        },
+        {
+          "name": "valid-support-identity-without-grant",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["valid-identity", "no-access", "after-grant-support-works"]
+          }
+        },
+        {
+          "name": "overlapping-ids-and-environments",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "forbidden",
+            "observations": ["no-cross-store-access", "scoped-business-rows"]
+          }
+        },
+        {
+          "name": "fixed-workspace-substitution",
+          "topology": "pair",
+          "environments": ["issuer"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "refused",
+            "observations": [
+              "no-substituted-workspace",
+              "scoped-business-rows",
+              "no-stale-discovery-allow"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "O1",
+      "phase": 5,
+      "ownerIssue": 88,
+      "contract": "docs/content/review/delivery/adoption.md",
+      "cases": [
+        {
+          "name": "local-audit-write-failure",
+          "topology": "pair",
+          "environments": ["siem"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "audit-unavailable",
+            "observations": ["no-protected-write", "no-dispatch"]
+          }
+        },
+        {
+          "name": "post-dispatch-ambiguity",
+          "topology": "pair",
+          "environments": ["siem"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "outcome-unknown",
+            "observations": ["durable-recovery-reference"]
+          }
+        },
+        {
+          "name": "durable-required-event-types",
+          "topology": "pair",
+          "environments": ["siem"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "committed",
+            "observations": ["allow", "deny", "batch-items", "role-change", "transfer", "recovery"]
+          }
+        },
+        {
+          "name": "siem-outage-and-replay",
+          "topology": "pair",
+          "environments": ["siem"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "recovered",
+            "observations": [
+              "local-commit",
+              "intact-contents",
+              "stable-event-ids",
+              "reconciled-replay"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "O2",
+      "phase": 5,
+      "ownerIssue": 90,
+      "contract": "docs/content/review/delivery/adoption.md",
+      "cases": [
+        {
+          "name": "clean-install",
+          "topology": "sdk",
+          "environments": ["compose", "helm"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "installed",
+            "observations": [
+              "pinned-services",
+              "readiness",
+              "both-products",
+              "smoke-deny-and-revoke",
+              "durable-audit"
+            ]
+          }
+        },
+        {
+          "name": "repeat-seed-and-restart",
+          "topology": "sdk",
+          "environments": ["compose"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "idempotent",
+            "observations": ["same-grants", "same-credentials"]
+          }
+        },
+        {
+          "name": "repeat-chart-upgrade",
+          "topology": "sdk",
+          "environments": ["helm"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "upgraded",
+            "observations": [
+              "no-demo-users",
+              "same-grants",
+              "same-credentials",
+              "persisted-identities"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "O3",
+      "phase": 6,
+      "ownerIssue": 91,
+      "contract": "docs/content/review/contracts/sdk.md",
+      "cases": [
+        {
+          "name": "migrate-v05-rolling-upgrade",
+          "topology": "pair",
+          "environments": ["installed"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "upgraded",
+            "observations": ["one-process-at-a-time", "migrated-clients-usable", "durable-state"]
+          }
+        },
+        {
+          "name": "unbound-legacy-client",
+          "topology": "pair",
+          "environments": ["installed"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["no-weaker-path"]
+          }
+        },
+        {
+          "name": "older-reader-bypass",
+          "topology": "pair",
+          "environments": ["installed"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "refused",
+            "observations": ["old-readers-drained", "immediate-cutoffs"]
+          }
+        },
+        {
+          "name": "rollback-rehearsal",
+          "topology": "pair",
+          "environments": ["installed"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "recovered",
+            "observations": ["no-old-writers", "no-weaker-revocation", "durable-state"]
+          }
+        },
+        {
+          "name": "clean-candidate-consumer",
+          "topology": "sdk",
+          "environments": ["installed"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "installed",
+            "observations": [
+              "exact-artifacts",
+              "clean-npm-registry",
+              "external-go-module",
+              "cli-compatible"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "O4",
+      "phase": 5,
+      "ownerIssue": 89,
+      "contract": "docs/content/review/delivery/adoption.md",
+      "cases": [
+        {
+          "name": "network-disabled-testing-sdk",
+          "topology": "sdk",
+          "environments": ["network-free"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["offline", "decisions", "boundary-times", "errors"]
+          }
+        },
+        {
+          "name": "unsupported-test-helper-path",
+          "topology": "sdk",
+          "environments": ["network-free"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "unsupported",
+            "observations": ["explicit-failure", "no-fallback"]
+          }
+        },
+        {
+          "name": "production-entry-point-isolation",
+          "topology": "sdk",
+          "environments": ["installed"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "isolated",
+            "observations": ["no-test-identity", "no-environment-fallback"]
+          }
+        },
+        {
+          "name": "test-helper-real-adapter-parity",
+          "topology": "sdk",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "parity",
+            "observations": ["independently-compared", "decisions", "boundary-times", "errors"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "O5",
+      "phase": 5,
+      "ownerIssue": 88,
+      "contract": "docs/content/review/contracts/state.md",
+      "cases": [
+        {
+          "name": "retry-workspace-onboarding",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "idempotent",
+            "observations": ["one-workspace", "changed-payload-conflicts", "durable-receipt"]
+          }
+        },
+        {
+          "name": "import-membership-restart",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "idempotent",
+            "observations": [
+              "one-import",
+              "changed-payload-conflicts",
+              "operator-scope",
+              "durable-receipt"
+            ]
+          }
+        },
+        {
+          "name": "add-workspace-owner",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "granted",
+            "observations": ["bounded-owner-scope", "durable-receipt"]
+          }
+        },
+        {
+          "name": "transfer-ownership-restart",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "recovered",
+            "observations": ["ordered-grant-and-removal", "durable-receipt"]
+          }
+        },
+        {
+          "name": "last-owner-race",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "conflict",
+            "observations": ["owner-survives", "durable-receipt"]
+          }
+        },
+        {
+          "name": "retirement-restart",
+          "topology": "pair",
+          "environments": ["stateful"],
+          "profiles": ["standard"],
+          "expected": {
+            "outcome": "retired",
+            "observations": [
+              "gate-closed",
+              "no-surviving-access",
+              "sibling-usable",
+              "durable-receipt"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
