@@ -161,7 +161,8 @@ export async function resources(ctx, prepare) {
       const { writes } = await lab.graph.drain();
       assert.equal(writes.tuple_keys.length, 1);
       const [tuple] = writes.tuple_keys;
-      assert.deepEqual(await lab.graph.readTuple(tuple), [tuple]);
+      const normalized = (key) => ({ ...key, condition: key.condition ?? null });
+      assert.deepEqual((await lab.graph.readTuple(tuple)).map(normalized), [normalized(tuple)]);
     }
     // A matching graph read is insufficient until every old writer has drained.
     await scoped(b, "recover", recovery, "unavailable");
