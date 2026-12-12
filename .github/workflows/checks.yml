@@ -77,6 +77,10 @@ jobs:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"
           HEIMDALL_PROBE_SDK_RECOVERY: "1"
         run: python3 tests/integration/postgres-records.py
+      - name: Fetch the pinned v0.5 migration baseline
+        run: git fetch --no-tags --depth=1 origin refs/tags/sdk/go/v0.5.0:refs/tags/sdk/go/v0.5.0
+      - name: Verify migration staging and refusal by the retired CLI
+        run: python3 tests/integration/v06-contract-migration.py
       - name: Verify offline session and key-ledger restore
         run: python3 tests/integration/key-rotation.py
 

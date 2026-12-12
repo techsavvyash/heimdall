@@ -14,7 +14,10 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "sdk/go/v0.5.0"
-IMAGE = "postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5"
+BASELINE_COMMIT = "36dba669272e89ffd5567bc8ae6644606140c6ad"
+PG18 = "postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5"
+PG17 = json.loads((ROOT / "deploy/verification/versions.json").read_text())["postgres"]["image"]
+IMAGE = os.environ.get("HEIMDALL_PROBE_POSTGRES_IMAGE", PG18)
 MIGRATION = ROOT / "contracts/persistence/v06"
 
 
@@ -48,7 +51,9 @@ def prove(name, port, password, work):
     assert b"\r" not in source
     stage = source.decode() + f"INSERT INTO heimdall_v06.migrations VALUES (1, '{checksum}');"
 
-    archive = run(["git", "archive", BASELINE, "sdk/go", "contracts/persistence"], capture_output=True).stdout
+    actual = run(["git", "rev-parse", BASELINE + "^{}"], capture_output=True, text=True).stdout.strip()
+    assert actual == BASELINE_COMMIT, "Unexpected baseline tag"
+    archive = run(["git", "archive", BASELINE_COMMIT, "sdk/go", "contracts/persistence"], capture_output=True).stdout
     run(["tar", "-xf", "-"], cwd=work, input=archive)
     binary = work / "baseline-migrate"
     run(["go", "build", "-o", str(binary), "./cmd/heimdall-migrate"], cwd=work / "sdk/go")
@@ -186,13 +191,14 @@ def prove(name, port, password, work):
 def main():
     if not __debug__:
         raise RuntimeError("assertions must be enabled")
+    assert IMAGE in (PG17, PG18), "Use a pinned PostgreSQL image"
     name = "heimdall-v06-contract-" + uuid.uuid4().hex
     password = secrets.token_hex(24)
     started = False
     try:
         run(
             ["docker", "run", "--detach", "--name", name, "-e", "POSTGRES_PASSWORD",
-             "--tmpfs", "/var/lib/postgresql:rw,size=256m", "-p", "127.0.0.1::5432", IMAGE],
+             "-e", "PGDATA=/var/lib/postgresql/heimdall", "--tmpfs", "/var/lib/postgresql:rw,size=256m", "-p", "127.0.0.1::5432", IMAGE],
             stdout=subprocess.DEVNULL, env=dict(os.environ, POSTGRES_PASSWORD=password),
         )
         started = True
