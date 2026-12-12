@@ -6,7 +6,7 @@
       "project": ["scripts/**/*.mjs", "tests/**/*.mjs"]
     },
     "examples/ledger": {
-      "entry": ["documents/commands.mjs"]
+      "entry": ["documents/launcher.mjs"]
     },
     "sdk/typescript": {
       "project": ["src/**/*.ts", "*.config.ts"],

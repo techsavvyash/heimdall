@@ -17,7 +17,7 @@ const keyName = ".env.documents-runtime-key.json";
 const signals = ["SIGINT", "SIGTERM"];
 const maxPrivateBytes = 65_536;
 
-class DemoError extends Error {}
+export class DemoError extends Error {}
 
 function privateMode(stat, expected) {
   return (stat.mode & 0o777) === expected && stat.uid === process.getuid();
