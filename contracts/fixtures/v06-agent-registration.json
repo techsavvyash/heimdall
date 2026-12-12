@@ -1,0 +1,37 @@
+{
+  "cases": [
+    { "name": "issuer-managed key expiry", "outcome": "accepted" },
+    {
+      "name": "issuer omits expiry without configured requirement",
+      "expirationDate": "",
+      "outcome": "accepted"
+    },
+    {
+      "name": "issuer omits expiry under configured requirement",
+      "expirationDate": "",
+      "requireKeyExpiry": true,
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "expired key",
+      "expirationDate": "2000-01-01T00:00:00Z",
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "machine client secret also enabled",
+      "hasSecret": true,
+      "outcome": "unauthenticated"
+    },
+    { "name": "two machine keys", "totalResult": "2", "outcome": "unauthenticated" },
+    {
+      "name": "machine account from another organization",
+      "machineOrganization": "other",
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "machine key from another organization",
+      "keyOrganization": "other",
+      "outcome": "unauthenticated"
+    }
+  ]
+}

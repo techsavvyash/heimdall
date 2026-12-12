@@ -11,10 +11,16 @@ export class AgentStore {
   constructor(
     private readonly pool: Pool,
     private readonly scope: AgentScope,
+    private readonly organizationId: string,
   ) {}
 
   async apply(fields: Row, signal: AbortSignal) {
-    const payload = JSON.stringify({ ...fields, ...this.scope, version: 1 });
+    const payload = JSON.stringify({
+      ...fields,
+      ...this.scope,
+      providerOrganization: this.organizationId,
+      version: 1,
+    });
     const write = ["manage", "begin", "claim", "issue", "claimCleanup", "confirmCleanup"].includes(
       String(fields.op),
     );

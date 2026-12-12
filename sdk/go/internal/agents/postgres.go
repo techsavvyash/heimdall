@@ -14,8 +14,9 @@ import (
 type fields map[string]any
 
 type store struct {
-	db    *sql.DB
-	scope Scope
+	db             *sql.DB
+	scope          Scope
+	organizationID string
 }
 
 func (s *store) apply(ctx context.Context, request fields) ([]byte, error) {
@@ -42,6 +43,7 @@ func (s *store) apply(ctx context.Context, request fields) ([]byte, error) {
 	request["productId"] = s.scope.ProductID
 	request["environment"] = s.scope.Environment
 	request["issuer"] = s.scope.Issuer
+	request["providerOrganization"] = s.organizationID
 	request["version"] = 1
 	encoded, err := json.Marshal(request)
 	if err != nil {

@@ -128,6 +128,7 @@ export class AgentRuntime {
   readonly #workload: HostWorkloadVerifier;
   readonly #spiffe?: SpiffeBinding;
   readonly #audience: string;
+  readonly #organizationId: string;
   readonly #authorizeManagement: AuthorizeAgentManagement;
   readonly #issued = new WeakMap<VerifiedAgent, { handle: string; executionDigest: string }>();
 
@@ -149,6 +150,7 @@ export class AgentRuntime {
       });
     }
     this.#audience = options.zitadel.audience;
+    this.#organizationId = options.zitadel.organizationId;
     this.#authorizeManagement = options.authorize;
   }
 
@@ -176,7 +178,11 @@ export class AgentRuntime {
       options.zitadel,
       signal,
     );
-    const store = new AgentStore(options.pool, { ...options.scope });
+    const store = new AgentStore(
+      options.pool,
+      { ...options.scope },
+      options.zitadel.organizationId,
+    );
     if ((await store.apply({ op: "ready" }, signal)).ready !== true) throw unavailable();
     return new AgentRuntime(options, store, provider);
   }
@@ -299,13 +305,17 @@ export class AgentRuntime {
         signal,
       ),
     );
-    await this.provider.checkRegistration(registration.subject, registration.keyId, signal);
+    const keyExpiry = await this.provider.checkRegistration(
+      registration.subject,
+      registration.keyId,
+      signal,
+    );
     const evidence = await this.provider.exchange(
       input.assertion,
       { ...proof, flowDigest },
       signal,
     );
-    const expiresAt = Math.min(assignment.expiresAt, evidence.expiresAt);
+    const expiresAt = Math.min(assignment.expiresAt, evidence.expiresAt, keyExpiry ?? Infinity);
     const issued = await this.store.bindings(assignment).issue(
       {
         credentialId: assignment.credentialId,
@@ -461,13 +471,23 @@ export class AgentRuntime {
     await this.#checkSpiffe(workload.spiffeId, workloadEvidence, signal);
     return this.#manage(
       fields,
-      { action, agentSubject, providerSubject: subject, keyId, previousId, ...workload },
+      {
+        action,
+        agentSubject,
+        providerSubject: subject,
+        providerOrganization: this.#organizationId,
+        keyId,
+        previousId,
+        ...workload,
+      },
       {
         credentialId: freshId(),
         machineDigest: sha256(encodeIdentity(this.#scope.issuer, subject)),
       },
       signal,
-      () => this.provider.checkRegistration(subject, keyId, signal),
+      async () => {
+        await this.provider.checkRegistration(subject, keyId, signal);
+      },
     );
   }
 

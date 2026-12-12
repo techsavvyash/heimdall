@@ -70,7 +70,7 @@ type VerifiedAgent struct {
 	ExpiresAt          int64
 
 	owner           *Runtime
-	handle          string
+	verifyAgain     func(context.Context, assignment) (*VerifiedAgent, error)
 	executionDigest string
 }
 
@@ -147,6 +147,7 @@ type IntrospectionCredentials struct{ ClientID, ClientSecret string }
 
 type ZitadelOptions struct {
 	TransportProfile, Audience, OrganizationID string
+	RequireKeyExpiry                           bool
 	ManagementCredential                       func(context.Context) (string, error)
 	Introspection                              IntrospectionCredentials
 }

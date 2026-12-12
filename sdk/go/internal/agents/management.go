@@ -98,7 +98,7 @@ func (r *Runtime) attach(ctx context.Context, action Operation, input Credential
 	}
 	intent := fields{
 		"action": action, "agentSubject": input.AgentSubject, "providerSubject": input.ProviderSubject,
-		"keyId": input.KeyID, "clientId": workload.ClientID, "audience": workload.Audience, "workloadId": workload.WorkloadID,
+		"keyId": input.KeyID, "providerOrganization": r.options.Zitadel.OrganizationID, "clientId": workload.ClientID, "audience": workload.Audience, "workloadId": workload.WorkloadID,
 	}
 	if previousID != "" {
 		intent["previousId"] = previousID
@@ -107,7 +107,8 @@ func (r *Runtime) attach(ctx context.Context, action Operation, input Credential
 		intent["spiffeId"] = workload.SpiffeID
 	}
 	return r.manage(ctx, request, intent, fields{"credentialId": freshID(), "machineDigest": digest(machine)}, func() error {
-		return r.provider.checkRegistration(ctx, input.ProviderSubject, input.KeyID)
+		_, err := r.provider.checkRegistration(ctx, input.ProviderSubject, input.KeyID)
+		return err
 	})
 }
 
