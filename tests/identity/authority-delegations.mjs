@@ -123,15 +123,19 @@ export async function delegations(ctx, stage) {
   await handoff("revoke", "operator", { ...mutation(cover), expectedRevision: 2 });
   await auth(humanTask, "stale", "forbidden");
 
-  const source = await issue(planner, { targets: [approve, read] });
+  // This branch stays active through the separate ancestry, rejoin and
+  // session-cutoff cases. An expiry must never be mistaken for a revocation.
+  const baseline = Date.now();
+  const delegatedUntil = baseline + 200_000;
+  const source = await issue(planner, { targets: [approve, read], until: baseline + 270_000 });
   await bind(source);
   await auth(source, "independent");
-  const issued = grant(reader, { targets: [approve], expiresAt: Date.now() + 60000 });
+  const issued = grant(reader, { targets: [approve], expiresAt: baseline + 240_000 });
   await handoff("create", "independent", issued, undefined, b);
   const fromAgent = humanExecution(
     "reader",
     readerSession,
-    delegate(issued, [approve], Date.now() + 40000),
+    delegate(issued, [approve], delegatedUntil),
   );
   await bind(fromAgent);
   assert.equal((await auth(fromAgent, "operator-task")).authority, planner.actor.subject);
@@ -146,7 +150,7 @@ export async function delegations(ctx, stage) {
   );
   const peer = grant(analyst.actor, { expiresAt: issued.expiresAt });
   await handoff("create", "independent", peer, undefined, b);
-  const fromPeer = await issue(analyst, delegate(peer, [read], Date.now() + 45_000));
+  const fromPeer = await issue(analyst, delegate(peer, [read], delegatedUntil));
   await bind(fromPeer);
   assert.equal((await auth(fromPeer, "peer")).authority, planner.actor.subject);
   await can("peer", read, true);
@@ -218,6 +222,7 @@ export async function delegations(ctx, stage) {
   await auth(runner, "denied", "forbidden");
   await member("add", reader.subject, ["admin"]);
   await auth(runner, "rejoined", "forbidden");
+  assert(Date.now() < delegatedUntil, "Rejoin must be checked before the independent task expires");
   await auth(fromAgent, "rejoined", "forbidden");
   await can("peer", read, true);
   const replacementGrant = grant(reader);
@@ -232,17 +237,20 @@ export async function delegations(ctx, stage) {
   await bind(successor);
   await auth(successor, "successor");
   await can("successor", read, true);
+  await can("peer", read, true);
   await control(a, "revokeCredential", {
     operationId: randomUUID(),
     agentSubject: planner.actor.subject,
     credentialId: planner.credentialId,
   });
   await auth(fromPeer, "cutoff", "forbidden");
+  assert(Date.now() < delegatedUntil, "Credential cutoff must be checked before task expiry");
   const fresh = await issue(analyst);
-  const expiry = Date.now() + 1800;
+  const expiry = Date.now() + 5000;
   host.tasks[host.proofs[fresh.workloadEvidence].executionId].expiresAt = expiry;
   await bind(fresh);
   await auth(fresh, "short");
+  assert(Date.now() < expiry, "Short task must have been usable before expiry");
   await delay(Math.max(0, expiry - Date.now()));
   await auth(fresh, "expired", "forbidden");
   await handoff(

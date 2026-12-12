@@ -60,11 +60,24 @@ export async function credentials(ctx, stage, peers) {
   await issue(unbound, { settings: { clientId: "spoofed" }, error: "unauthenticated" });
   await issue(unbound, { settings: { mode: "delegated" }, error: "unauthenticated" });
   stage("tasks");
+  // Use a distinct independently authorized task alongside a delegated one
+  // on the very same agent, client, slot and workspace.
+  const onlyRead = ctx.grant(unbound.actor);
+  await ctx.handoff("create", "operator", onlyRead);
+  const delegated = await issue(unbound, {
+    mode: "delegated",
+    authorityReference: onlyRead.grantId,
+  });
+  await bind(delegated);
+  const delegatedActor = await auth(delegated, "delegated");
+  assert.equal(delegatedActor.authority, lab.users.operator.id);
+  assert.equal(delegatedActor.subject, reader.subject);
   const writer = await issue(unbound, { targets: [removeInvoice] });
   await bind(writer);
   await auth(writer, "writer", undefined, a);
-  await Promise.all([can("base", read, true), can("writer", removeInvoice, true, { p: a })]);
-  await Promise.all([can("base", removeInvoice, false), can("writer", read, false, { p: a })]);
+  await Promise.all([can("delegated", read, true), can("writer", removeInvoice, true, { p: a })]);
+  await Promise.all([can("delegated", removeInvoice, false), can("writer", read, false, { p: a })]);
+  await auth({ ...delegated, handle: writer.handle }, "substitution", "unauthenticated");
   await auth({ ...writer, handle: base.handle }, "substitution", "unauthenticated");
   const original = host.proofs[base.workloadEvidence];
   host.proofs[base.workloadEvidence] = {
@@ -149,9 +162,12 @@ export async function credentials(ctx, stage, peers) {
   };
   const retired = await control(a, "revokeCredential", cutoff);
   assert.equal(retired.status, "confirmed");
+  assert.equal(retired.providerCleanup, "pending");
+  assert.equal((await lab.f.introspect(current.body.access_token)).active, true);
   await can("base", read, false, { error: "unauthenticated" });
   await auth(base, "old", "unauthenticated");
   await auth(writer, "writer", "unauthenticated");
+  await auth(delegated, "delegated", "unauthenticated");
   await can("next", read, true);
   assert.equal((await control(b, "revokeCredential", cutoff)).revision, retired.revision);
   const cleanup = await control(a, "retryCleanup", { operationId: cutoff.operationId });
