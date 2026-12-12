@@ -116,7 +116,7 @@ func (b *boundIdentity) complete(ctx context.Context, in signin.Completion) (res
 		return IssuedSession{}, err
 	}
 	issued, err := b.sessions.Issue(ctx, in.Scope.ClientID, sessionsv06.Issue{
-		Flow: in.Flow, Evidence: in.Evidence, AuthenticatedAt: in.AuthenticatedAt, WorkspaceID: in.Scope.WorkspaceID, EnterpriseEvidence: in.EnterpriseEvidence,
+		Flow: in.Flow, ProviderSessionID: in.ProviderSession.SessionID, ProviderVerifiedAt: in.ProviderSession.VerifiedAt, Evidence: in.Evidence, AuthenticatedAt: in.AuthenticatedAt, WorkspaceID: in.Scope.WorkspaceID, EnterpriseEvidence: in.EnterpriseEvidence,
 		Tokens: sessionsv06.ProviderTokens{AccessToken: in.AccessToken, RefreshToken: in.RefreshToken},
 	})
 	if err != nil {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { PostgresBindings, type BindingScope } from "../binding.js";
 import { validClientId } from "../endpoints.js";
@@ -80,6 +81,7 @@ export class SessionRuntime {
       clients: options.clients,
       cipher: options.cipher,
       verifyAccess: options.verifyAccess.bind(options),
+      ...(options.checkSession ? { checkSession: options.checkSession.bind(options) } : {}),
       exchangeRefresh: options.exchangeRefresh.bind(options),
       ...(options.authorizeManagement
         ? { authorizeManagement: options.authorizeManagement.bind(options) }
@@ -156,6 +158,44 @@ export class SessionRuntime {
     return live;
   }
 
+  // A signed successor token alone cannot establish that the original
+  // ZITADEL session is still active. Keep the provider read outside SQL.
+  async #checkOrigin(
+    stored: ReturnType<typeof openTokens>,
+    signal: AbortSignal,
+    family?: Pick<Family, "familyId" | "principal">,
+  ) {
+    const check = this.#options.checkSession;
+    if (!check) return;
+    const {
+      providerSessionId: id,
+      providerVerifiedAt: at,
+      providerSubject: subject,
+      enterpriseEvidence: sso,
+    } = stored;
+    if (
+      !identifier(id) ||
+      !millis(at) ||
+      (sso && (sso.providerSessionId !== id || sso.verifiedAt !== at))
+    )
+      throw denied();
+    try {
+      await dependency(signal, (s) => check(id, subject, at, sso !== undefined, s));
+    } catch (error) {
+      // A positive observation that the provider ended this exact session
+      // is terminal, including when it arrives during a refresh reservation.
+      if (family && error instanceof HeimdallError && error.code === "unauthenticated") {
+        await this.revoke(
+          { principal: family.principal },
+          family.familyId,
+          randomUUID(),
+          AbortSignal.timeout(5000),
+        );
+      }
+      throw error;
+    }
+  }
+
   async begin(clientId: string, signal: AbortSignal, execution?: Execution) {
     checkCancellation(signal);
     return new PostgresBindings(this.pool, this.#scope(clientId)).begin(signal, execution);
@@ -178,7 +218,14 @@ export class SessionRuntime {
       throw denied();
     const live = await this.#live(scope, supplied.accessToken, proof.subject, proof.kind, signal);
     const evidence = { ...proof, expiresAt: Math.min(live.expiresAt, proof.expiresAt) };
-    const stored = { ...supplied, providerSubject: proof.subject, enterpriseEvidence: sso };
+    const stored = {
+      ...supplied,
+      providerSubject: proof.subject,
+      enterpriseEvidence: sso,
+      providerSessionId: input.providerSessionId,
+      providerVerifiedAt: input.providerVerifiedAt,
+    };
+    if (proof.kind === "human") await this.#checkOrigin(stored, signal);
     const { value } = await this.#bound(
       scope,
       signal,
@@ -232,6 +279,7 @@ export class SessionRuntime {
       family.principal !== subjectPrincipal(scope, stored.providerSubject)
     )
       throw unavailable();
+    if (family.kind === "human") await this.#checkOrigin(stored, signal, family);
     const live = await this.#live(
       scope,
       stored.accessToken,
@@ -291,6 +339,7 @@ export class SessionRuntime {
     const previous = openTokens(this.#options.cipher, scope, id, revision, reserved.row.envelope);
     if (!previous.refreshToken || principal !== subjectPrincipal(scope, previous.providerSubject))
       throw unavailable();
+    await this.#checkOrigin(previous, signal, reserved.value);
     const predecessor = previous.refreshToken;
     // Any possible exchange consumes the attempt. A failed/lost response
     // keeps this family closed, since reusing the predecessor may be unsafe.
@@ -317,6 +366,7 @@ export class SessionRuntime {
       ...exchanged.evidence,
       expiresAt: Math.min(exchanged.evidence.expiresAt, live.expiresAt),
     };
+    await this.#checkOrigin(previous, signal, reserved.value);
     const nextPolicy = await this.#fields(scope, input.workspaceId, signal);
     const { value } = await this.#bound(
       scope,
@@ -328,6 +378,8 @@ export class SessionRuntime {
         envelope: sealTokens(this.#options.cipher, scope, id, revision + 1, {
           ...supplied,
           providerSubject: previous.providerSubject,
+          providerSessionId: previous.providerSessionId,
+          providerVerifiedAt: previous.providerVerifiedAt,
           enterpriseEvidence: previous.enterpriseEvidence,
         }),
       }),

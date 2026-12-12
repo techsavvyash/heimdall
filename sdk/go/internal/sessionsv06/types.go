@@ -61,6 +61,7 @@ type RefreshedTokens struct {
 }
 
 type Options struct {
+	CheckSession        func(context.Context, string, string, int64, bool) error
 	Clients             map[string]ClientLimits
 	Workspace           *WorkspacePolicy
 	Cipher              *contract.RecordCipher
@@ -70,6 +71,8 @@ type Options struct {
 }
 
 type Issue struct {
+	ProviderSessionID  string
+	ProviderVerifiedAt int64
 	Flow               string
 	Evidence           binding.Evidence
 	Tokens             ProviderTokens

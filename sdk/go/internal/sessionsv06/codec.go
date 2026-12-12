@@ -74,6 +74,8 @@ func validateEnterprise(scope binding.Scope, subject, workspaceID string, value 
 }
 
 type storedTokens struct {
+	ProviderSessionID  string `json:"providerSessionId,omitempty"`
+	ProviderVerifiedAt int64  `json:"providerVerifiedAt,omitempty"`
 	ProviderTokens
 	SchemaVersion      int            `json:"schemaVersion"`
 	ProviderSubject    string         `json:"providerSubject"`

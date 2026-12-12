@@ -71,6 +71,8 @@ export function enterprise(
 }
 
 type StoredTokens = ProviderTokens & {
+  providerSessionId?: string | undefined;
+  providerVerifiedAt?: number | undefined;
   providerSubject: string;
   enterpriseEvidence?: EnterpriseEvidence | undefined;
 };
@@ -117,6 +119,8 @@ export function openTokens(
     return {
       ...tokens(value),
       providerSubject: value.providerSubject,
+      providerSessionId: value.providerSessionId,
+      providerVerifiedAt: value.providerVerifiedAt,
       enterpriseEvidence:
         value.enterpriseEvidence === undefined
           ? undefined

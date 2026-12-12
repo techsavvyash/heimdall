@@ -58,10 +58,11 @@ function verifiedEmail(user: ActiveHuman) {
 }
 type Session = {
   id?: string;
+  expirationDate?: string;
   factors?: {
     user?: { id?: string; organizationId?: string };
     password?: { verifiedAt?: string };
-    intent?: unknown;
+    intent?: { verifiedAt?: string };
   };
 };
 const redirects = [302, 303, 307, 308];
@@ -102,10 +103,20 @@ async function readJSON<T>(response: Response, signal: AbortSignal): Promise<T> 
   }
 }
 
+type ZitadelProvider = Provider & {
+  checkSession(
+    sessionId: string,
+    subject: string,
+    verifiedAt: number,
+    enterprise: boolean,
+    signal: AbortSignal,
+  ): Promise<void>;
+};
+
 export async function createZitadelSignInProvider(
   config: Config,
   caller?: AbortSignal,
-): Promise<Provider> {
+): Promise<ZitadelProvider> {
   const {
     issuer,
     audience,
@@ -341,6 +352,36 @@ export async function createZitadelSignInProvider(
   }
 
   return Object.freeze({
+    async checkSession(sessionId, subject, verifiedAt, enterprise, signal) {
+      if (!id(sessionId) || !id(subject) || !timestamp(verifiedAt)) throw refused();
+      const { response, operation } = await request(
+        new URL("/v2/sessions/" + sessionId, issuer),
+        { headers: { authorization: "Bearer " + loginCredential, accept: "application/json" } },
+        signal,
+      );
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        if (response.status === 404) throw refused();
+        throw unavailable();
+      }
+      const { session } = await readJSON<{ session?: Session }>(response, operation);
+      if (
+        !session?.id ||
+        !session.factors?.user?.id ||
+        (session.expirationDate !== undefined && !timestamp(Date.parse(session.expirationDate)))
+      )
+        throw unavailable();
+      const factors = session?.factors;
+      const factor = enterprise ? factors?.intent : factors?.password;
+      if (
+        session?.id !== sessionId ||
+        factors?.user?.id !== subject ||
+        (enterprise ? factors?.password : factors?.intent) !== undefined ||
+        Date.parse(factor?.verifiedAt ?? "") !== verifiedAt ||
+        (session.expirationDate !== undefined && !(Date.parse(session.expirationDate) > Date.now()))
+      )
+        throw refused();
+    },
     supportsRegistration: registration !== undefined,
     supportsRecovery: recovery !== undefined,
     supportsFederation: federationCallbackUri !== undefined,
@@ -620,5 +661,5 @@ export async function createZitadelSignInProvider(
         newPassword: { password, changeRequired: false },
       });
     },
-  } satisfies Provider);
+  } satisfies ZitadelProvider);
 }

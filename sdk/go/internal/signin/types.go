@@ -128,6 +128,7 @@ type ObservedAccess struct {
 }
 
 type Completion struct {
+	ProviderSession           ProviderSession
 	FlowExpiresAt             int64
 	PolicyStamp               string
 	Scope                     PolicyScope
