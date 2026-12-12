@@ -66,7 +66,7 @@ func (p *ZitadelProvider) findRecoveryUser(ctx context.Context, identifierValue,
 	var candidate map[string]any
 	if emailDomain(identifierValue) != "" {
 		candidate = map[string]any{"orQuery": map[string]any{"queries": []any{
-			map[string]any{"emailQuery": map[string]string{"email": identifierValue, "method": equals}}, login,
+			map[string]any{"emailQuery": map[string]string{"emailAddress": identifierValue, "method": equals}}, login,
 		}}}
 	} else {
 		candidate = login
@@ -137,7 +137,7 @@ func (p *ZitadelProvider) FinishRecovery(ctx context.Context, subject, code, pas
 	}
 	u := profile.User
 	if u.UserID != subject || u.Details.ResourceOwner != recovery.OrganizationID || u.State != "USER_STATE_ACTIVE" ||
-		u.Machine != nil || u.Human == nil || !u.Human.Email.IsVerified {
+		u.Machine != nil || u.Human == nil || !u.Human.Email.IsVerified || emailDomain(u.Human.Email.Email) == "" {
 		return contract.ErrUnauthenticated
 	}
 	return p.api(ctx, "/v2/users/"+subject+"/password", "", map[string]any{

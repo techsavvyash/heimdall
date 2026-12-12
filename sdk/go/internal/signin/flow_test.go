@@ -34,6 +34,10 @@ type fixture struct {
 		Name, Mode, Outcome string
 		Roles               []string
 	}
+	PasswordEmail []struct {
+		Name, Outcome          string
+		Registration, Verified bool
+	}
 }
 
 func loadFixture(t *testing.T) fixture {
@@ -46,7 +50,7 @@ func loadFixture(t *testing.T) fixture {
 	if err := json.Unmarshal(encoded, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Flows) == 0 || len(cases.Admissions) == 0 {
+	if len(cases.Flows) == 0 || len(cases.Admissions) == 0 || len(cases.PasswordEmail) == 0 {
 		t.Fatal("missing shared sign-in vectors")
 	}
 	return cases

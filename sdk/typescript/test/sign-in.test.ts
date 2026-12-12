@@ -31,6 +31,7 @@ const fixtures = JSON.parse(
 ) as {
   flows: { name: string; profile: ClientRegistration["profile"]; outcome: string }[];
   admissions: { name: string; mode: Enrollment["kind"]; outcome: string; roles: string[] }[];
+  passwordEmail: { name: string; registration: boolean; verified: boolean; outcome: string }[];
 };
 const issuer = "https://issuer.example";
 const started = 1700000000000;
@@ -510,4 +511,90 @@ it("refuses missing SQL and unsafe provider settings", async () => {
       zitadelAPIAudience: "zitadel",
     }),
   ).rejects.toMatchObject({ code: "invalid_argument" });
+});
+
+it.each(fixtures.passwordEmail)("$name", async ({ registration, verified, outcome }) => {
+  const { issuer, metadata } = JSON.parse(
+    readFileSync(
+      new URL("../../../contracts/fixtures/oidc-discovery.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { issuer: string; metadata: Record<string, string> };
+  const client = clients[0];
+  const state = "expected";
+  let attached = 0;
+  vi.stubGlobal("fetch", async (target: URL | string) => {
+    const path = new URL(target).pathname;
+    switch (path) {
+      case "/.well-known/openid-configuration":
+        return Response.json(metadata);
+      case new URL(metadata.authorization_endpoint!).pathname:
+        return new Response(null, {
+          status: 302,
+          headers: { location: "/login?authRequest=V2_request" },
+        });
+      case "/v2/sessions":
+        return Response.json({ sessionId: "session", sessionToken: "credential" });
+      case "/v2/sessions/session":
+        return Response.json({
+          session: {
+            id: "session",
+            factors: {
+              user: { id: subject, organizationId },
+              password: { verifiedAt: new Date(started).toISOString() },
+            },
+          },
+        });
+      case "/v2/settings/login":
+        return Response.json({
+          settings: { allowUsernamePassword: true, allowLocalAuthentication: true },
+        });
+      case "/v2/users/person-a":
+        return Response.json({
+          user: {
+            userId: subject,
+            state: "USER_STATE_ACTIVE",
+            details: { resourceOwner: organizationId },
+            human: { email: { email: "new@example.com", isVerified: verified } },
+          },
+        });
+      case "/v2/users/person-a/authentication_methods":
+        return Response.json({ authMethodTypes: ["AUTHENTICATION_METHOD_TYPE_PASSWORD"] });
+      case "/v2/oidc/auth_requests/V2_request":
+        attached++;
+        return Response.json({
+          callbackUrl: client.redirectUri + "?state=" + state + "&code=code",
+        });
+      default:
+        throw new Error("unexpected provider request");
+    }
+  });
+  try {
+    const provider = await createZitadelSignInProvider({
+      issuer,
+      audience: scope.audience,
+      clients: [client],
+      loginCredential: "pat",
+      introspection: { clientId: client.clientId, clientSecret: client.clientSecret },
+      zitadelAPIAudience: "zitadel-api",
+      ...(registration
+        ? { registration: { organizationId, verificationURL: "https://ledger.example/verify" } }
+        : {}),
+    });
+    const url = provider.authorizationUrl(client, {
+      state,
+      nonce: "bound",
+      challenge: pkce(verifier),
+    });
+    const report = await observed(
+      provider.password(
+        { authorizationUrl: url, client, state, identifier: subject, password: "secret" },
+        signal,
+      ),
+    );
+    expect(report.error ?? "redirect").toBe(outcome);
+    expect(attached).toBe(Number(outcome === "redirect"));
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
