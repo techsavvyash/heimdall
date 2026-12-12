@@ -1,0 +1,704 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { activate, attempt, clients, login, matrix, openPair, withIdentityLab } from "../lab.mjs";
+import { withEnterpriseDirectories } from "./fixture.mjs";
+import { withEnterpriseTLS } from "./tls.mjs";
+import { waitFor } from "../../issuer/lifecycle.mjs";
+
+const federationCallbackUri = "https://enterprise-fixture.example.invalid/federation";
+const viewer = "viewer";
+const permission = "invoice.read";
+let stage = "startup";
+let currentPair = "setup";
+
+export function managedProbeDiagnostic(error) {
+  const text = error?.message?.split("\n", 1)[0] ?? "";
+  if (
+    /^(?:Issuer lab: timed out waiting for [A-Za-z ]+|ZITADEL fixture (?:GET|POST|PATCH|DELETE) refused with HTTP \d{3}(?: \(\d+\))?|Keycloak fixture configuration refused, HTTP \d{3}|A non-SCIM user acquired an external ID|Scoped directory did not identify a non-SCIM user|Fixture email does not match the issuer record|Identity ownership mismatch|SCIM fixture user was not provisioned|Upstream fixture user lookup failed|Keycloak did not retain the persistent SAML NameID)$/.test(
+      text,
+    )
+  )
+    return currentPair + " " + stage + ". " + text;
+  return (
+    currentPair +
+    " " +
+    stage +
+    "." +
+    (/^(?:ts|go) (?:worker ended or timed out at )?(?:init|begin|advance|authenticate|refresh|can|create|roles|add|remove|revoke)(?: result category)?$/.test(
+      text,
+    )
+      ? " " +
+        text +
+        ([
+          "invalid_argument",
+          "unauthenticated",
+          "forbidden",
+          "unavailable",
+          "not_found",
+          "unexpected",
+        ].includes(error.actual)
+          ? " (" + error.actual + ")"
+          : "")
+      : "")
+  );
+}
+
+function policy(directory, enrollment = { kind: "public" }) {
+  return {
+    revision: "proof-v1",
+    methods: ["sso"],
+    enrollment,
+    sso: { ...directory.policy, maxAgeMs: 900_000 },
+  };
+}
+
+async function observeDirectory(directory, subject, activation) {
+  const { scim } = directory;
+  try {
+    const [record, identity] = await Promise.all([
+      scim.lookup(subject),
+      scim.readIdentity(subject),
+    ]);
+    const user = identity.user;
+    assert(
+      record.id === subject &&
+        user?.userId === subject &&
+        user.details?.resourceOwner === directory.organizationId,
+      "SCIM observation belongs to another identity or organization",
+    );
+    const state = user.state === "USER_STATE_ACTIVE" && record.active ? "active" : "inactive";
+    return {
+      issuer: scim.issuer,
+      organizationId: directory.organizationId,
+      subject,
+      state,
+      externalId: record.externalId,
+      ...(activation ? { activationId: "scim-" + activation.sequence } : {}),
+    };
+  } catch (error) {
+    if (error?.status !== 404) throw error;
+    return {
+      issuer: scim.issuer,
+      organizationId: directory.organizationId,
+      subject,
+      state: "missing",
+    };
+  }
+}
+
+async function createWorkspace(worker, name) {
+  const result = await worker.call("create", { actor: "operator", name, key: randomUUID() });
+  assert(result?.workspaceId && result.status === "active", "Managed workspace was not active");
+  return result.workspaceId;
+}
+
+async function federationFinish(
+  lab,
+  a,
+  b,
+  directory,
+  workspaceId,
+  settings,
+  intent = "sign-in",
+  profile = "browser",
+) {
+  const { binding, input, verifier } = attempt(lab, profile, {
+    workspaceId,
+    method: "sso",
+    intent,
+  });
+  stage = directory.protocol + " SDK begin";
+  const started = await a.call("begin", { input }, undefined, settings);
+  assert(started.step === "federation" && started.url, "SDK did not start federation");
+  stage = directory.protocol + " upstream sign-in";
+  const url = await directory.followRedirect(started.url, federationCallbackUri);
+  stage = directory.protocol + " SDK federation callback";
+  const grant = await b.call(
+    "advance",
+    {
+      input: { ...binding, ref: started.ref, step: "federation", callbackUrl: url.href },
+    },
+    undefined,
+    settings,
+  );
+  assert(grant.step === "callback" && grant.url, "SDK did not exchange the federation callback");
+  return {
+    input: {
+      ...binding,
+      ref: grant.ref,
+      step: "callback",
+      callbackUrl: grant.url,
+      ...(verifier ? { verifier } : {}),
+    },
+  };
+}
+
+async function authenticate(worker, credential, actor, expected, settings) {
+  const principal = await worker.call("authenticate", { credential, actor }, undefined, settings);
+  assert(
+    principal.subject === expected && principal.kind === "human",
+    "SDK authenticated the wrong subject",
+  );
+}
+
+async function can(worker, session, workspace, allowed, settings, expectedError) {
+  const { actor, subject, credential } = session;
+  // Each product request obtains a fresh SDK-created principal from the same durable handle.
+  await authenticate(worker, credential, actor, subject, settings);
+  const result = await worker.call(
+    "can",
+    { actor, workspace, permission },
+    expectedError,
+    settings,
+  );
+  if (!expectedError)
+    assert.equal(result.allowed, allowed, "Incorrect workspace authorization result");
+}
+
+async function activationEvent(directory, type) {
+  let activation;
+  await waitFor(
+    async () => {
+      activation = (await directory.scim.events(directory.subject)).findLast(
+        (event) => event.type === type,
+      );
+      return Boolean(activation);
+    },
+    "SCIM activation observation",
+    15_000,
+  );
+  return activation;
+}
+
+async function recordCount(lab) {
+  const { rows } = await lab.sql.query("SELECT count(*) AS count FROM heimdall_bindings.families");
+  return rows[0].count;
+}
+
+async function auditEvents(lab, subject, tenantId) {
+  const { config } = lab.options;
+  const { rows } = await lab.sql.query(
+    "SELECT event->>'payload' AS payload FROM heimdall.audit_events WHERE product_id = $1 AND environment = $2",
+    [config.productId, config.environment],
+  );
+  return rows
+    .map(({ payload }) => JSON.parse(Buffer.from(payload, "base64url").toString("utf8")))
+    .filter((event) => event.tenantId === tenantId && event.actor?.subject === subject);
+}
+
+async function memberOperations(lab, workspace, subject) {
+  const { config } = lab.options;
+  const { rows } = await lab.sql.query(
+    "SELECT state, intent_payload, dispatch_count FROM heimdall_managed.operations WHERE product_id = $1 AND environment = $2 AND workspace_id = $3 AND kind = 'add_member'",
+    [config.productId, config.environment, workspace],
+  );
+  return rows.flatMap((row) => {
+    const intent = JSON.parse(row.intent_payload.toString("utf8"));
+    return intent.target?.subject === subject
+      ? [{ state: row.state, dispatches: Number(row.dispatch_count), roles: intent.roles }]
+      : [];
+  });
+}
+
+async function directRelations(lab, workspace, subject) {
+  const user =
+    "user:" + Buffer.from(JSON.stringify([lab.stack.issuer, subject])).toString("base64url");
+  const object = "workspace:" + workspace;
+  const { openfga, key } = lab.graph;
+  const response = await fetch(openfga.url + "/stores/" + openfga.storeId + "/read", {
+    method: "POST",
+    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    body: JSON.stringify({
+      tuple_key: { object, user },
+      consistency: "HIGHER_CONSISTENCY",
+      page_size: 100,
+    }),
+    signal: AbortSignal.timeout(5_000),
+    redirect: "error",
+  });
+  assert(response.ok, "Independent graph read failed");
+  const { tuples, continuation_token: next } = await response.json();
+  assert(
+    Array.isArray(tuples) &&
+      !next &&
+      tuples.every(({ key }) => key.object === object && key.user === user),
+    "Independent graph read escaped its scope or page",
+  );
+  return tuples.map(({ key }) => key.relation).sort();
+}
+
+async function issue(
+  lab,
+  begin,
+  advance,
+  directory,
+  workspace,
+  settings,
+  intent,
+  profile,
+  expected,
+) {
+  const finish = await federationFinish(
+    lab,
+    begin,
+    advance,
+    directory,
+    workspace,
+    settings,
+    intent,
+    profile,
+  );
+  stage = directory.protocol + " SDK " + intent + " code exchange";
+  const completed = await begin.call("advance", finish, expected, settings);
+  if (expected) return;
+  assert(
+    completed.kind === "completed" && completed.session?.handle,
+    "Federated login did not issue a session",
+  );
+  return completed.session;
+}
+
+async function rejectFallbacks(lab, worker, policies, north, saml, unmapped) {
+  stage = "mandatory SSO fallback refusal";
+  const initial = await recordCount(lab);
+  const invitePolicy = {
+    ...policy(saml, { kind: "invitation-only", roles: [viewer] }),
+    methods: ["password", "sso"],
+    allowRecovery: true,
+  };
+  const invitationRef = "pending-invitation";
+  const invite = {
+    invitationId: invitationRef,
+    workspaceId: north,
+    recipient: { issuer: lab.stack.issuer, subject: unmapped.subject },
+    expiresAt: Date.now() + 60_000,
+    roles: [viewer],
+  };
+  const settings = {
+    policies: { ...policies, [north]: invitePolicy },
+    invitationRef,
+    invitation: invite,
+    sponsor: lab.users.operator.id,
+    expectedRecipient: unmapped.subject,
+  };
+  for (const profile of clients) {
+    for (const extra of [
+      { intent: "sign-in", method: "password" },
+      { intent: "enroll", method: "password", invitationRef },
+      { intent: "recover", method: "password" },
+      { intent: "enroll", method: "register", invitationRef },
+    ]) {
+      const { input } = attempt(lab, profile, { workspaceId: north, ...extra });
+      if (extra.intent === "recover") delete input.codeChallenge;
+      await worker.call("begin", { input }, "forbidden", settings);
+    }
+  }
+  assert.equal(await recordCount(lab), initial, "A refused SSO fallback created a session");
+  assert.deepEqual(
+    await directRelations(lab, north, unmapped.subject),
+    [],
+    "A refused invitation added graph access",
+  );
+}
+
+async function revocationReceipt(lab, key, sessionId) {
+  const { rows } = await lab.sql.query(
+    "SELECT EXISTS(SELECT 1 FROM heimdall_bindings.receipts WHERE operation_id = $1 AND target_type = 'family' AND target_id = $2) AS saved",
+    [key, sessionId],
+  );
+  return rows[0].saved;
+}
+
+async function isolateRevocationStore(lab, worker, credential, settings) {
+  const role = new URL(lab.db.writerURL).username;
+  assert(/^[a-z][a-z0-9_]+$/.test(role), "Unexpected disposable writer name");
+  const grant = "EXECUTE ON FUNCTION heimdall_bindings.apply(jsonb)";
+  await lab.sql.query(`REVOKE ${grant} FROM "${role}"`);
+  try {
+    await worker.call("authenticate", { credential, actor: "outage" }, "unavailable", settings);
+    await worker.call("refresh", { credential }, "unavailable", settings);
+  } finally {
+    await lab.sql.query(`GRANT ${grant} TO "${role}"`);
+  }
+}
+
+export async function managedEnterpriseLane(lab, pair, { directories }) {
+  currentPair = pair.join("-");
+  stage = "provision mapped SAML identity";
+  const email = "same-pair-" + randomUUID() + "@example.invalid";
+  const saml = await directories.saml.provision({ email });
+  stage = "provision mapped OIDC identity";
+  const oidc = await directories.oidc.provision({ email });
+  stage = "provision unmapped identity";
+  const unmapped = await directories.saml.provision({
+    email: "unmapped-" + randomUUID() + "@example.invalid",
+    mapped: false,
+  });
+  stage = "observe SCIM activation";
+  assert(
+    saml.email === oidc.email && saml.subject !== oidc.subject,
+    "Independent directories shared an identity",
+  );
+  const initialActivation = await activationEvent(saml, "user.human.added");
+  stage = "open workers";
+  return openPair(
+    lab,
+    pair,
+    async (a, b) => {
+      stage = "operator sign-in";
+      const operator = await login(lab, a, b);
+      const operatorSubject = lab.users.operator.id;
+      await authenticate(a, operator.credential, "operator", operatorSubject);
+      stage = "workspace creation";
+      const north = await createWorkspace(b, "North SAML");
+      const south = await createWorkspace(b, "South OIDC");
+      for (const [workspace, target] of [
+        [north, oidc.subject],
+        [south, saml.subject],
+        [south, oidc.subject],
+      ]) {
+        stage = b.language + " control membership";
+        await authenticate(b, operator.credential, "operator", operatorSubject);
+        let status;
+        try {
+          status = await b.call("add", {
+            actor: "operator",
+            workspace,
+            target,
+            roles: [viewer],
+            key: randomUUID(),
+          });
+        } catch (error) {
+          const decisions = (await auditEvents(lab, lab.users.operator.id, workspace))
+            .filter((event) => event.action === "membership.add_member")
+            .map((event) => event.outcome);
+          if (
+            decisions.length &&
+            decisions.every((value) =>
+              ["requested", "allow", "deny", "unavailable"].includes(value),
+            )
+          )
+            stage += " (audit " + decisions.join("/") + ")";
+          const operations = await memberOperations(lab, workspace, target);
+          if (
+            operations.length &&
+            operations.every(({ state }) =>
+              ["pending", "dispatching", "confirmed", "completed", "uncertain"].includes(state),
+            )
+          )
+            stage += " (journal " + operations.map(({ state }) => state).join("/") + ")";
+          throw error;
+        }
+        assert(status.status === "confirmed", "Control membership did not complete");
+      }
+      const expectedRoles = ["member", lab.graph.expected.roles.viewer.assignment].sort();
+      assert.deepEqual(await directRelations(lab, south, saml.subject), expectedRoles);
+      assert.deepEqual(await directRelations(lab, north, oidc.subject), expectedRoles);
+      assert.deepEqual(await directRelations(lab, north, saml.subject), []);
+
+      const policies = {
+        [north]: policy(saml, {
+          kind: "scim-only",
+          organizationId: saml.organizationId,
+          ruleId: "north-reader",
+          roles: [viewer],
+        }),
+        [south]: policy(oidc),
+      };
+      const northSettings = {
+        policies,
+        sponsor: lab.users.operator.id,
+        expectedRecipient: saml.subject,
+        directory: await observeDirectory(saml, saml.subject, initialActivation),
+      };
+      assert(
+        northSettings.directory.state === "active" && northSettings.directory.activationId,
+        "Admission did not observe the authorized SCIM activation",
+      );
+
+      const outside = await recordCount(lab);
+      await issue(
+        lab,
+        a,
+        b,
+        unmapped,
+        north,
+        {
+          ...northSettings,
+          directory: await observeDirectory(unmapped, unmapped.subject),
+          expectedRecipient: unmapped.subject,
+        },
+        "enroll",
+        "browser",
+        "forbidden",
+      );
+      assert.equal(await recordCount(lab), outside, "Unmapped user received a session");
+      assert.deepEqual(await directRelations(lab, north, unmapped.subject), []);
+      assert.deepEqual(await memberOperations(lab, north, unmapped.subject), []);
+      const denied = await auditEvents(lab, unmapped.subject, north);
+      assert(
+        denied.some((event) => event.action === "enrollment.scim_only" && event.outcome === "deny"),
+        "No durable refusal receipt for the unmapped user",
+      );
+      await rejectFallbacks(lab, b, policies, north, saml, unmapped);
+
+      const northCredential = await issue(
+        lab,
+        a,
+        b,
+        saml,
+        north,
+        northSettings,
+        "enroll",
+        "browser",
+      );
+      const northSession = { actor: "north", credential: northCredential, subject: saml.subject };
+      await can(b, northSession, north, true, northSettings);
+      assert.deepEqual(await directRelations(lab, north, saml.subject), expectedRoles);
+      const completedGrant = [{ state: "completed", dispatches: 1, roles: [viewer] }];
+      assert.deepEqual(
+        await memberOperations(lab, north, saml.subject),
+        completedGrant,
+        "Admission did not confirm one scoped membership operation",
+      );
+      const admitted = await auditEvents(lab, saml.subject, north);
+      assert(
+        admitted.some(
+          (event) => event.action === "enrollment.scim_only" && event.outcome === "allow",
+        ),
+        "No durable SCIM enrollment receipt",
+      );
+      assert(
+        admitted.some((event) => event.action === permission && event.outcome === "allow"),
+        "No durable workspace authorization receipt",
+      );
+
+      stage = "source evidence refused at target despite a membership grant";
+      await can(b, northSession, south, false, northSettings, "unauthenticated");
+      const southCredential = await issue(
+        lab,
+        b,
+        a,
+        oidc,
+        south,
+        { policies },
+        "sign-in",
+        "browser",
+      );
+      const southSession = { actor: "south", credential: southCredential, subject: oidc.subject };
+      await can(a, southSession, south, true, { policies });
+      await can(a, southSession, north, false, northSettings, "unauthenticated");
+
+      stage = "directory read outage";
+      await can(
+        b,
+        northSession,
+        north,
+        false,
+        { ...northSettings, directoryDown: true },
+        "unavailable",
+      );
+      await can(b, southSession, south, true, { policies });
+
+      for (const profile of clients) {
+        const credential = await issue(lab, a, b, saml, north, northSettings, "sign-in", profile);
+        await can(
+          b,
+          { actor: "scoped", credential, subject: saml.subject },
+          north,
+          true,
+          northSettings,
+        );
+        stage = profile + " SSO session revocation";
+        await authenticate(a, operator.credential, "operator", operatorSubject);
+        const key = randomUUID();
+        try {
+          await a.call("revoke", { actor: "operator", target: credential.sessionId, key });
+        } catch (error) {
+          const decisions = (await auditEvents(lab, lab.users.operator.id, null))
+            .filter((event) => event.action === "sessions.revoke")
+            .slice(-2)
+            .map((event) => event.outcome);
+          if (
+            decisions.every((value) =>
+              ["requested", "allow", "deny", "unavailable"].includes(value),
+            )
+          )
+            stage += " (audit " + decisions.join("/") + ")";
+          stage += (await revocationReceipt(lab, key, credential.sessionId))
+            ? " (receipt saved)"
+            : " (receipt missing)";
+          throw error;
+        }
+        // The first peer requests begin after the committed revoke response. There is no delay.
+        await b.call(
+          "authenticate",
+          { credential, actor: "revoked" },
+          "unauthenticated",
+          northSettings,
+        );
+        await b.call("refresh", { credential }, "unauthenticated", northSettings);
+        assert(
+          await revocationReceipt(lab, key, credential.sessionId),
+          "Session revocation receipt was not durable",
+        );
+        await can(b, southSession, south, true, { policies });
+      }
+
+      stage = "revocation storage outage";
+      await isolateRevocationStore(lab, b, northCredential, northSettings);
+      await can(b, northSession, north, true, northSettings);
+
+      stage = "SCIM deactivation and reactivation";
+      await saml.scim.disable(saml.subject);
+      await saml.scim.observe(saml.subject, (identity) => identity.active === false);
+      await saml.scim.activate(saml.subject);
+      await saml.scim.observe(saml.subject, (identity) => identity.active === true);
+      const oldActivation = await activationEvent(saml, "user.reactivated");
+      const deletionCredential = await issue(
+        lab,
+        b,
+        a,
+        saml,
+        north,
+        northSettings,
+        "sign-in",
+        "browser",
+      );
+      const pending = await federationFinish(lab, a, b, saml, north, northSettings, "enroll");
+      stage = "SCIM historical activation replay after disable";
+      await saml.scim.disable(saml.subject);
+      await saml.scim.observe(saml.subject, (identity) => identity.active === false);
+      const replay = (await saml.scim.events(saml.subject)).find(
+        (event) => event.sequence === oldActivation.sequence,
+      );
+      assert.deepEqual(replay, oldActivation);
+      const revokedSettings = {
+        ...northSettings,
+        directory: await observeDirectory(saml, saml.subject, replay),
+      };
+      assert(
+        revokedSettings.directory.state === "inactive",
+        "Historical activation did not match current provider state",
+      );
+      const unchanged = await recordCount(lab);
+      // The pinned issuer refuses the interrupted authorization-code exchange upstream.
+      await a.call("advance", pending, "unavailable", revokedSettings);
+      assert.equal(await recordCount(lab), unchanged, "A replayed activation issued a family");
+      assert.deepEqual(
+        await memberOperations(lab, north, saml.subject),
+        completedGrant,
+        "A replayed activation dispatched another membership operation",
+      );
+      await a.call(
+        "authenticate",
+        { actor: "disabled-north", credential: northCredential },
+        "unauthenticated",
+        revokedSettings,
+      );
+      await a.call("refresh", { credential: northCredential }, "unavailable", revokedSettings);
+      await can(b, southSession, south, true, { policies });
+
+      stage = "SCIM removal and surviving sibling";
+      await saml.scim.remove(saml.subject);
+      await waitFor(
+        async () => (await saml.scim.status(saml.subject)) === 404,
+        "SCIM removal",
+        15_000,
+      );
+      const removed = await observeDirectory(saml, saml.subject, replay);
+      assert(removed.state === "missing");
+      await b.call(
+        "authenticate",
+        { actor: "removed-north", credential: deletionCredential },
+        "unauthenticated",
+        {
+          ...northSettings,
+          directory: removed,
+        },
+      );
+      await b.call("refresh", { credential: deletionCredential }, "unavailable", {
+        ...northSettings,
+        directory: removed,
+      });
+      await can(a, southSession, south, true, { policies });
+      assert.deepEqual(
+        await directRelations(lab, north, saml.subject),
+        expectedRoles,
+        "Identity refusal control requires the stale member tuple to remain",
+      );
+      assert.deepEqual(
+        await directRelations(lab, south, oidc.subject),
+        expectedRoles,
+        "Unrelated directory grant changed",
+      );
+      return {
+        pair: pair.join("-"),
+        saml: "verified",
+        oidc: "verified",
+        scimAdmission: true,
+        unmappedDenied: true,
+        strictFallbacksDenied: true,
+        scopedRevocation: clients,
+        scimLifecycle: "disabled-removed",
+      };
+    },
+    { ...lab.options, federationCallbackUri },
+  );
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2);
+  const processMode = args.includes("--process");
+  const selections = args.filter((arg) => arg !== "--process");
+  const pair = /^--pair=(ts|go)-(ts|go)$/.exec(selections[0] ?? "");
+  assert(
+    new Set(args).size === args.length &&
+      (selections.length === 0 || (selections.length === 1 && pair)),
+    "Usage: node tests/identity/enterprise/managed.mjs [--process] [--pair=ts-go]",
+  );
+
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]);
+  try {
+    const result = await withEnterpriseTLS((tls) =>
+      withIdentityLab(
+        processMode,
+        () => {},
+        async (lab) => {
+          stage = "runtime cutover";
+          await activate(lab);
+          stage = "live directory setup";
+          return withEnterpriseDirectories(
+            lab.stack,
+            {
+              keycloakHome: process.env.HEIMDALL_TEST_KEYCLOAK_HOME,
+              network: processMode ? "process" : "docker",
+              tls,
+              signal,
+            },
+            async (fixture) => {
+              const result = [];
+              for (const languages of pair ? [pair.slice(1)] : matrix) {
+                result.push(await managedEnterpriseLane(lab, languages, fixture));
+              }
+              return result;
+            },
+          );
+        },
+        { enterpriseDirectory: true, enterpriseCertificate: tls.ca, signal },
+      ),
+    );
+    console.log(JSON.stringify(result));
+  } catch (error) {
+    console.error("Managed enterprise probe failed during " + managedProbeDiagnostic(error));
+    process.exitCode = 1;
+  } finally {
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+  }
+}

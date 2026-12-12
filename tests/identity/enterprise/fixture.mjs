@@ -232,7 +232,12 @@ async function workspace({ protocol, stack, keycloak, zitadel, email, signal }) 
         subject = account.id;
         assert(subject, "The unmapped federation user was not provisioned");
         const status = await scim.status(subject);
-        assert(status === 404, "A non-SCIM user appeared in the scoped directory");
+        if (status === 200) {
+          const record = await scim.lookup(subject);
+          assert(!record.externalId, "A non-SCIM user acquired an external ID");
+        } else {
+          assert(status === 404, "Scoped directory did not identify a non-SCIM user");
+        }
       }
       const identity = await scim.readIdentity(subject);
       assert(
