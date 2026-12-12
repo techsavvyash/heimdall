@@ -90,7 +90,8 @@ nav a:hover,
     url("@hero") right top / 100% auto no-repeat,
     #0a0922;
   padding: clamp(52px, 5.2vw, 104px) 0 clamp(68px, 7vw, 135px);
-  min-height: 50vw;
+  /* Both hero images are 1672 × 941. Keep the whole frame visible on desktop. */
+  min-height: min(calc(100vw * 941 / 1672), 1081px);
 }
 .preview {
   width: fit-content;
@@ -289,14 +290,15 @@ small {
   color: #b9b5ce;
   line-height: 1.65;
 }
-@media (min-width: 1750px) {
+@media (min-width: 1920px) {
   .hero {
-    background-size:
-      auto,
-      auto,
-      1750px auto;
-    background-position: center;
-    min-height: 875px;
+    /* Feather the artwork into the page beyond the maximum illustration width. */
+    background:
+      linear-gradient(0deg, #090819, transparent 14%),
+      linear-gradient(90deg, #090819 calc(50% - 960px), transparent calc(50% - 100px)),
+      linear-gradient(270deg, #090819 calc(50% - 960px), transparent calc(50% - 890px)),
+      url("@hero") center top / 1920px auto no-repeat,
+      #090819;
   }
 }
 @media (max-width: 1220px) {
