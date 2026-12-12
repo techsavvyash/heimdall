@@ -22,7 +22,7 @@ node tests/identity/performance.mjs > "$work/performance.json"
 
 The isolated registry fetches the pinned production dependency tarballs and verifies their lockfile integrity. npm receives a fresh home and a loopback registry. The Go consumer resolves the exact candidate ZIP at its proposed version in an empty module cache. The upgrade rehearsal verifies the previous release checksum and Git tag, runs its actual readers, drains their database login, activates the new protocols and verifies both reader generations. Restoration uses a fresh database with the committed cutoff and current audit records. ZITADEL and OpenFGA remain unchanged throughout the restore.
 
-The performance run uses a fixed dataset and concurrency one. Its cold samples include the first request in each initialized process. Warm samples use an existing process after warmup. Interpret the numbers as measurements of that runner, including worker communication. The counts cover OpenFGA requests and committed audit and delivery records. They exclude issuer HTTP totals and general database query counts.
+The performance run uses a fixed dataset and concurrency one. Its cold samples include the first request in each initialized process. Warm samples use an existing process after warmup. Interpret the numbers as measurements of that runner, including worker communication. The 40 independent checks authenticate on each request. A 40-item snapshot authenticates once and splits work at the configured limit of seven. Compare latency per iteration and throughput per authenticated request or returned item. The counts cover OpenFGA requests and committed audit and delivery records. They exclude issuer HTTP totals and general database query counts.
 
 ## Qualify a single revision
 

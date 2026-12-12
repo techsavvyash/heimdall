@@ -20,27 +20,32 @@ function fixture() {
     "deepest-delegated-check",
   ])
     for (const sdk of ["typescript-promise", "typescript-effect", "go"])
-      for (const temperature of ["cold", "warm"])
+      for (const temperature of ["cold", "warm"]) {
+        const count = temperature === "cold" ? 6 : 20;
+        const requests = (workload === "forty-individual-checks" ? 40 : 1) * count;
         results.push({
           workload,
           sdk,
           temperature,
-          samples: 2,
-          succeeded: 2,
+          samples: count,
+          succeeded: count,
+          successfulAuthenticatedRequests: requests,
           errors: {},
           warmupErrors: {},
           receiptsMatched: true,
-          requestsPerSecond: 1,
+          authenticatedRequestsPerSecond: 1,
+          iterationsPerSecond: 1,
           resultsPerSecond: 1,
           successfulLatencyMs: { p50: 10, p95: 20, p99: 21 },
           dependencies: {
-            openfga: { requests: 2 },
-            postgresAudit: { requests: 2, completions: 2, queuedSiemDeliveries: 4 },
+            openfga: { requests, routes: { "batch-check": 6 * count } },
+            postgresAudit: { requests, completions: requests, queuedSiemDeliveries: requests * 2 },
           },
         });
+      }
   return {
     performanceBaseline: {
-      settings: { concurrency: 1, coldSamples: 2, warmSamples: 2 },
+      settings: { concurrency: 1, coldSamples: 6, warmSamples: 20, warmupSamples: 3 },
       services: { postgres: "db@pg", openfga: "graph@fga", zitadel: "issuer@id" },
       fixture: {
         permissions: 40,
@@ -59,6 +64,15 @@ test("metrics require the complete cold and warm matrix with matching durable au
   assert.equal(checkMetrics(full, candidate).candidateDigest, fingerprint(candidate));
   for (const change of [
     (rows) => rows.pop(),
+    (rows) => {
+      rows.find((s) => s.workload === "forty-individual-checks").successfulAuthenticatedRequests =
+        6;
+    },
+    (rows) => {
+      rows.find((s) => s.workload === "batch-forty-actions").dependencies.openfga.routes[
+        "batch-check"
+      ] += 1;
+    },
     (rows) => rows.push(rows[0]),
     (rows) => {
       rows[0].successfulLatencyMs.p99 = 0;

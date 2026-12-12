@@ -105,6 +105,7 @@ function collect(lab, workload) {
   const graph = { requests: 0, routes: {}, batchSizes: {} };
   const timings = [];
   let elapsed = 0;
+  let authenticatedRequests = 0;
   let outputs = 0;
   let decisions = 0;
   function tally(error, counts) {
@@ -141,6 +142,7 @@ function collect(lab, workload) {
       }
       assert(!trace.some((path) => path.endsWith("/write")), "Protected read changed graph state");
       timings.push(duration);
+      authenticatedRequests += result.requests;
       outputs += result.results;
       decisions += result.decisions;
     } catch (error) {
@@ -178,13 +180,15 @@ function collect(lab, workload) {
       return {
         samples: planned,
         succeeded: timings.length,
+        successfulAuthenticatedRequests: authenticatedRequests,
         errors,
         warmupErrors,
         errorLocations,
         receiptsMatched,
         elapsedMs: round(elapsed),
         successfulLatencyMs: percentiles(timings),
-        requestsPerSecond: seconds ? round(timings.length / seconds) : 0,
+        iterationsPerSecond: seconds ? round(timings.length / seconds) : 0,
+        authenticatedRequestsPerSecond: seconds ? round(authenticatedRequests / seconds) : 0,
         resultsPerSecond: seconds ? round(outputs / seconds) : 0,
         dependencies: { openfga: graph, postgresAudit: persisted },
       };
@@ -221,6 +225,7 @@ async function measure(ctx, options, workload, lane, temperature, run) {
   const report = series.report(count, before, await auditCounts(lab, workspace));
   const {
     succeeded,
+    successfulAuthenticatedRequests,
     samples,
     receiptsMatched,
     errors,
@@ -236,6 +241,7 @@ async function measure(ctx, options, workload, lane, temperature, run) {
         temperature,
         passed: succeeded,
         expected: samples,
+        successfulAuthenticatedRequests,
         receiptsMatched,
         errors,
         warmupErrors,
@@ -314,12 +320,15 @@ try {
           ["openfga", "postgres", "zitadel"].map((service) => [service, pins[service].image]),
         ),
         sampling: {
-          cold: "First measured request in a freshly initialized worker",
-          warm: "Repeated requests in one worker after untimed warmup",
+          cold: "First measured iteration in a freshly initialized worker",
+          warm: "Repeated iterations in one worker after untimed warmup",
+          grouping:
+            "An iteration groups 40 independently authenticated requests for forty-individual-checks. Other iterations authenticate once, including a whole directory traversal.",
           timing:
             "Authentication, SDK operations, worker IPC and result checks. Excludes setup, audit inspection and worker startup",
-          latency: "Nearest-rank percentiles of successful requests",
-          throughput: "Successful requests or returned items divided by total measured time",
+          latency: "Nearest-rank percentiles of successful iterations",
+          throughput:
+            "Completed iterations, authenticated requests in those iterations or returned items divided by total measured time",
         },
         ...baseline,
       },

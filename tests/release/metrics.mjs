@@ -21,7 +21,12 @@ export function checkMetrics({ performanceBaseline: metrics }, candidate) {
       for (const mode of ["cold", "warm"]) wanted.add([name, sdk, mode].join("/"));
   for (const service of ["openfga", "postgres", "zitadel"])
     assert.equal(metrics.services[service].split("@")[1], candidate.services[service]);
-  assert.equal(metrics.settings.concurrency, 1);
+  assert.deepEqual(metrics.settings, {
+    concurrency: 1,
+    coldSamples: 6,
+    warmSamples: 20,
+    warmupSamples: 3,
+  });
   assert.equal(metrics.fixture.permissions, 40);
   assert.equal(metrics.fixture.permissionBatchLimit, 7);
   assert.equal(metrics.fixture.delegationDepth, 3);
@@ -33,18 +38,28 @@ export function checkMetrics({ performanceBaseline: metrics }, candidate) {
     const count = metrics.settings[series.temperature + "Samples"];
     assert(Number.isSafeInteger(count) && count > 0 && series.samples === count);
     assert.equal(series.succeeded, count);
+    const independent = series.workload === "forty-individual-checks";
+    assert.equal(series.successfulAuthenticatedRequests, count * (independent ? 40 : 1));
     assert.deepEqual(series.errors, {});
     assert.deepEqual(series.warmupErrors, {});
     assert.equal(series.receiptsMatched, true);
     const { p50, p95, p99 } = series.successfulLatencyMs;
     assert(
-      [p50, p95, p99, series.requestsPerSecond, series.resultsPerSecond].every(
-        (n) => Number.isFinite(n) && n > 0,
-      ),
+      [
+        p50,
+        p95,
+        p99,
+        series.iterationsPerSecond,
+        series.authenticatedRequestsPerSecond,
+        series.resultsPerSecond,
+      ].every((n) => Number.isFinite(n) && n > 0),
     );
     assert(p50 <= p95 && p95 <= p99);
     const { openfga, postgresAudit } = series.dependencies;
     assert(openfga.requests >= count);
+    if (independent) assert.equal(openfga.requests, 40 * count);
+    if (series.workload === "batch-forty-actions")
+      assert.equal(openfga.routes["batch-check"], 6 * count);
     assert(postgresAudit.requests >= count);
     assert.equal(postgresAudit.completions, postgresAudit.requests);
     assert.equal(postgresAudit.queuedSiemDeliveries, 2 * postgresAudit.requests);
