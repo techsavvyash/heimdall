@@ -289,8 +289,8 @@ async function start(command, stateDir, signal) {
     // Run the actual server binary so the foreground process can stop its listener.
     await run(
       "go",
-      ["build", "-trimpath", "-o", executable, "./cmd/documents"],
-      supportive,
+      ["build", "-mod=readonly", "-trimpath", "-o", executable, "./cmd/documents"],
+      goDirectory,
       signal,
     );
     if (!signal.aborted) await run(executable, [path], goDirectory, signal);

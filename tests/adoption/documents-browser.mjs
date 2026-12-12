@@ -7,19 +7,47 @@ import { chromium } from "playwright";
 import { demoOrigin as origin } from "../../examples/ledger/documents/client.mjs";
 import { setReader } from "../../examples/ledger/documents/seed-workspace.mjs";
 
-// Only a known readiness marker is read. Never log a child process's raw
-// stdout, stderr, provider response, page bodies, or browser state.
-async function serve({ path }, sdk, temp, run) {
-  const [bin, ...args] =
+function serve({ path }, sdk, temp, run) {
+  const command =
     sdk === "go"
       ? [join(temp, "documents"), path]
       : [process.execPath, "examples/ledger/documents/server.mjs", path];
+  return foreground(command, 0, run);
+}
+
+// Verify the developer commands themselves. A direct binary test alone
+// misses mistakes in working directories, arguments or signal handling.
+export async function verifyLaunchers(mark) {
+  for (const sdk of ["ts", "go"]) {
+    mark(sdk + " foreground command");
+    await foreground(
+      [process.execPath, "examples/ledger/documents/launcher.mjs", sdk],
+      143,
+      async () => {
+        const res = await fetch(origin + "/documents", {
+          signal: AbortSignal.timeout(7000),
+          redirect: "manual",
+        });
+        await res.body?.cancel();
+        assert.equal(res.status, 401);
+      },
+    );
+    await assert.rejects(
+      fetch(origin + "/documents", { signal: AbortSignal.timeout(3000) }),
+      (error) => error.cause?.code === "ECONNREFUSED",
+    );
+  }
+}
+
+// Only a known readiness marker is read. Never log a child process's raw
+// stdout, stderr, provider response, page bodies, or browser state.
+async function foreground([bin, ...args], expectedExit, run) {
   const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
   const exit = once(child, "exit");
   let timer;
   try {
     await new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error("Startup timeout")), 30000);
+      timer = setTimeout(() => reject(new Error("Startup timeout")), 60000);
       const read = (chunk) => {
         if (chunk.toString().includes("Documents is ready at " + origin)) resolve();
       };
@@ -35,7 +63,7 @@ async function serve({ path }, sdk, temp, run) {
     const force = setTimeout(() => child.kill("SIGKILL"), 12000);
     try {
       const [code] = await exit;
-      assert.equal(code, 0);
+      assert.equal(code, expectedExit);
     } finally {
       clearTimeout(force);
     }
