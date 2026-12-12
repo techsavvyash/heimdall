@@ -102,13 +102,14 @@ function identityEvidence(output) {
   const line = output.endsWith("\n") ? output.slice(0, -1) : output;
   if (line.includes("\n") || line.includes("\r")) return;
   try {
-    const checks = JSON.parse(line)?.identityProof?.checks;
-    if (!Number.isSafeInteger(checks) || checks < 1000) return;
+    const { checks, observations } = JSON.parse(line).identityProof;
+    if (!Number.isSafeInteger(checks) || checks < 1000 || observations !== 228) return;
     const expected = JSON.stringify({
       identityProof: {
         pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
         profiles: ["browser", "native", "cli"],
         checks,
+        observations,
       },
     });
     if (line === expected) return expected;
@@ -121,11 +122,11 @@ function authorityEvidence(output) {
   const line = output.endsWith("\n") ? output.slice(0, -1) : output;
   if (line.includes("\n") || line.includes("\r")) return;
   try {
-    const { checks, decisions, events } = JSON.parse(line).authorityProof;
+    const { checks, decisions, events, observations } = JSON.parse(line).authorityProof;
     if (![checks, decisions, events].every(Number.isSafeInteger)) return;
-    if (checks < 1500 || decisions < 500 || events < decisions * 2) return;
+    if (checks < 1500 || decisions < 500 || events < decisions * 2 || observations !== 168) return;
     const expected = JSON.stringify({
-      authorityProof: { pairs: ["ts-ts", "ts-go", "go-ts", "go-go"], checks, decisions, events },
+      authorityProof: { pairs: ["ts-ts", "ts-go", "go-ts", "go-go"], checks, decisions, events, observations },
     });
     if (line === expected) return expected;
   } catch {

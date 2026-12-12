@@ -92,8 +92,8 @@ async function upstreamCutoff(lab, a, b) {
 }
 
 const processMode = process.argv[2] === "--process";
-const evidencePath = !processMode && process.env.HEIMDALL_HUMAN_EVIDENCE;
-const observations = evidencePath ? evidence() : undefined;
+const evidencePath = processMode ? undefined : process.env.HEIMDALL_HUMAN_EVIDENCE;
+const observations = processMode || evidencePath ? evidence() : undefined;
 const identityProof = { pairs: [], profiles: clients, checks: 0 };
 let stage = "setup";
 const report = (mark) => {

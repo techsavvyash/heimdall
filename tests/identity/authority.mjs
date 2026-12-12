@@ -178,8 +178,8 @@ async function audit({ sql, users, options, raw }, secrets) {
 }
 
 const processMode = process.argv[2] === "--process";
-const evidencePath = !processMode && process.env.HEIMDALL_AUTHORITY_EVIDENCE;
-const results = evidencePath && evidence();
+const evidencePath = processMode ? undefined : process.env.HEIMDALL_AUTHORITY_EVIDENCE;
+const results = processMode || evidencePath ? evidence() : undefined;
 const authorityProof = { pairs: [], checks: 0 };
 let stage = "setup";
 const report = (mark) => {
@@ -190,7 +190,10 @@ const report = (mark) => {
   }
 };
 try {
-  if (results) {
+  if (evidencePath) {
+    // The release candidate runs the exact clock assertion with Go and Vitest
+    // locally or in CI. The private image runs the live dispatch/refusal checks
+    // against the persisted deadline using its installed SDK workers.
     report("exact-deadline contract");
     exerciseDeadlineContract();
   }

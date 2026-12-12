@@ -89,6 +89,7 @@ test("qualification runs all private probes in order and stops on failure", asyn
       pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
       profiles: ["browser", "native", "cli"],
       checks: 1000,
+      observations: 228,
     },
   });
   const printProof = `console.log(${JSON.stringify(proof)});`;
@@ -100,6 +101,7 @@ test("qualification runs all private probes in order and stops on failure", asyn
       checks: 1500,
       decisions: 500,
       events: 2400,
+      observations: 168,
     },
   });
   const printAuthority = `console.log(${JSON.stringify(authorityProof)});`;
@@ -235,6 +237,18 @@ test("qualification runs all private probes in order and stops on failure", asyn
     ["incomplete", printAuthority.replace("1500", "1499"), rejected],
     ["unpaired decisions", printAuthority.replace("2400", "999"), rejected],
     [
+      "missing live count",
+      `console.log(${JSON.stringify(authorityProof.replace(',"observations":168', ""))});`,
+      rejected,
+    ],
+    ["missing live case", printAuthority.replace("168", "167"), rejected],
+    ["extra live case", printAuthority.replace("168", "169"), rejected],
+    [
+      "private observations",
+      `console.log(${JSON.stringify(authorityProof.replace('"observations":168', '"observations":168,"records":["private diagnostic"]'))});`,
+      rejected,
+    ],
+    [
       "wrong stage",
       'console.error("Authority qualification failed at tasks private diagnostic");process.exitCode=1;',
       rejected,
@@ -242,8 +256,8 @@ test("qualification runs all private probes in order and stops on failure", asyn
     [
       "failed",
       printAuthority +
-        'console.error("Authority qualification failed at lineage");process.exitCode=1;',
-      "Authority qualification failed at lineage",
+        'console.error("Authority qualification failed at incompatible profile activation");process.exitCode=1;',
+      "Authority qualification failed at incompatible profile activation",
     ],
   ])
     await t.test("authority " + name, async () => {
@@ -307,6 +321,13 @@ test("qualification runs all private probes in order and stops on failure", asyn
       genericFailure,
     ],
     [
+      "missing live count",
+      `console.log(${JSON.stringify(proof.replace(',"observations":228', ""))});`,
+      genericFailure,
+    ],
+    ["missing live case", printProof.replace("228", "227"), genericFailure],
+    ["extra live case", printProof.replace("228", "229"), genericFailure],
+    [
       "extra proof fields",
       `console.log(${JSON.stringify(proof.replace('"checks":1000', '"checks":1000,"details":"private diagnostic"'))});`,
       genericFailure,
@@ -314,8 +335,8 @@ test("qualification runs all private probes in order and stops on failure", asyn
     [
       "failed proof",
       printProof +
-        'console.error("Identity qualification failed at cutover"); process.exitCode = 1;',
-      "Identity qualification failed at cutover",
+        'console.error("Identity qualification failed at immediate revocation in-flight browser work"); process.exitCode = 1;',
+      "Identity qualification failed at immediate revocation in-flight browser work",
     ],
     [
       "unapproved diagnostic",
