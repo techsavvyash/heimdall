@@ -126,7 +126,7 @@ try {
   run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"], consumer);
   writeFileSync(
     join(consumer, "tsconfig.json"),
-    JSON.stringify({ compilerOptions, files: ["consumer.ts"] }),
+    JSON.stringify({ compilerOptions, files: ["consumer.ts", "guide.ts"] }),
   );
   writeFileSync(
     join(consumer, "consumer.ts"),
@@ -158,6 +158,14 @@ void make;
 void Effect.provide(program, Heimdall.layer(config, manifest, options));
 `,
   );
+  const guide = readFileSync(join(root, "docs/content/review/contracts/effect.md"), "utf8");
+  const examples = Array.from(guide.matchAll(/^```ts\n([\s\S]+?)^```$/gm));
+  assert.equal(
+    examples.length,
+    1,
+    "Expected the scoped Effect guide to contain one TypeScript example",
+  );
+  writeFileSync(join(consumer, "guide.ts"), examples[0][1]);
   run(tsc, ["-p", join(consumer, "tsconfig.json")], consumer);
   const fixture = (name) =>
     JSON.parse(readFileSync(join(root, "contracts", "fixtures", name), "utf8"));

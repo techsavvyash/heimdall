@@ -22,7 +22,7 @@ Preserve optional feature gates, separately authorized operator imports, managed
 
 ## v0.6.0 additions
 
-Names are relative to the specified receiver. The TypeScript SDK uses Effect for runtime composition. Expose lazy operations with typed domain failures and structured cancellation through a dedicated entry point. Keep the compatible Promise interface and translate failures at that boundary. A defect must never become a policy denial. Interruption after dispatch must preserve the journal and unknown-outcome semantics.
+Names are relative to the specified receiver. The TypeScript SDK uses [[review/contracts/effect|Effect for runtime composition]]. Expose lazy operations with typed domain failures and structured cancellation through a dedicated entry point. Keep the compatible Promise interface and translate failures at that boundary. A defect must never become a policy denial. Interruption after dispatch must preserve the journal and unknown-outcome semantics.
 
 The Promise interface accepts an AbortSignal. Go takes context.Context first and returns an error alongside values. Domain failures must have the same observable category in both languages.
 
