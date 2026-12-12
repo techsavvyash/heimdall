@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -46,6 +47,8 @@ type controls struct {
 	InvitationRef, Sponsor, ExpectedRecipient string
 	Invitation                                *h.VerifiedInvitation
 	Directory                                 h.DirectoryObservation
+	RefreshGate, WriteGate                    string
+	refreshIssuer                             string
 }
 type request struct {
 	Execution                                                h.ExecutionCredential
@@ -273,6 +276,9 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 		w.actors[q.Actor] = p
 		return record{"issuer": p.Identity().Issuer, "subject": p.Identity().Subject, "kind": p.Kind(), "clientId": p.ClientID()}, nil
 	case "refresh":
+		if c := settings(ctx); c.RefreshGate != "" {
+			c.refreshIssuer = w.issuer
+		}
 		return w.app.Sessions().Refresh(ctx, q.Credential)
 	case "list":
 		return w.app.Sessions().List(ctx, actor, q.Target, h.SessionPageQuery{Limit: q.Page.Limit, Cursor: q.Page.Cursor})
@@ -360,6 +366,7 @@ func (w *worker) directory(ctx context.Context, q request, actor *h.Principal) (
 }
 
 func main() {
+	http.DefaultTransport = refreshGateTransport{base: http.DefaultTransport}
 	db, err := sql.Open("postgres", os.Getenv("HEIMDALL_BINDING_DATABASE_URL"))
 	if err != nil {
 		os.Exit(2)

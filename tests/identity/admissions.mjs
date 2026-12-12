@@ -84,7 +84,7 @@ export async function admissions(lab, a, b, record) {
   await refused({ settings: wrong, extra });
   const changed = { ...policy, enrollment: { ...policy.enrollment, roles: ["admin"] } };
   await refused({ settings: { ...settings, changeOnClaim: changed }, extra });
-  const invitationDenial = record && (await journal(invitationLog, ["deny", "allow"]));
+  const invitationDenial = record && (await journal(invitationLog, ["deny", "allow", "deny"]));
   const domain = (name, verifiedUntil = Date.now() + 600000) => ({
     revision: "v1",
     methods: ["password"],

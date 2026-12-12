@@ -32,6 +32,45 @@ let fixedWorkspace;
 let lifecycle;
 let claims = 0;
 let settings;
+const fetchLive = globalThis.fetch;
+async function waitAtGate(target, signal) {
+  const endpoint = new URL(target);
+  if (
+    endpoint.protocol !== "http:" ||
+    endpoint.hostname !== "127.0.0.1" ||
+    !endpoint.port ||
+    endpoint.username ||
+    endpoint.password
+  )
+    throw new HeimdallError("invalid_argument");
+  const result = await fetchLive(endpoint, { method: "POST", redirect: "error", signal });
+  if (result.status !== 204) throw new HeimdallError("unavailable");
+}
+
+async function refreshWithGate(refresh, gate) {
+  globalThis.fetch = async (target, request) => {
+    const response = await fetchLive(target, request);
+    if (
+      String(target) === config.issuer + "/oauth/v2/token" &&
+      request?.body instanceof URLSearchParams &&
+      request.body.get("grant_type") === "refresh_token" &&
+      response.status === 200
+    ) {
+      try {
+        await waitAtGate(gate, request.signal);
+      } catch (error) {
+        await response.body.cancel();
+        throw error;
+      }
+    }
+    return response;
+  };
+  try {
+    return await refresh();
+  } finally {
+    globalThis.fetch = fetchLive;
+  }
+}
 const fail = () => {
   throw new HeimdallError("unavailable");
 };
@@ -151,7 +190,17 @@ async function command(q, call) {
   const actor = principals.get(q.actor);
   if (q.op.startsWith("lifecycle.")) return lifecycle.dispatch(q, app, actor, run, call);
   if (q.op.startsWith("product."))
-    return productRequest(q, pool, config.productId, fixedWorkspace, app, actor, run, call);
+    return productRequest(
+      q,
+      pool,
+      config.productId,
+      fixedWorkspace,
+      app,
+      actor,
+      run,
+      call,
+      settings.writeGate && (() => waitAtGate(settings.writeGate, call.signal)),
+    );
   if (q.op.startsWith("policy."))
     return policyCommand(q, app, actor, run, call, !!service, settings);
   if (q.op.startsWith("agent.") || q.op.startsWith("task."))
@@ -215,8 +264,10 @@ async function command(q, call) {
       principals.set(q.actor, p);
       return { issuer: p.issuer, subject: p.subject, kind: p.kind, clientId: p.clientId };
     }
-    case "refresh":
-      return run(app.sessions.refresh(q.credential, call));
+    case "refresh": {
+      const refresh = () => run(app.sessions.refresh(q.credential, call));
+      return settings.refreshGate ? refreshWithGate(refresh, settings.refreshGate) : refresh();
+    }
     case "list":
       return run(app.sessions.list(actor, q.target, { ...call, ...q.page }));
     case "revoke":
