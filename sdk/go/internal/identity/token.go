@@ -37,6 +37,7 @@ func (t *VerifiedToken) AuthenticatedAt() int64 { return t.authenticatedAt }
 func (t *VerifiedToken) Issuer() string         { return t.issuer }
 func (t *VerifiedToken) Subject() string        { return t.subject }
 func (t *VerifiedToken) ExpiresAt() int64       { return t.expiresAt }
+func (t *VerifiedToken) ClientID() string       { return t.clientID }
 
 type TokenVerifier struct {
 	config                 Config
