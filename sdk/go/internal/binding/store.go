@@ -11,8 +11,17 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
 
+// ProjectionApplier lets an internal store compose binding transitions with its
+// own writes. It receives the validated binding projection, never raw tokens.
+type ProjectionApplier func(context.Context, []byte) ([]byte, error)
+
 type Store struct {
-	db *sql.DB
+	db              *sql.DB
+	applyProjection ProjectionApplier
+}
+
+func WithProjectionApplier(apply ProjectionApplier) *Store {
+	return &Store{applyProjection: apply}
 }
 
 func NewStore(db *sql.DB) (*Store, error) {
@@ -116,6 +125,17 @@ func (s *Store) apply(ctx context.Context, request projection, result response) 
 	if err != nil {
 		return contract.ErrInvalidArgument
 	}
+	if s.applyProjection != nil {
+		encoded, err := s.applyProjection(ctx, payload)
+		if err != nil {
+			return err
+		}
+		refusal, invalid := decodeResponse(encoded, request, result)
+		if invalid != nil {
+			return invalid
+		}
+		return refusal
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return storageError(ctx)
@@ -136,28 +156,9 @@ func (s *Store) apply(ctx context.Context, request projection, result response) 
 	if err = tx.QueryRowContext(ctx, apply, string(payload)).Scan(&encoded); err != nil {
 		return storageError(ctx)
 	}
-	var metadata struct {
-		Code json.RawMessage `json:"code"`
-	}
-	if !bytes.HasPrefix(bytes.TrimSpace(encoded), []byte("{")) || json.Unmarshal(encoded, &metadata) != nil {
-		return contract.ErrUnavailable
-	}
-	var refusal error
-	if metadata.Code != nil {
-		var code contract.Code
-		if json.Unmarshal(metadata.Code, &code) != nil || code == "" {
-			return contract.ErrUnavailable
-		}
-		refusal = sqlRefusal(code, request.OperationID)
-	} else if json.Unmarshal(encoded, result) != nil || !result.valid() {
-		return contract.ErrUnavailable
-	}
-
-	if family, ok := result.(*Family); ok && refusal == nil && family.Kind == HumanFamily {
-		id, err := contract.DecodeIdentity(family.Principal)
-		if err != nil || id.Issuer != request.Issuer || strings.ContainsRune(id.Subject, 0) {
-			return contract.ErrUnavailable
-		}
+	refusal, invalid := decodeResponse(encoded, request, result)
+	if invalid != nil {
+		return invalid
 	}
 	if err := contract.CheckCancellation(ctx); err != nil {
 		return err
@@ -171,6 +172,32 @@ func (s *Store) apply(ctx context.Context, request projection, result response) 
 		return contract.NewError(contract.OutcomeUnknown, request.OperationID)
 	}
 	return refusal
+}
+
+func decodeResponse(encoded []byte, request projection, result response) (refusal, invalid error) {
+	var metadata struct {
+		Code json.RawMessage `json:"code"`
+	}
+	if !bytes.HasPrefix(bytes.TrimSpace(encoded), []byte("{")) || json.Unmarshal(encoded, &metadata) != nil {
+		return nil, contract.ErrUnavailable
+	}
+	if metadata.Code != nil {
+		var code contract.Code
+		if json.Unmarshal(metadata.Code, &code) != nil || code == "" {
+			return nil, contract.ErrUnavailable
+		}
+		refusal = sqlRefusal(code, request.OperationID)
+	} else if json.Unmarshal(encoded, result) != nil || !result.valid() {
+		return nil, contract.ErrUnavailable
+	}
+
+	if family, ok := result.(*Family); ok && refusal == nil && family.Kind == HumanFamily {
+		id, err := contract.DecodeIdentity(family.Principal)
+		if err != nil || id.Issuer != request.Issuer || strings.ContainsRune(id.Subject, 0) {
+			return nil, contract.ErrUnavailable
+		}
+	}
+	return refusal, nil
 }
 
 func (s *Store) applyFamily(ctx context.Context, request projection) (Family, error) {
