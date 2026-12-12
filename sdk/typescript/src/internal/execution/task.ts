@@ -7,6 +7,7 @@ import type { Engine } from "../delegation/engine.js";
 import type { ExecutionEvidence, OperationReceipt, Scope } from "../delegation/types.js";
 import { verifySource, snapshotCredential, type Proof, type ProofSources } from "./proof-source.js";
 import { recordBinding, executionAudit, type AuditOptions } from "./task-audit.js";
+import { checkTaskContext } from "./task-context.js";
 import type { ExecutionCredential, Executions } from "./types.js";
 
 type Ports = ProofSources & AuditOptions & { engine: Engine };
@@ -28,11 +29,13 @@ async function identity(
     async check(workspaceId, authorized, s) {
       if (workspaceId !== scope.workspaceId) forbidden();
       await proof.current(s, authorized);
-      await engine.verifyExecution(scope, evidence, s);
+      const verified = await engine.verifyExecution(scope, evidence, s);
+      checkTaskContext(current, verified, s);
     },
     async allows(target, s) {
       try {
-        await engine.checkExecution(scope, evidence, target, s);
+        const verified = await engine.checkExecution(scope, evidence, target, s);
+        checkTaskContext(current, verified, s);
         return true;
       } catch (error) {
         if (error instanceof HeimdallError && error.code === "forbidden") return false;
