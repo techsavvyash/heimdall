@@ -57,27 +57,34 @@ async function audit({ sql, users, options }) {
 }
 
 async function upstreamCutoff(lab, a, b) {
-  const sessions = async () => {
-    const data = await lab.f.api(
+  // Give this pair a subject whose only session is the sign-in below.
+  // Filtering before pagination avoids interference from other journeys.
+  const name = "cutoff-" + a.language + "-" + b.language;
+  const account = await lab.f.human(name);
+  const profile = await lab.f.api("GET", "/v2/users/" + account.id);
+  const user = { ...account, identifier: profile.user.preferredLoginName };
+  assert(user.identifier);
+  lab.users[name] = user;
+  const { credential } = await login(lab, a, b, { actor: "remote", user });
+
+  let session;
+  for (let i = 0; i < 50; i++) {
+    const { sessions = [] } = await lab.f.api(
       "POST",
       "/v2/sessions/search",
-      { query: { limit: 100, asc: false } },
+      { query: { limit: 2 }, queries: [{ userIdQuery: { id: user.id } }] },
       lab.stack.loginToken,
     );
-    return new Set(
-      data.sessions?.filter((s) => s.factors.user.id === lab.users.visitor.id).map((s) => s.id),
-    );
-  };
-  const before = await sessions();
-  const { credential } = await login(lab, a, b, { actor: "remote", user: lab.users.visitor });
-  let ids = [];
-  for (let i = 0; i < 50; i++) {
-    ids = [...(await sessions())].filter((id) => !before.has(id));
-    if (ids.length) break;
+    assert(sessions.length <= 1, "Disposable subject has more than one issuer session");
+    [session] = sessions;
+    if (session) break;
     await delay(100);
   }
-  assert.equal(ids.length, 1, "matched exact disposable login");
-  await lab.f.deleteSession({ sessionId: ids[0] });
+  assert(
+    session?.id && session.factors?.user?.id === user.id && session.factors.password?.verifiedAt,
+    "Expected the password-verified issuer session for this login",
+  );
+  await lab.f.deleteSession({ sessionId: session.id });
   if (a.language === "ts")
     await a.call("authenticate", { actor: "removed", credential }, "unauthenticated");
   await b.call("refresh", { credential }, "unauthenticated");
