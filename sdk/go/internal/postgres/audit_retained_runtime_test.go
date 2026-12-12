@@ -157,6 +157,7 @@ func TestRetainedRuntime(t *testing.T) {
 			t.FailNow()
 		}
 	}
+	t.Run("snapshot batch", testRetainedSnapshotBatchAtomicCommit)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, e = port.Append(cancelled, capacityWritesData(t).Ordinary); !errors.Is(e, contract.ErrCancelled) {

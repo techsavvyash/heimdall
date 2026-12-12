@@ -50,11 +50,14 @@ func (a *RetainedRuntimeAudit) AppendSnapshotBatch(ctx context.Context, events [
 		if err != nil {
 			return err
 		}
+		requested := snapshots[0]["eventType"] == "heimdall.authorization.requested"
 		var originals []string
-		if snapshots[0]["eventType"] == "heimdall.authorization.completed" {
+		if !requested {
 			originals = make([]string, 0, len(bindings))
 			for _, binding := range bindings {
-				originals = append(originals, binding.requestID)
+				if binding.state == "pending" {
+					originals = append(originals, binding.requestID)
+				}
 			}
 		}
 		history, err := a.audit.readSnapshotHistory(ctx, tx, append(ids, originals...))
@@ -69,26 +72,27 @@ func (a *RetainedRuntimeAudit) AppendSnapshotBatch(ctx context.Context, events [
 			return entry, nil
 		}
 		decision := func(id string) (*retainedDecision, error) { return bindings[id], nil }
-		var fresh []*preparedAudit
-		var plans []*retainedAppendPlan
+		fresh := make([]*preparedAudit, 0, len(prepared))
+		decisions := make([]contract.AuditDecisionBinding, 0, len(prepared))
 		for _, event := range prepared {
 			plan, err := planRetainedAppend(event, read, decision)
 			if err != nil {
 				return err
 			}
-			if plan != nil {
-				fresh, plans = append(fresh, event), append(plans, plan)
+			if plan == nil {
+				continue
 			}
-		}
-		if err := a.audit.writeSnapshotEvents(ctx, tx, fresh); err != nil {
-			return err
-		}
-		for i, event := range fresh {
-			if err := a.audit.finalizeRetainedAppend(ctx, tx, event, plans[i]); err != nil {
+			members := []map[string]any{event.snapshot}
+			if !requested {
+				members = append(members, history[plan.ids[0]].Event)
+			}
+			binding, err := contract.BindAuditDecision(a.audit.product, a.audit.environment, members)
+			if err != nil {
 				return err
 			}
+			fresh, decisions = append(fresh, event), append(decisions, *binding)
 		}
-		return nil
+		return a.audit.writeSnapshotChildren(ctx, tx, snapshots[0]["tenantId"].(string), requested, fresh, decisions)
 	})
 	if err != nil {
 		return nil, err
