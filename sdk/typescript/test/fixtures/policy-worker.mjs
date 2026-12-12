@@ -1,12 +1,14 @@
 // Disposable product host for the real policy stack. Only application-owned
 // callbacks access the records, employee limits and maintenance receipts.
+import { policyBatchContract } from "./policy-batch-contract.mjs";
+import { policyContract } from "./policy-contract.mjs";
 import { guard, discover } from "./policy-connectors.mjs";
 import { HeimdallError, parsePolicyJSON } from "@techsavvyash/heimdall-sdk";
 
 export function policyOptions(s, settings) {
   const operator = async (actor) => actor.subject === s.operator;
   const drained = (operationId, proof) => !!proof && settings().drained?.[operationId] === proof;
-  const { document, declarations, clients } = s.policyStack;
+  const { document, declarations, clients, invoice } = s.policyStack;
   return {
     ...(clients ? { clientPolicies: clients } : {}),
     permissionBatchSize: 7,
@@ -22,8 +24,7 @@ export function policyOptions(s, settings) {
       creatorRelations: { invoice: "author", expense: "author" },
       authorizeLifecycle: async (actor, record, action) => {
         const author = settings().authors?.[record.incarnation];
-        if (record.type === "expense" && action === "initialize" && author)
-          return actor.subject === author;
+        if (action === "initialize" && author) return actor.subject === author;
         return operator(actor);
       },
       lookup: async ({ workspaceId, type, id }) =>
@@ -32,6 +33,20 @@ export function policyOptions(s, settings) {
       verifyQuiescence: async ({ operationId }, proof) => drained(operationId, proof),
     },
     resourcePolicies: {
+      ...(invoice
+        ? {
+            invoice: {
+              policy: parsePolicyJSON(JSON.stringify(invoice.document), invoice.declarations),
+              resolvers: {
+                "resource.deadline": ({ scope, nowMillis }) => {
+                  const offset = settings().deadlines?.[scope.resourceIncarnation];
+                  if (!Number.isSafeInteger(offset)) throw new HeimdallError("unavailable");
+                  return { value: new Date(nowMillis + offset).toISOString() };
+                },
+              },
+            },
+          }
+        : {}),
       expense: {
         policy: parsePolicyJSON(JSON.stringify(document), declarations),
         resolvers: {
@@ -46,6 +61,8 @@ export function policyOptions(s, settings) {
   };
 }
 export async function policyCommand(q, app, actor, run, call, effect, settings) {
+  if (q.op === "policy.contract") return policyContract(q);
+  if (q.op === "policy.batch-contract") return policyBatchContract(q, call);
   const tenant = await run(app.tenant(q.workspace));
   const [, kind, action] = q.op.split(".");
   if (kind === "guard") return guard(q, tenant, actor, run, call, settings.connection);

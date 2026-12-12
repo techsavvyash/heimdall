@@ -79,6 +79,8 @@ export async function withGraph(processMode, run, resources = false) {
   let fault, delayed;
   const batches = [];
   const writes = [];
+  const requests = [];
+  const faults = [];
   const forward = (path, method, body) =>
     fetch(service.base + path, {
       method,
@@ -100,6 +102,7 @@ export async function withGraph(processMode, run, resources = false) {
       const body = [];
       for await (const chunk of req) body.push(chunk);
       const payload = body.length ? Buffer.concat(body) : undefined;
+      requests.push(req.url.split("?")[0]);
       const write = req.url.endsWith("/write");
       const batch = req.url.endsWith("/batch-check");
       if (batch) batches.push(JSON.parse(payload).checks.length);
@@ -121,7 +124,9 @@ export async function withGraph(processMode, run, resources = false) {
       }
       if (batch && fault?.startsWith("batch-") && result.ok) {
         const page = JSON.parse(bytes);
-        const entries = Object.entries(page.result).reverse();
+        const ids = JSON.parse(payload).checks.map(({ correlation_id }) => correlation_id);
+        const entries = ids.toReversed().map((id) => [id, page.result[id]]);
+        assert(entries.every(([, value]) => value));
         if (fault === "batch-incomplete") entries.pop();
         if (fault === "batch-invalid") entries[0][1] = { error: { message: "synthetic" } };
         if (fault === "batch-unexpected") entries[0][0] = "unexpected";
@@ -134,6 +139,7 @@ export async function withGraph(processMode, run, resources = false) {
               .join(",") +
             "}}",
         );
+        faults.push({ kind: fault, sent: entries.map(([id]) => id), requested: ids });
         fault = undefined;
       }
       res.writeHead(result.status, { "content-type": "application/json" }).end(bytes);
@@ -189,25 +195,38 @@ export async function withGraph(processMode, run, resources = false) {
     return await run({
       ...active,
       directUrl: service.base,
-      sibling(productId) {
+      async sibling(productId, definition) {
         const definitions = read("contracts/fixtures/tenant-model-v1.json");
-        return newStore(
+        const sibling = await newStore(
           "Heimdall " + productId,
-          definitions.find((x) => x.name === productId),
+          definition ?? definitions.find((x) => x.name === productId),
         );
+        return { ...sibling, requests, writes };
       },
       batches,
       writes,
+      requests,
+      faults,
       inject(mode) {
         assert(!fault && !delayed);
         fault = mode;
       },
       async drain() {
         assert(delayed);
+        const submitted = JSON.parse(delayed[2]);
         const response = await forward(...delayed);
         await response.arrayBuffer();
         assert(response.ok, "Delayed graph commit failed");
         delayed = undefined;
+        return submitted;
+      },
+      async readTuple(tuple) {
+        const result = await post("/stores/" + storeId + "/read", {
+          tuple_key: tuple,
+          consistency: "HIGHER_CONSISTENCY",
+          page_size: 10,
+        });
+        return (result.tuples ?? []).map(({ key }) => key);
       },
       online(value) {
         available = value;

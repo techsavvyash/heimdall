@@ -4,6 +4,10 @@ import { activate, withIdentityLab, matrix } from "./lab.mjs";
 import { authorityOptions, pairLab } from "./authority-host.mjs";
 import { credentials } from "./authority-credentials.mjs";
 import { delegations, depthOne } from "./authority-delegations.mjs";
+import { evidence } from "../acceptance/evidence.mjs";
+import { exerciseDeadlineContract } from "./authority-contract.mjs";
+import { observeAuthority, prepareAuthorityEvidence } from "./authority-evidence.mjs";
+import { bearerCutoff, incompatibleActivation } from "./authority-cutoffs.mjs";
 
 function verifiedPeers(processMode) {
   const opts = { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "ignore"] };
@@ -174,6 +178,8 @@ async function audit({ sql, users, options, raw }, secrets) {
 }
 
 const processMode = process.argv[2] === "--process";
+const evidencePath = processMode ? undefined : process.env.HEIMDALL_AUTHORITY_EVIDENCE;
+const results = processMode || evidencePath ? evidence() : undefined;
 const authorityProof = { pairs: [], checks: 0 };
 let stage = "setup";
 const report = (mark) => {
@@ -184,6 +190,13 @@ const report = (mark) => {
   }
 };
 try {
+  if (evidencePath) {
+    // The release candidate runs the exact clock assertion with Go and Vitest
+    // locally or in CI. The private image runs the live dispatch/refusal checks
+    // against the persisted deadline using its installed SDK workers.
+    report("exact-deadline contract");
+    exerciseDeadlineContract();
+  }
   const peers = verifiedPeers(processMode);
   await withIdentityLab(
     processMode,
@@ -191,6 +204,7 @@ try {
     async (lab) => {
       report("configure");
       await configure(lab);
+      if (results) await prepareAuthorityEvidence(lab);
       const secrets = new Set();
       function collect(ctx) {
         for (const [ref, assignment] of Object.entries(ctx.host.proofs)) {
@@ -208,7 +222,7 @@ try {
           lab,
           pair,
           async (ctx) => {
-            await depthOne(ctx, peers.original);
+            await depthOne(ctx, peers.original, results && observeAuthority(ctx, results));
             collect(ctx);
           },
           single,
@@ -217,8 +231,15 @@ try {
       for (const pair of matrix) {
         report("workspaces");
         await pairLab(lab, pair, async (ctx) => {
-          await credentials(ctx, report, peers);
-          await delegations(ctx, report);
+          const proof = results && observeAuthority(ctx, results);
+          await credentials(ctx, report, peers, proof);
+          await delegations(ctx, report, proof);
+          if (proof) {
+            report("bearer cutoff");
+            await bearerCutoff(ctx, proof);
+            report("incompatible profile activation");
+            await incompatibleActivation(ctx, proof);
+          }
           collect(ctx);
         });
         authorityProof.pairs.push(pair.join("-"));
@@ -229,6 +250,7 @@ try {
     },
     { resources: true, signal: AbortSignal.timeout(900000) },
   );
+  if (results) authorityProof.observations = results.finish(evidencePath, 168);
   console.log(JSON.stringify({ authorityProof }));
 } catch (error) {
   console.error("Authority qualification failed at " + stage);

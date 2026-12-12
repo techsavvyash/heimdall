@@ -17,6 +17,10 @@ import (
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, out, diagnostic io.Writer) int {
+	if len(args) == 1 && args[0] == "--version" {
+		fmt.Fprintln(out, contract.SDKVersion)
+		return 0
+	}
 	flags := flag.NewFlagSet("heimdall-keys", flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // Never echo supplied arguments or secret paths.
 	initialize := flags.Bool("initialize", false, "install checksum-pinned key usage schema")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 
 	h "github.com/techsavvyash/heimdall/sdk/go"
 )
@@ -36,6 +37,11 @@ func (w *worker) productRequest(ctx context.Context, q request, actor *h.Princip
 		}
 		if err := tenant.Require(ctx, actor, "invoice.approve"); err != nil {
 			return nil, err
+		}
+		if target := settings(ctx).WriteGate; target != "" {
+			if err := waitAtGate(ctx, http.DefaultTransport, target); err != nil {
+				return nil, err
+			}
 		}
 		field = "receipt"
 		err = w.db.QueryRowContext(ctx, `WITH changed AS (

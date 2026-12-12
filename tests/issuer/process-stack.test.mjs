@@ -89,6 +89,7 @@ test("qualification runs all private probes in order and stops on failure", asyn
       pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
       profiles: ["browser", "native", "cli"],
       checks: 1000,
+      observations: 228,
     },
   });
   const printProof = `console.log(${JSON.stringify(proof)});`;
@@ -100,6 +101,7 @@ test("qualification runs all private probes in order and stops on failure", asyn
       checks: 1500,
       decisions: 500,
       events: 2400,
+      observations: 168,
     },
   });
   const printAuthority = `console.log(${JSON.stringify(authorityProof)});`;
@@ -118,6 +120,10 @@ test("qualification runs all private probes in order and stops on failure", asyn
   });
   const printPolicy = `console.log(${JSON.stringify(policyProof)});`;
   await writeFile(policy, identityCheck + printPolicy);
+  const policyContract = join(dir, "tests", "identity", "policy-contract.mjs");
+  const policyContractProof = JSON.stringify({ policyContractRecords: 62 });
+  const printPolicyContract = `console.log(${JSON.stringify(policyContractProof)});`;
+  await writeFile(policyContract, identityCheck + printPolicyContract);
   const operations = join(dir, "tests", "identity", "operations.mjs");
   const operationsProof = JSON.stringify({
     operationsProof: {
@@ -144,7 +150,9 @@ test("qualification runs all private probes in order and stops on failure", asyn
 
   const result = await execute();
   const previous = `issuer\nbinding\n${proof}\n${authorityProof}\n`;
-  assert.equal(result.stdout, previous + policyProof + "\n" + operationsProof + "\n");
+  const afterPolicy = previous + policyProof + "\n";
+  const afterContract = afterPolicy + policyContractProof + "\n";
+  assert.equal(result.stdout, afterContract + operationsProof + "\n");
   assert.equal(result.stderr, "");
 
   for (const [name, script] of [
@@ -165,12 +173,34 @@ test("qualification runs all private probes in order and stops on failure", asyn
     await t.test("operations " + name, async () => {
       await writeFile(operations, identityCheck + script);
       await assert.rejects(execute, (error) => {
-        assert.equal(error.stdout, previous + policyProof + "\n");
+        assert.equal(error.stdout, afterContract);
         assert.equal(error.stderr, "The operations qualification did not complete successfully.\n");
         return true;
       });
     });
   await writeFile(operations, identityCheck + printOperations);
+  for (const [name, script] of [
+    ["missing", ""],
+    ["incomplete", printPolicyContract.replace("62", "61")],
+    ["extra output", printPolicyContract + 'console.log("private diagnostic");'],
+    [
+      "untrusted failure",
+      printPolicyContract + 'console.error("private diagnostic");process.exitCode=1;',
+    ],
+  ])
+    await t.test("policy contract " + name, async () => {
+      await writeFile(policyContract, identityCheck + script);
+      await assert.rejects(execute(), (failure) => {
+        assert.equal(failure.code, 1);
+        assert.equal(failure.stdout, afterPolicy);
+        assert.equal(
+          failure.stderr,
+          "The policy contract qualification did not complete successfully.\n",
+        );
+        return true;
+      });
+    });
+  await writeFile(policyContract, identityCheck + printPolicyContract);
   const policyFailure = "The public policy qualification did not complete successfully.";
   for (const [name, script, diagnostic = policyFailure] of [
     ["missing", ""],
@@ -207,6 +237,18 @@ test("qualification runs all private probes in order and stops on failure", asyn
     ["incomplete", printAuthority.replace("1500", "1499"), rejected],
     ["unpaired decisions", printAuthority.replace("2400", "999"), rejected],
     [
+      "missing live count",
+      `console.log(${JSON.stringify(authorityProof.replace(',"observations":168', ""))});`,
+      rejected,
+    ],
+    ["missing live case", printAuthority.replace("168", "167"), rejected],
+    ["extra live case", printAuthority.replace("168", "169"), rejected],
+    [
+      "private observations",
+      `console.log(${JSON.stringify(authorityProof.replace('"observations":168', '"observations":168,"records":["private diagnostic"]'))});`,
+      rejected,
+    ],
+    [
       "wrong stage",
       'console.error("Authority qualification failed at tasks private diagnostic");process.exitCode=1;',
       rejected,
@@ -214,8 +256,8 @@ test("qualification runs all private probes in order and stops on failure", asyn
     [
       "failed",
       printAuthority +
-        'console.error("Authority qualification failed at lineage");process.exitCode=1;',
-      "Authority qualification failed at lineage",
+        'console.error("Authority qualification failed at incompatible profile activation");process.exitCode=1;',
+      "Authority qualification failed at incompatible profile activation",
     ],
   ])
     await t.test("authority " + name, async () => {
@@ -279,6 +321,13 @@ test("qualification runs all private probes in order and stops on failure", asyn
       genericFailure,
     ],
     [
+      "missing live count",
+      `console.log(${JSON.stringify(proof.replace(',"observations":228', ""))});`,
+      genericFailure,
+    ],
+    ["missing live case", printProof.replace("228", "227"), genericFailure],
+    ["extra live case", printProof.replace("228", "229"), genericFailure],
+    [
       "extra proof fields",
       `console.log(${JSON.stringify(proof.replace('"checks":1000', '"checks":1000,"details":"private diagnostic"'))});`,
       genericFailure,
@@ -286,8 +335,8 @@ test("qualification runs all private probes in order and stops on failure", asyn
     [
       "failed proof",
       printProof +
-        'console.error("Identity qualification failed at cutover"); process.exitCode = 1;',
-      "Identity qualification failed at cutover",
+        'console.error("Identity qualification failed at immediate revocation in-flight browser work"); process.exitCode = 1;',
+      "Identity qualification failed at immediate revocation in-flight browser work",
     ],
     [
       "unapproved diagnostic",

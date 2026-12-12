@@ -14,6 +14,7 @@ FROM bindings-go AS identity-go
 COPY sdk/go/ ./
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/heimdall-migrate ./cmd/heimdall-migrate
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/identity-go ./testdata/identity-worker
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/model-compiler ./testdata/model-compiler
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/spiffe-host ./testdata/spiffe-host
 
 FROM javascript AS bindings-node
@@ -61,6 +62,7 @@ COPY --from=identity-node /workspace/sdk/typescript/dist/ ./sdk/typescript/dist/
 COPY --from=bindings-go /out/worker-go ./worker-go
 COPY --from=identity-go /out/heimdall-migrate ./heimdall-migrate
 COPY --from=identity-go /out/identity-go ./identity-go
+COPY --from=identity-go /out/model-compiler ./model-compiler
 COPY --from=identity-go /out/spiffe-host ./spiffe-host
 COPY tests/bindings/*.mjs tests/bindings/
 COPY tests/identity/*.mjs tests/identity/
@@ -69,6 +71,7 @@ COPY deploy/local/database.mjs deploy/local/database.mjs
 COPY contracts/persistence/ contracts/persistence/
 COPY contracts/requirements/v0.6.json contracts/requirements/v0.6.json
 COPY contracts/fixtures/tenant-model-v1.json contracts/fixtures/resource-model-v1.json contracts/fixtures/policy-stack.json contracts/fixtures/
+COPY contracts/fixtures/workspace-role-policy.json contracts/fixtures/permission-batch-v1.json contracts/fixtures/portable-policy.json contracts/fixtures/portable-policy.yaml contracts/fixtures/
 COPY examples/ledger/schema.sql examples/ledger/
 COPY examples/support/schema.sql examples/support/
 COPY <<'NODE' /app/qualification.mjs
@@ -80,11 +83,11 @@ const issuerDiagnostic =
 const bindingDiagnostic =
   /^Binding qualification failed (?:runtime error|Binding worker failed to exit cleanly|Unexpected issuer key search result|Projected fixture key belongs to a different registration|Created fixture key was never visible|Issuer fixture machine grant failed|(?:ts|go) (?:worker ended or timed out at )?(?:begin|issue|verify|reserve|finish|bind|rotate|revoke)(?: result category)?)$/;
 const identityDiagnostic =
-  /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|admissions|timeouts|cutoffs|audit|cleanup)(?![\s\S])/;
+  /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|admissions|timeouts|cutoffs(?: (?:session|subject|client))?|immediate revocation (?:browser|native|cli|in-flight browser work)|audit|cleanup)(?![\s\S])/;
 const authorityDiagnostic =
-  /^Authority qualification failed at (?:setup|graph|issuer|cutover|configure|workspaces|registration|tasks|rotation|cutoffs|directions|lineage|instructions|depth|audit|cleanup)(?![\s\S])/;
+  /^Authority qualification failed at (?:setup|graph|issuer|cutover|configure|workspaces|registration|tasks|rotation|cutoffs|directions|lineage|instructions|depth|exact-deadline contract|bearer cutoff|incompatible profile activation|audit|cleanup)(?![\s\S])/;
 const policyDiagnostic =
-  /^Policy qualification failed at (?:startup|issuer|cutover|migrations|workspaces|initialize|snapshots|roles|resources|outbound|lifecycle|products|audit|cleanup)(?![\s\S])/;
+  /^Policy qualification failed at (?:startup|issuer|cutover|migrations|workspaces|initialize|snapshots|roles|resources|outbound|lifecycle|role-profiles|resource-profiles|products|audit|cleanup)(?![\s\S])/;
 const operationsDiagnostic =
   /^Operations qualification failed at (?:startup|issuer|cutover|migrations|decisions|outage|lifecycle|receipts|replay|cleanup)(?![\s\S])/;
 const stages = [
@@ -93,6 +96,7 @@ const stages = [
   { label: "public identity", script: "tests/identity/probe.mjs", diagnostic: identityDiagnostic, evidence: identityEvidence },
   { label: "public authority", script: "tests/identity/authority.mjs", diagnostic: authorityDiagnostic, evidence: authorityEvidence },
   { label: "public policy", script: "tests/identity/policy.mjs", diagnostic: policyDiagnostic, evidence: policyEvidence },
+  { label: "policy contract", script: "tests/identity/policy-contract.mjs", evidence: policyContractEvidence },
   { label: "operations", script: "tests/identity/operations.mjs", diagnostic: operationsDiagnostic, evidence: operationsEvidence },
 ];
 
@@ -100,13 +104,14 @@ function identityEvidence(output) {
   const line = output.endsWith("\n") ? output.slice(0, -1) : output;
   if (line.includes("\n") || line.includes("\r")) return;
   try {
-    const checks = JSON.parse(line)?.identityProof?.checks;
-    if (!Number.isSafeInteger(checks) || checks < 1000) return;
+    const { checks, observations } = JSON.parse(line).identityProof;
+    if (!Number.isSafeInteger(checks) || checks < 1000 || observations !== 228) return;
     const expected = JSON.stringify({
       identityProof: {
         pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
         profiles: ["browser", "native", "cli"],
         checks,
+        observations,
       },
     });
     if (line === expected) return expected;
@@ -119,11 +124,11 @@ function authorityEvidence(output) {
   const line = output.endsWith("\n") ? output.slice(0, -1) : output;
   if (line.includes("\n") || line.includes("\r")) return;
   try {
-    const { checks, decisions, events } = JSON.parse(line).authorityProof;
+    const { checks, decisions, events, observations } = JSON.parse(line).authorityProof;
     if (![checks, decisions, events].every(Number.isSafeInteger)) return;
-    if (checks < 1500 || decisions < 500 || events < decisions * 2) return;
+    if (checks < 1500 || decisions < 500 || events < decisions * 2 || observations !== 168) return;
     const expected = JSON.stringify({
-      authorityProof: { pairs: ["ts-ts", "ts-go", "go-ts", "go-go"], checks, decisions, events },
+      authorityProof: { pairs: ["ts-ts", "ts-go", "go-ts", "go-go"], checks, decisions, events, observations },
     });
     if (line === expected) return expected;
   } catch {
@@ -148,6 +153,11 @@ function policyEvidence(output) {
   } catch {
     // Only the exact public aggregate above can leave the private worker.
   }
+}
+
+function policyContractEvidence(output) {
+  const expected = JSON.stringify({ policyContractRecords: 62 });
+  if (output === expected || output === expected + "\n") return expected;
 }
 
 function operationsEvidence(output) {
@@ -179,7 +189,7 @@ function stop() {
 
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-const deadline = setTimeout(stop, 30 * 60_000);
+const deadline = setTimeout(stop, 50 * 60_000);
 try {
   for (const { label, script, diagnostic, evidence } of stages) {
     let code;

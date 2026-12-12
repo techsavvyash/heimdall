@@ -1,12 +1,43 @@
 import assert from "node:assert/strict";
-export async function snapshots({ lab, a, b, scoped, workspace }) {
+import { captureDecision } from "./policy-evidence.mjs";
+
+function perItem({ decision, events }, expected) {
+  assert.equal(decision.outcome, "allow");
+  const children = events.filter((event) => event.parentDecisionId === decision.decisionId);
+  assert.equal(children.length, expected.length * 2);
+  const finished = children.filter(
+    (event) => event.eventType === "heimdall.authorization.completed",
+  );
+  assert.deepEqual(
+    finished.map(({ action, outcome }) => [action, outcome]).sort(),
+    expected.map(({ permission, allowed }) => [permission, allowed ? "allow" : "deny"]).sort(),
+  );
+  for (const item of finished) {
+    const request = children.find(
+      (event) =>
+        event.eventType === "heimdall.authorization.requested" &&
+        event.action === item.action &&
+        event.decisionId === item.decisionId,
+    );
+    assert.equal(request?.requestId, item.requestId);
+  }
+  return finished.map(({ eventId }) => eventId);
+}
+
+export async function snapshots({ lab, a, b, scoped, workspace, observe }) {
   const actions = lab.options.manifest.permissions.toReversed();
   assert.equal(actions.length, 40);
-  const { batches } = lab.graph;
+  const { batches, faults } = lab.graph;
   for (const actor of ["operator", "reader"]) {
     const start = batches.length;
+    const reverse = faults.length;
     lab.graph.inject("batch-reverse");
-    const { decisions } = await scoped(a, "batch", actions, undefined, actor);
+    const snapshot = await captureDecision(lab, workspace, "permissions.check", () =>
+      scoped(a, "batch", actions, undefined, actor),
+    );
+    const { decisions } = snapshot.result;
+    assert.equal(faults.length, reverse + 1);
+    assert.deepEqual(faults[reverse].sent, faults[reverse].requested.toReversed());
     assert.deepEqual(batches.slice(start), [7, 7, 7, 7, 7, 5]);
     const expected = [];
     for (const permission of actions) {
@@ -14,6 +45,7 @@ export async function snapshots({ lab, a, b, scoped, workspace }) {
       expected.push({ permission, allowed });
     }
     assert.deepEqual(decisions, expected);
+    const receiptIds = perItem(snapshot, expected);
     assert.deepEqual(
       (await scoped(b, "permissions", undefined, undefined, actor)).permissions,
       expected
@@ -21,10 +53,37 @@ export async function snapshots({ lab, a, b, scoped, workspace }) {
         .map((x) => x.permission)
         .sort(),
     );
+    if (actor === "reader") {
+      assert(expected.some(({ allowed }) => allowed) && expected.some(({ allowed }) => !allowed));
+      const { decisionId } = snapshot.decision;
+      observe(
+        "P1",
+        "batch-versus-individual",
+        decisionId,
+        "parity",
+        ["forty-actions", "equivalent-individual-decisions", "per-item-audit"],
+        receiptIds,
+      );
+      observe(
+        "P1",
+        "forced-batch-split",
+        decisionId,
+        "parity",
+        ["equivalent-individual-decisions", "bounded-dependencies", "per-item-audit"],
+        receiptIds,
+      );
+    }
   }
   for (const mode of ["batch-invalid", "batch-incomplete", "batch-duplicate", "batch-unexpected"]) {
+    const count = faults.length;
     lab.graph.inject(mode);
-    await scoped(b, "batch", actions, "unavailable");
+    const { result, decision } = await captureDecision(lab, workspace, "permissions.check", () =>
+      scoped(b, "batch", actions, "unavailable"),
+    );
+    assert.equal(result, undefined);
+    assert.equal(decision.outcome, "unavailable");
+    assert.equal(faults.length, count + 1);
+    assert.equal(faults[count].kind, mode);
   }
   // A 40-item group also needs capacity for its parent. Leave room for
   // only 40 outstanding decisions. The atomic group must fail before any

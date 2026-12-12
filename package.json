@@ -40,7 +40,7 @@
     "test:identity": "pnpm run build && node --test tests/identity/enterprise/*.test.mjs && node tests/identity/issuer-revoke.mjs && node tests/identity/probe.mjs && node tests/identity/cleanup.mjs",
     "test:identity:browser": "pnpm run build && node tests/identity/browser/probe.mjs",
     "test:issuer": "node --test tests/issuer/provisioning.test.mjs tests/issuer/process-stack.test.mjs && node tests/issuer/probe.mjs",
-    "check:acceptance": "node tests/acceptance/check.mjs && node --test tests/acceptance/*.test.mjs",
+    "check:acceptance": "node tests/acceptance/check.mjs && node --test tests/acceptance/*.test.mjs tests/release/*.test.mjs",
     "test:qualify": "node tests/acceptance/check.mjs qualify",
     "demo:seed": "pnpm run build && node examples/ledger/documents/launcher.mjs seed",
     "demo:ts": "node examples/ledger/documents/launcher.mjs ts",
@@ -54,7 +54,8 @@
     "oxfmt": "0.72.0",
     "oxlint": "1.87.0",
     "playwright": "1.65.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "yaml": "2.9.1"
   },
   "engines": {
     "node": ">=24 <25",

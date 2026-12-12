@@ -55,6 +55,9 @@ try {
   );
   writeFileSync(join(work, "pnpm-workspace.yaml"), supplyChainPolicy);
   run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"]);
+  const setup = join(work, "node_modules", ".bin", "heimdall-setup");
+  assert.equal(run(setup, ["--version"]).toString(), metadata.version + "\n");
+  assert.throws(() => run(setup, ["--version", "--status"]), { status: 1 });
   writeFileSync(
     join(work, "tsconfig.json"),
     JSON.stringify({

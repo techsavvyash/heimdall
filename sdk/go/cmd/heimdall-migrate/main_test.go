@@ -8,6 +8,16 @@ import (
 	"testing"
 )
 
+func TestVersionIsStandalone(t *testing.T) {
+	t.Setenv("HEIMDALL_MIGRATION_DATABASE_URL", "")
+	if code, message := captureRun(t, []string{"--version"}); code != 0 || message != "" {
+		t.Fatal("version requires no environment")
+	}
+	if code, _ := captureRun(t, []string{"--version", "--initialize-session-schema"}); code != 2 {
+		t.Fatal("combined version and migration")
+	}
+}
+
 func TestManagedGenerationsArguments(t *testing.T) {
 	// Parsing and checksum guards need no live database.
 	t.Setenv("HEIMDALL_MIGRATION_DATABASE_URL", "postgres://127.0.0.1:1/test?sslmode=disable")

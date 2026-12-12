@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { Pool } from "pg";
 import { expect, it } from "vitest";
 import { Engine } from "../src/internal/delegation/engine.js";
@@ -54,6 +54,7 @@ type Step = {
   allowed?: boolean;
   available?: boolean;
   expected?: string;
+  proof?: string;
   wantActor?: string;
   wantAuthority?: string;
   wantInitiator?: string;
@@ -70,6 +71,7 @@ const fixture = JSON.parse(
   actors: Record<string, ActorRef>;
   targets: Record<string, Target>;
   invalidLimits: Limits[];
+  limitProofs: Record<string, number[]>;
   malformedState: Pick<StateRecord, "id" | "kind">[];
   cases: Case[];
 };
@@ -133,12 +135,21 @@ const actor = (key: string) => fixture.actors[key]!;
 const target = (key: string) => fixture.targets[key]!;
 
 const bindingDigest = (id: string) => createHash("sha256").update(id).digest("hex");
+const fixtureReport = process.env.HEIMDALL_AUTHORITY_FIXTURE_REPORT;
+const fixtureScope = { productId: "phase3", environment: "test" };
+function reportProof(data: object) {
+  if (fixtureReport)
+    appendFileSync(fixtureReport, JSON.stringify({ pid: process.pid, ...data }) + "\n", {
+      mode: 0o600,
+    });
+}
 
 async function runCase(
   testCase: Case,
   store: Store,
   workspaceId: string,
   readEligibility?: () => Promise<void>,
+  report = false,
 ): Promise<number> {
   const rules: Step[] = [];
   const generations = new Map<string, number>();
@@ -179,13 +190,7 @@ async function runCase(
     });
   let engine = createEngine(true);
 
-  async function dispatch(step: Step, index: number) {
-    const scope = {
-      productId: "phase3",
-      environment: "test",
-      workspaceId: workspaceId + (step.workspace === undefined ? "" : "-" + step.workspace),
-    };
-    const operationId = step.key ?? "op-" + index;
+  async function dispatch(step: Step, scope: Scope, operationId: string) {
     const execution = step.parentTask === undefined ? undefined : executions.get(step.parentTask)!;
     const caller: Caller = {
       actor: actor(step.actor ?? ""),
@@ -302,12 +307,16 @@ async function runCase(
   }
 
   let completed = 0;
+  let deadline: number | undefined;
   for (const [index, step] of testCase.steps.entries()) {
+    const workspace = workspaceId + (step.workspace === undefined ? "" : "-" + step.workspace);
+    const scope = { ...fixtureScope, workspaceId: workspace };
+    const operationId = step.key ?? "op-" + index;
     const detail = step.op + " " + (step.id ?? "") + " " + index;
     let result: ExecutionContext | OperationReceipt | undefined;
     let errorCode: string | undefined;
     try {
-      result = await dispatch(step, index);
+      result = await dispatch(step, scope, operationId);
     } catch (error) {
       if (!(error instanceof HeimdallError)) throw error;
       errorCode = error.code;
@@ -328,13 +337,41 @@ async function runCase(
         step.wantLineage,
         detail,
       );
+    if (step.proof === "before-deadline") {
+      deadline = view.expiresAt;
+      strictEqual(now, deadline - 1);
+    } else if (step.proof === "at-deadline") {
+      strictEqual(now, deadline);
+      strictEqual(errorCode, "forbidden");
+      if (report) reportProof({ boundary: "at-deadline", now });
+    } else if (step.proof !== undefined) {
+      strictEqual(errorCode, "forbidden");
+      strictEqual(step.op, "grant");
+      if (store instanceof MemoryStore)
+        strictEqual(await store.read(scope, signal, (s) => s.get("grant", step.id!)), undefined);
+      if (report) {
+        const capped = step.proof === "deadline-exceeds-limit";
+        reportProof({
+          scenario: capped ? "A6" : "A1",
+          name: step.proof,
+          profile: capped ? "standard" : testCase.name.replace("-to-", "-"),
+          outcome: errorCode,
+          observations: ["no-grant"],
+          operationId,
+          workspace,
+          ...fixtureScope,
+        });
+      }
+    }
     completed++;
   }
   return completed;
 }
 
 it.each(fixture.cases)("$name", async (testCase) => {
-  expect(await runCase(testCase, new MemoryStore(), "north")).toBe(testCase.steps.length);
+  expect(await runCase(testCase, new MemoryStore(), "north", undefined, !!fixtureReport)).toBe(
+    testCase.steps.length,
+  );
 });
 
 it.each(fixture.malformedState)("refuses malformed durable authorization $id", (record) => {
@@ -350,22 +387,49 @@ it.each(fixture.invalidLimits)("rejects invalid limits %j", (limits) => {
 
 it("starts with delegation disabled", async () => {
   const live: LiveAuthority = { eligibility: async () => 1, check: async () => true };
-  const engine = new Engine(new MemoryStore(), live);
-  await expect(
-    engine.createGrant(
-      { productId: "phase3", environment: "test", workspaceId: "north" },
-      {
-        grantId: "q",
-        operationId: "op",
-        recipient: actor("agentA"),
-        targets: [target("readA")],
-        caller: { actor: actor("humanA"), clientId: "operator", audience: "product" },
-        expiresAt: Date.now() + 1000,
-        allowRedelegation: false,
-      },
-      signal,
-    ),
-  ).rejects.toMatchObject({ code: "forbidden" });
+  const workspace = "north";
+  const scope = { ...fixtureScope, workspaceId: workspace };
+  const store = new MemoryStore();
+  const options = { now: () => fixture.now };
+  const disabled = new Engine(store, live, options);
+  const enabled = new Engine(store, live, {
+    ...options,
+    delegation: { maxDepth: 1, maxLifetimeMs: 1000 },
+  });
+  for (const [name, indexes] of Object.entries(fixture.limitProofs)) {
+    for (const index of indexes)
+      expect(() => new Engine(store, live, { delegation: fixture.invalidLimits[index]! })).toThrow(
+        "invalid_argument",
+      );
+    const operationId = "configure-" + name;
+    const grant: CreateGrant = {
+      grantId: name,
+      operationId,
+      recipient: actor("agentA"),
+      targets: [target("readA")],
+      caller: { actor: actor("humanA"), clientId: "operator", audience: "product" },
+      expiresAt: fixture.now + 1000,
+      allowRedelegation: false,
+    };
+    await expect(disabled.createGrant(scope, grant, signal)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    strictEqual(await store.read(scope, signal, (s) => s.get("grant", name)), undefined);
+    await expect(enabled.createGrant(scope, grant, signal)).resolves.toMatchObject({
+      kind: "grant",
+      id: name,
+    });
+    reportProof({
+      scenario: "A6",
+      name,
+      profile: "standard",
+      outcome: "invalid-config",
+      observations: ["delegation-disabled"],
+      operationId,
+      workspace,
+      ...fixtureScope,
+    });
+  }
 });
 
 it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_DB)(
