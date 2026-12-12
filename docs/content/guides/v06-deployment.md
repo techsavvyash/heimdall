@@ -1,59 +1,109 @@
 ---
-title: Deploy ZITADEL and OpenFGA
+title: Deploy Heimdall and run Documents
 ---
 
-Heimdall runs inside the TypeScript or Go product process. Docker Compose and Helm deploy the shared ZITADEL API, ZITADEL Login UI and OpenFGA infrastructure. They leave product registration, SDK migrations, initial workspace ownership and application deployment to the product operator.
+Heimdall runs inside each product process. Compose and Helm deploy ZITADEL, its Login UI and OpenFGA. The Documents demo uses one product, one ZITADEL project and web client, one OpenFGA store and one PostgreSQL product database for both the TypeScript and Go applications.
 
-Both deployment profiles pin ZITADEL and Login 4.19.4, OpenFGA 1.22.0 and Caddy 2.11.8 by image digest. Compose includes PostgreSQL 17.11. Helm uses an existing PostgreSQL server. The public issuer serves discovery, OIDC and provider APIs from the same origin as `/ui/v2/login/`. Caddy sends API requests to ZITADEL over HTTP/2 and routes Login requests to the Login service.
+## Run the Documents demo
 
-## Docker Compose
+From the repository root, run `nvm use` and `pnpm install --frozen-lockfile`. The demo uses Go 1.24 or newer for the Go app. Choose one infrastructure stack at a time.
 
-Use Docker Compose v2 with `up --wait`, OpenSSL and the repository's Node and pnpm versions. Run these commands from the repository root.
+### Docker Compose
 
-```sh
-cd deploy/local
-./init.sh
-docker compose up -d --wait
-```
-
-| Endpoint | Address |
-| --- | --- |
-| Public issuer and Login | `http://127.0.0.1:8088` |
-| OpenFGA HTTP | `http://127.0.0.1:8089` |
-| PostgreSQL | `127.0.0.1:55432` |
-
-Compose binds each published port to loopback. Set `HEIMDALL_LOCAL_ISSUER_PORT`, `HEIMDALL_LOCAL_OPENFGA_PORT` or `HEIMDALL_LOCAL_POSTGRES_PORT` before first startup if you need different ports. Use the same issuer throughout provisioning and sign-in. The issuer must exactly match what discovery advertises, including its scheme and port.
-
-PostgreSQL creates the `zitadel` and `openfga` databases and their independent owner roles on first startup. ZITADEL's initialization and setup jobs run in order before its API starts. OpenFGA starts after its datastore migration succeeds. The public issuer becomes ready after the API and Login UI are ready.
-
-`init.sh` generates the database passwords, master key, Login keypair, cookie signing secret and OpenFGA key. The ignored `deploy/local/.env` points to `secrets/stack.env`. Repeated runs reuse the existing key material. Keep the secrets directory with the database volume across restarts. Use `docker compose stop` to pause the stack or `docker compose down` to remove the containers while keeping the database volume. The operator account created by ZITADEL uses the generated initial password.
-
-Check the issuer once the stack reports readiness.
+Use Docker Compose v2 with `up --wait` and OpenSSL. The fixture overlay enables the operator credential used by the explicit seed command.
 
 ```sh
-curl -fsS http://127.0.0.1:8088/.well-known/openid-configuration | jq -r .issuer
-curl -fsS http://127.0.0.1:8088/ui/v2/login/ready
-```
-
-### Explicit example data
-
-Use the fixture overlay only for disposable local development and integration testing. It makes an RSA key available to the seed operator by configuring its public certificate. Nothing is seeded during stack startup. Run these commands from the repository root.
-
-```sh
-docker compose -f deploy/local/compose.yaml -f deploy/local/compose.fixture.yaml up -d --wait
+(
+  cd deploy/local
+  ./init.sh
+  docker compose -f compose.yaml -f compose.fixture.yaml up -d --wait
+)
 pnpm run demo:seed
 pnpm run demo:ts
 ```
 
-To run the Go application, use `pnpm run demo:go`. Both examples use the same infrastructure with their own product audiences and OpenFGA stores. Sample configuration and credentials are written to `deploy/local/secrets/demo/`. Repeat `pnpm run demo:seed` against the same stack to verify the seeded state. Use the same two Compose files when restarting fixture services.
+To run the Go app, stop the TypeScript app with Ctrl+C and run `pnpm run demo:go` from the repository root.
 
-Keep the fixture operator key and initial administrator password outside the running product applications. The Login UI has its own key, restricted to `IAM_LOGIN_CLIENT`. If you are building a disposable headless sign-in test, sign the Login API assertion separately with `deploy/local/secrets/login.key` and subject `login-client`. For fixture provisioning, sign with `deploy/local/secrets/fixture-admin.key` and subject `heimdall-fixture-admin`. These are short-lived RS256 Bearer assertions for the provider APIs. Set matching key ID, issuer and subject, and use the public issuer URL as the token audience. Supply the target organization ID for organization-scoped calls. [ZITADEL system API authentication](https://zitadel.com/docs/apis/introduction)
+### Helm in a disposable Kind cluster
 
-A deliberate local reset deletes the Compose database volume and its identities, graph data and all product databases stored there. Stop any example applications before running `docker compose down --volumes` with the files you used to start the stack. To reinitialize with fresh credentials, remove `deploy/local/.env` and the local stack's generated secret files after deleting the volume. The separate `secrets/kind/` directory contains the Kubernetes demo state and can be kept separately.
+Use Docker, Kind 0.33, Helm, kubectl compatible with Kubernetes 1.35 and OpenSSL. Stop Compose first to free the same loopback ports. The launcher creates a dedicated Kind cluster and kubeconfig, provisions PostgreSQL in `heimdall-db` and installs the chart in `heimdall`. The initial install contains the ZITADEL operator account and infrastructure, with fixture provisioning disabled.
+
+```sh
+deploy/local/cluster/demo.sh start
+deploy/local/cluster/demo.sh enable-fixture
+HEIMDALL_DEMO_STACK=helm pnpm run demo:seed
+HEIMDALL_DEMO_STACK=helm pnpm run demo:ts
+```
+
+To switch applications, stop the running app and use `HEIMDALL_DEMO_STACK=helm pnpm run demo:go`. Pass `HEIMDALL_DEMO_STACK=helm` on every seed and app command for this stack.
+
+### Sign in, read and publish
+
+Open [Documents](http://127.0.0.1:18116) and use the identifier and password from your private `accounts.json`. The file has records named `owner`, `reader` and `publisher`. Each record contains an `identifier`, `password` and ZITADEL user `id`.
+
+| Stack | Private directory under `deploy/local/secrets/` |
+| --- | --- |
+| Compose | `demo/` |
+| Helm | `kind/demo/` |
+
+1. Sign in with the `reader` account. The workspace field guide opens. Select **Publish document** and expect **Access denied**.
+2. Select **Sign out**. The SDK revokes the current session and the application clears the session cookies. **Open workspace** now requires sign-in.
+3. Sign in with the `publisher` account. Select **Publish document** and expect a confirmation with a receipt. The SDK durably records authorization decisions for both attempts.
+
+Both applications listen at the exact same browser origin. You can leave a reader or publisher signed in, stop one process and start the other with the same stack. Select **Open workspace** to reuse the existing session from the shared database. Sign out when you want to change accounts.
+
+Keep `accounts.json` and `runtime.json` private. The seed writes `runtime.json` for both app commands. It contains the fixed workspace ID, client configuration and runtime credentials, including the session storage key. The seed's operator credential stays separate from the application. If you run the seed again, it checks the existing provider resources and workspace grants against their recorded state.
+
+### How the stack works
+
+| Local endpoint | Role |
+| --- | --- |
+| `http://127.0.0.1:18116` | Documents in TypeScript or Go |
+| `http://127.0.0.1:8088` | ZITADEL issuer and Login UI |
+| `http://127.0.0.1:8089` | OpenFGA |
+| `127.0.0.1:55432` | PostgreSQL |
+
+The example uses these fixed loopback endpoints. Caddy routes the issuer API and `/ui/v2/login/` on the same origin. ZITADEL and OpenFGA have separate PostgreSQL databases and roles. The demo's SDK storage is in its own database, shared by both applications. The Documents page owns the sign-in UI and calls the SDK's password and callback steps.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Documents app
+    participant H as Embedded Heimdall SDK
+    participant Z as ZITADEL
+    participant P as PostgreSQL
+    participant F as OpenFGA
+
+    B->>A: Submit identifier and password
+    A->>H: Begin sign-in and advance password step
+    H->>Z: Verify credentials and start OIDC callback
+    A-->>B: Redirect to Documents callback
+    B->>A: Open callback
+    A->>H: Complete the browser-bound callback
+    H->>Z: Exchange code and verify identity
+    H->>P: Store session
+    A-->>B: Set opaque session cookie
+    B->>A: Read or publish
+    A->>H: Authenticate session and require workspace permission
+    H->>P: Read session and workspace state
+    H->>F: Check the requested permission
+    H->>P: Commit authorization audit
+    A-->>B: Return the authorized page or deny the request
+```
+
+The demo rejects other Host headers and cross-origin form submissions. Workspace scope comes from `runtime.json`. The callback is browser-bound and pinned to `http://127.0.0.1:18116/callback`. Cookies are HTTP-only and this HTTP transport profile is intended for loopback. Keep the fixture credentials and infrastructure ports on your machine.
+
+### Restart, stop and troubleshoot
+
+- If an address is in use, stop the other Documents process or infrastructure stack. Use `127.0.0.1` in the browser and keep the listed ports when running the demo.
+- If sign-in or a protected page is unavailable, check the stack's readiness first. The issuer discovery response at `http://127.0.0.1:8088/.well-known/openid-configuration` should advertise `http://127.0.0.1:8088`. The Login readiness endpoint is `http://127.0.0.1:8088/ui/v2/login/ready`. Inspect Compose service status or the Kind port-forward logs in `deploy/local/secrets/kind/` if either request fails.
+- If the seed reports drift or an unresolved operation, keep the local seed files and database together. Inspect the operation before retrying, especially after a possible remote write. See [[review/contracts/state|the recovery and migration contract]].
+- For Compose, run `docker compose -f compose.yaml -f compose.fixture.yaml stop` from `deploy/local` to pause it. Run the same `up -d --wait` command to resume. Compose keeps the PostgreSQL volume and `init.sh` reuses the local credentials. A deliberate reset with `down --volumes` deletes both service databases and the Documents database inside that project's volume. Move only the matching `deploy/local/secrets/demo/` seed directory aside before reseeding a fresh stack.
+- For Kind, run `deploy/local/cluster/demo.sh upgrade` to repeat the current Helm install and restart its loopback forwards. The database volume, Secret values and fixture selection are reused. Run `deploy/local/cluster/demo.sh stop` to stop the forwards and delete the verified demo cluster and its database. It removes its kubeconfig and the generated account, runtime and seed state files from `deploy/local/secrets/kind/demo/`. It preserves Compose's separate seed directory, the shared local keys created by `init.sh` and other local files.
 
 ## Kubernetes with Helm
 
-Use Kubernetes 1.27 or newer. Install the chart once per environment. Multiple products share the infrastructure and have separate ZITADEL projects, OpenFGA stores and SDK database roles. The chart never seeds sample projects, users or graph grants. A clean ZITADEL installation creates an instance administration account with the password you supply.
+Use Kubernetes 1.27 or newer and install the chart once per environment. The chart and Compose pin ZITADEL and Login 4.19.4, OpenFGA 1.22.0 and Caddy 2.11.8 by digest. Compose includes PostgreSQL 17.11. The chart uses your existing PostgreSQL server. Multiple products share the infrastructure and have separate ZITADEL projects, OpenFGA stores and SDK database roles. The chart never seeds sample projects, users or graph grants. A clean ZITADEL installation creates an instance administration account with the password you supply.
 
 1. Create the namespace and prepare external PostgreSQL. Create dedicated `zitadel` and `openfga` database login roles. Make each role the owner of its dedicated database with the permissions needed for schema migrations. Deny other database roles access by revoking `CONNECT` from `PUBLIC` in each database. Give SDK product storage separate database credentials and run its migrations through the product deployment.
 2. Create the required Secrets in the release namespace through your secret-management tooling. Pin the values across installations and repeat upgrades.
@@ -100,19 +150,6 @@ helm upgrade --install heimdall ./deploy/helm/heimdall --namespace identity \
 ```
 
 The issuer hostname must resolve for browsers and for product backends making OIDC calls. ZITADEL also uses that origin when it generates redirects. OpenFGA is internal at `http://heimdall-openfga.identity.svc.cluster.local:8080` for this release and namespace. Its NetworkPolicy defaults to the release namespace. For a product namespace, configure the chart's `networkPolicy.openfgaClientNamespaceLabels` selector and distribute the OpenFGA service credential through your secret manager.
-
-### Disposable Kubernetes demo
-
-Use Docker, Kind 0.33, Helm, kubectl compatible with Kubernetes 1.35 and OpenSSL. Stop the Compose stack first because the demo uses the same three loopback ports. The launcher creates a dedicated Kind cluster and kubeconfig, deploys PostgreSQL in the separate `heimdall-db` namespace and creates the chart's required Secrets. It installs into the `heimdall` namespace. The initial install has no fixture identities or product data.
-
-```sh
-deploy/local/cluster/demo.sh start
-deploy/local/cluster/demo.sh enable-fixture
-HEIMDALL_DEMO_STACK=helm pnpm run demo:seed
-HEIMDALL_DEMO_STACK=helm pnpm run demo:ts
-```
-
-Use `HEIMDALL_DEMO_STACK=helm pnpm run demo:go` to run the Go example. The Helm demo stores its product configuration in `deploy/local/secrets/kind/demo/` so it can coexist with the Compose seed on disk. Use `deploy/local/cluster/demo.sh upgrade` to repeat the current install and reestablish the port forwards. The same namespace, database volume, Secret values and fixture selection are reused. Run `deploy/local/cluster/demo.sh stop` to delete the demo cluster and all of its product state. This retains the Compose stack and the key material generated by `deploy/local/init.sh`.
 
 ### Upgrades and recovery
 
