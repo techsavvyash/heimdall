@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	_ "github.com/lib/pq"
@@ -19,7 +20,7 @@ import (
 
 type fixtureStep struct {
 	Op, ID, Key, Actor, Recipient, Subject, ParentTask, Reference, Client, Audience string
-	Workspace, Target, ProofFrom, Purpose, Expected, Initiator                      string
+	Workspace, Target, ProofFrom, Purpose, Expected, Initiator, Proof               string
 	Mode                                                                            Mode
 	Targets, WantLineage                                                            []string
 	ExpiresAt, Generation, Revision, Now                                            int64
@@ -39,6 +40,7 @@ type fixtureData struct {
 	Actors         map[string]ActorRef
 	Targets        map[string]Target
 	InvalidLimits  []Limits
+	LimitProofs    map[string][]int
 	MalformedState []json.RawMessage
 	Cases          []fixtureCase
 }
@@ -184,15 +186,24 @@ func bindingDigest(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (f *fixtureRun) dispatch(ctx context.Context, step fixtureStep, index int) (any, error) {
+func (f *fixtureRun) scope(step fixtureStep) Scope {
 	scope := Scope{ProductID: "phase3", Environment: "test", WorkspaceID: f.workspace}
 	if step.Workspace != "" {
 		scope.WorkspaceID += "-" + step.Workspace
 	}
-	operationID := step.Key
-	if operationID == "" {
-		operationID = fmt.Sprintf("op-%d", index)
+	return scope
+}
+
+func (s fixtureStep) operation(index int) string {
+	if s.Key != "" {
+		return s.Key
 	}
+	return fmt.Sprintf("op-%d", index)
+}
+
+func (f *fixtureRun) dispatch(ctx context.Context, step fixtureStep, index int) (any, error) {
+	scope := f.scope(step)
+	operationID := step.operation(index)
 	caller := Caller{Actor: f.fixture.Actors[step.Actor], ClientID: "operator", Audience: "product"}
 	if step.Client != "" {
 		caller.ClientID = step.Client
@@ -286,6 +297,37 @@ func (f *fixtureRun) dispatch(ctx context.Context, step fixtureStep, index int) 
 	return nil, nil
 }
 
+func reportFixture(t *testing.T, record map[string]any) {
+	t.Helper()
+	path := os.Getenv("HEIMDALL_AUTHORITY_FIXTURE_REPORT")
+	if path == "" {
+		return
+	}
+	record["pid"] = os.Getpid()
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeErr := json.NewEncoder(file).Encode(record)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertNoGrant(t *testing.T, store Store, scope Scope, grantID string) {
+	t.Helper()
+	err := store.Read(t.Context(), scope, func(ctx context.Context, snapshot Snapshot) error {
+		grant, err := snapshot.Grant(ctx, grantID)
+		if grant != nil {
+			return errors.New("refused grant reached storage")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Store, workspace string, db *sql.DB) {
 	t.Helper()
 	run := fixtureRun{
@@ -310,6 +352,7 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 	if err != nil {
 		t.Fatal(err)
 	}
+	var deadline int64
 	for i, step := range testCase.Steps {
 		result, err := run.dispatch(t.Context(), step, i)
 		label := fmt.Sprintf("step %d %s %s", i, step.Op, step.ID)
@@ -317,6 +360,34 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 			var domain *contract.Error
 			if !errors.As(err, &domain) || string(domain.Code) != step.Expected {
 				t.Fatalf("%s wanted %s, got %v", label, step.Expected, err)
+			}
+			switch step.Proof {
+			case "":
+			case "at-deadline":
+				if run.now != deadline || !errors.Is(err, contract.ErrForbidden) {
+					t.Fatalf("%s: expected refusal at %d, got %v at %d", label, deadline, err, run.now)
+				}
+				if db == nil {
+					reportFixture(t, map[string]any{"boundary": "at-deadline", "now": run.now})
+				}
+			default:
+				if step.Op != "grant" || !errors.Is(err, contract.ErrForbidden) {
+					t.Fatalf("%s: proof requires a refused grant", label)
+				}
+				scope := run.scope(step)
+				assertNoGrant(t, store, scope, step.ID)
+				scenario, profile := "A1", strings.Replace(testCase.Name, "-to-", "-", 1)
+				if step.Proof == "deadline-exceeds-limit" {
+					scenario, profile = "A6", "standard"
+				}
+				if db == nil {
+					reportFixture(t, map[string]any{
+						"scenario": scenario, "profile": profile, "name": step.Proof,
+						"outcome": string(domain.Code), "observations": []string{"no-grant"},
+						"operationId": step.operation(i), "workspace": scope.WorkspaceID,
+						"productId": scope.ProductID, "environment": scope.Environment,
+					})
+				}
 			}
 			continue
 		}
@@ -327,6 +398,12 @@ func runCase(t *testing.T, fixture fixtureData, testCase fixtureCase, store Stor
 			t.Fatalf("%s: receipt has the wrong revision", label)
 		}
 		execution, _ := result.(ExecutionContext)
+		if step.Proof == "before-deadline" {
+			deadline = execution.ExpiresAt
+			if run.now != deadline-1 {
+				t.Fatalf("%s: expected success one millisecond before %d, checked at %d", label, deadline, run.now)
+			}
+		}
 		if (step.WantActor != "" && execution.Actor != fixture.Actors[step.WantActor]) ||
 			(step.WantAuthority != "" && execution.Authority != fixture.Actors[step.WantAuthority]) ||
 			(step.WantInitiator != "" && (execution.Initiator == nil || *execution.Initiator != fixture.Actors[step.WantInitiator])) ||
@@ -380,12 +457,41 @@ func TestExplicitDelegationLimits(t *testing.T) {
 			t.Fatalf("invalid limit %+v returned %v", limits, err)
 		}
 	}
-	engine, err := NewEngine(newMemoryStore(), live, EngineOptions{})
+	store := newMemoryStore()
+	now := func() int64 { return fixture.Now }
+	disabled, err := NewEngine(store, live, EngineOptions{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.CreateGrant(t.Context(), Scope{}, CreateGrant{}); !errors.Is(err, contract.ErrForbidden) {
-		t.Fatal("delegation enabled without limits")
+	enabled, err := NewEngine(store, live, EngineOptions{Now: now, Delegation: &Limits{MaxDepth: 1, MaxLifetimeMS: 1000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{ProductID: "phase3", Environment: "test", WorkspaceID: "north"}
+	for name, indexes := range fixture.LimitProofs {
+		for _, index := range indexes {
+			if _, err := NewEngine(store, live, EngineOptions{Delegation: &fixture.InvalidLimits[index]}); !errors.Is(err, contract.ErrInvalidArgument) {
+				t.Fatalf("%s returned %v", name, err)
+			}
+		}
+		grant := CreateGrant{
+			GrantID: name, OperationID: "configure-" + name,
+			Recipient: fixture.Actors["agentA"], Targets: []Target{fixture.Targets["readA"]},
+			Caller:    Caller{Actor: fixture.Actors["humanA"], ClientID: "operator", Audience: "product"},
+			ExpiresAt: fixture.Now + 1000,
+		}
+		if _, err := disabled.CreateGrant(t.Context(), scope, grant); !errors.Is(err, contract.ErrForbidden) {
+			t.Fatalf("%s: delegation enabled without limits", name)
+		}
+		assertNoGrant(t, store, scope, grant.GrantID)
+		if receipt, err := enabled.CreateGrant(t.Context(), scope, grant); err != nil || receipt.Kind != "grant" || receipt.ID != name {
+			t.Fatalf("%s: the same input with delegation enabled returned %v", name, err)
+		}
+		reportFixture(t, map[string]any{
+			"scenario": "A6", "profile": "standard", "name": name, "outcome": "invalid-config",
+			"observations": []string{"delegation-disabled"}, "operationId": grant.OperationID,
+			"workspace": scope.WorkspaceID, "productId": scope.ProductID, "environment": scope.Environment,
+		})
 	}
 }
 
