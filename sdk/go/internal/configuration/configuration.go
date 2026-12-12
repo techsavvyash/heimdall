@@ -122,7 +122,7 @@ func ValidateDeploymentShape(value any) error {
 	return nil
 }
 func ValidateManifestShape(value any) error {
-	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources", "multipleOwners"})
+	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources", "multipleOwners", "workspaceRoleControls", "rolePolicy"})
 	if !ok || m["schemaVersion"] != float64(1) || !text(m["productId"], 64, slug) || !version(m["version"]) || !text(m["ownerRole"], 64, role) {
 		return contract.ErrInvalidArgument
 	}
@@ -167,11 +167,72 @@ func ValidateManifestShape(value any) error {
 			return contract.ErrInvalidArgument
 		}
 	}
+	if !validRolePolicy(m, checkPermission) {
+		return contract.ErrInvalidArgument
+	}
 	if resources, exists := m["resources"]; exists && !validResourceDefinitions(resources) {
 		return contract.ErrInvalidArgument
 	}
 
 	return nil
+}
+
+func validRolePolicy(m map[string]any, checkPermission func(any) bool) bool {
+	if raw, exists := m["workspaceRoleControls"]; exists {
+		controls, ok := fields(raw, []string{"editPredefined"}, []string{"customRoles", "protectedPermissions"})
+		if !ok {
+			return false
+		}
+		if _, ok := controls["editPredefined"].(bool); !ok {
+			return false
+		}
+		if p, ok := controls["protectedPermissions"]; ok && !list(p, 0, 256, checkPermission) {
+			return false
+		}
+		if raw, exists := controls["customRoles"]; exists {
+			custom, ok := fields(raw, []string{"enabled"}, []string{"allowedPermissions", "assignmentRoles"})
+			if !ok {
+				return false
+			}
+			if _, ok := custom["enabled"].(bool); !ok {
+				return false
+			}
+			if p, ok := custom["allowedPermissions"]; ok && !list(p, 0, contract.MaxCustomPermissions, checkPermission) {
+				return false
+			}
+			if r, ok := custom["assignmentRoles"]; ok && !list(r, 0, 128, func(v any) bool { return text(v, 64, role) }) {
+				return false
+			}
+		}
+	}
+	if raw, exists := m["rolePolicy"]; exists {
+		policies, ok := entries(raw, 0, 128, role)
+		if !ok {
+			return false
+		}
+		for _, raw := range policies {
+			rules, ok := raw.(map[string]any)
+			if !ok || len(rules) > 256 {
+				return false
+			}
+			for name, value := range rules {
+				if !checkPermission(name) {
+					return false
+				}
+				if value == "required" || value == "forbidden" {
+					continue
+				}
+				rule, ok := fields(value, []string{"adjustable", "default"}, nil)
+				if !ok || rule["adjustable"] != true {
+					return false
+				}
+				if _, ok := rule["default"].(bool); !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func validResourceDefinitions(value any) bool {

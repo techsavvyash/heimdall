@@ -1,0 +1,85 @@
+{
+  "scope": {
+    "productId": "role_fixture",
+    "environment": "test",
+    "workspaceId": "north"
+  },
+  "actor": "user:WyJodHRwczovL2lzc3Vlci5leGFtcGxlIiwiYWRtaW4iXQ",
+  "target": "user:WyJodHRwczovL2lzc3Vlci5leGFtcGxlIiwibWlyYSJd",
+  "defaultManifest": {
+    "schemaVersion": 1,
+    "productId": "role_fixture",
+    "version": 1,
+    "clients": {
+      "web": {
+        "redirectUris": ["https://example.com/callback"]
+      }
+    },
+    "permissions": ["document.read", "document.publish", "members.manage"],
+    "roles": {
+      "editor": ["document.read"],
+      "publisher": ["document.publish"],
+      "owner": ["document.read", "document.publish", "members.manage"]
+    },
+    "ownerRole": "owner",
+    "delegation": {
+      "owner": ["editor", "publisher"]
+    },
+    "rolePolicy": {
+      "editor": {
+        "document.publish": {
+          "adjustable": true,
+          "default": false
+        }
+      }
+    }
+  },
+  "profiles": [
+    {
+      "name": "neither",
+      "edit": false,
+      "custom": false,
+      "modelHash": "80bf26bd8267c3128494e607c90810cab4b8a2a5cd2107c2b249f46d0eab6bd2",
+      "mayAdjust": false,
+      "mayCreate": false
+    },
+    {
+      "name": "edit",
+      "edit": true,
+      "custom": false,
+      "modelHash": "c03c7ae361d1a6fdf4e6d1fa7ff0fed64a0beb78a09b7cb65bd60159cde2a598",
+      "mayAdjust": true,
+      "mayCreate": false
+    },
+    {
+      "name": "custom",
+      "edit": false,
+      "custom": true,
+      "modelHash": "d8e3e8a291cd504e5be925d5dd096c8825996c3e6edbb6a50d30869f4f250269",
+      "mayAdjust": false,
+      "mayCreate": true
+    },
+    {
+      "name": "both",
+      "edit": true,
+      "custom": true,
+      "modelHash": "0603510035726f586900e9f9449a51a3d44106edcd76fc8cbbcd214871c28183",
+      "mayAdjust": true,
+      "mayCreate": true
+    }
+  ],
+  "generationTuples": [
+    {
+      "generation": 1,
+      "object": "role_membership:v1.bfd777e0bdffeff9e341225cf8711d534dd5eaa2f3481ac25180663e3b93fbca"
+    },
+    {
+      "generation": 2,
+      "object": "role_membership:v1.4061466c57627c4afc62af37fabc5b40b913992436fff943fd9a2d4f3fd2e5ad"
+    },
+    {
+      "generation": 9007199254740991,
+      "object": "role_membership:v1.824957e5ad81333e9535cf3a4aad101f0d6e951ae8ee1c1316b6e69c84dd6c5c"
+    }
+  ]
+}

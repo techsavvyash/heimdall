@@ -128,7 +128,9 @@
         "uniqueItems": true
       }
     },
-    "multipleOwners": { "type": "boolean" },
+    "multipleOwners": {
+      "type": "boolean"
+    },
     "ownerRole": {
       "type": "string",
       "minLength": 1,
@@ -246,6 +248,114 @@
           }
         }
       }
+    },
+    "workspaceRoleControls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "editPredefined": {
+          "type": "boolean"
+        },
+        "protectedPermissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)*$",
+            "not": {
+              "pattern": "[^a-z0-9_.]"
+            }
+          },
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "customRoles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "allowedPermissions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)*$",
+                "not": {
+                  "pattern": "[^a-z0-9_.]"
+                }
+              },
+              "maxItems": 24,
+              "uniqueItems": true
+            },
+            "assignmentRoles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z]",
+                "not": {
+                  "pattern": "[^a-z0-9_]"
+                }
+              },
+              "maxItems": 128,
+              "uniqueItems": true
+            }
+          },
+          "required": ["enabled"]
+        }
+      },
+      "required": ["editPredefined"]
+    },
+    "rolePolicy": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z]",
+        "not": {
+          "pattern": "[^a-z0-9_]"
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "maxProperties": 256,
+        "propertyNames": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)*$",
+          "not": {
+            "pattern": "[^a-z0-9_.]"
+          }
+        },
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "enum": ["required", "forbidden"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "adjustable": {
+                  "const": true
+                },
+                "default": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["adjustable", "default"]
+            }
+          ]
+        }
+      }
     }
   },
   "required": [
@@ -257,5 +367,8 @@
     "roles",
     "ownerRole",
     "delegation"
-  ]
+  ],
+  "dependentRequired": {
+    "rolePolicy": ["workspaceRoleControls"]
+  }
 }
