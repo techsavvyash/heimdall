@@ -14,7 +14,7 @@ const persistence = join(root, "contracts/persistence");
 const foundationChecksum = "ef6d6f07c2541055a12cfe9231133a4d549035a776ef06dc5802878e17c55904";
 const readiness = "SELECT heimdall_v06.ready($1, 6, 6) AS ready";
 
-async function installBaseline(adminURL, generations = false) {
+async function installBaseline(adminURL, generations = false, extensions = false) {
   const temporary = await mkdtemp(join(tmpdir(), "heimdall-identity-migrate-"));
   try {
     // A process-mode image can package this same CLI and the shared SQL.
@@ -75,6 +75,18 @@ async function installBaseline(adminURL, generations = false) {
           ["--install-retirement-index", ...directory],
           ["--status", "managed-v5"],
         ];
+    if (extensions)
+      for (const feature of ["rolepolicy", "resources"]) {
+        commands.push(
+          [
+            "--initialize-" + feature + "-schema",
+            ...drained,
+            "--sql",
+            join(persistence, feature, "0001.sql"),
+          ],
+          ["--status", feature],
+        );
+      }
     for (const args of commands) {
       await execute(binary, args, {
         env: { ...process.env, HEIMDALL_MIGRATION_DATABASE_URL: adminURL },
@@ -286,6 +298,20 @@ export async function prepareDatabase(databaseURL, scope) {
         assert.equal(rows[0]?.ready, true, "Identity lab could not publish the protocol marker");
       });
       activated = true;
+    },
+    async activatePolicies() {
+      assert(activated, "A bound session database is required");
+      await installBaseline(adminURL, true, true);
+      await transact(adminURL, async (client) => {
+        await client.query(`
+         GRANT USAGE ON SCHEMA heimdall_resources,heimdall_rolepolicy TO ${writer};
+         GRANT SELECT ON ALL TABLES IN SCHEMA heimdall_resources,heimdall_rolepolicy TO ${writer};
+         GRANT INSERT,UPDATE ON heimdall_resources.incarnations,heimdall_resources.operations,
+           heimdall_rolepolicy.policies,heimdall_rolepolicy.operations TO ${writer};
+         GRANT INSERT,UPDATE,DELETE ON heimdall_resources.assignments TO ${writer};
+         GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA heimdall_resources TO ${writer};
+        `);
+      });
     },
     async activateAuthority() {
       assert(activated, "A bound session database is required");
