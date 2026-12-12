@@ -397,12 +397,14 @@ export function createResourceRuntime(options: Options) {
   }
 
   async function recover(
+    workspace: string,
     operationId: string,
     operator: string,
     proof: string,
     signal: AbortSignal,
   ): Promise<Receipt> {
     if (
+      !token(workspace) ||
       !digest(operationId) ||
       !canonicalUser(operator) ||
       typeof proof !== "string" ||
@@ -411,8 +413,9 @@ export function createResourceRuntime(options: Options) {
       Buffer.byteLength(proof) > 4096
     )
       throw new HeimdallError("invalid_argument");
-    const operation = await store.find(scope, operationId, signal);
-    if (!operation) throw new HeimdallError("not_found");
+    const operation = await store.find(scope, operationId, signal, workspace);
+    if (!operation || operation.command.resource.workspaceId !== workspace)
+      throw new HeimdallError("not_found");
     const command = operation.command;
     const def = configured(command.resource.type);
     validateCommand(command, scope, def);
