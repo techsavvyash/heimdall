@@ -151,6 +151,8 @@ jobs:
       - name: Install Kind
         if: matrix.stack == 'helm'
         run: go install sigs.k8s.io/kind@v0.31.0
+      - name: Install headless Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Check a clean developer deployment and repeat the upgrade
         run: bash tests/adoption/stack.sh ${{ matrix.stack }}
 

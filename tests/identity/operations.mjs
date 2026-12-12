@@ -5,7 +5,7 @@ import { policyOptions, setup } from "./policy-host.mjs";
 import { auditDecisions, receipts, verifyReceipts } from "./operations-audit.mjs";
 import { withDelivery } from "./operations-siem.mjs";
 import { verifyLifecycle } from "./operations-lifecycle.mjs";
-import { evidence } from "./operations-evidence.mjs";
+import { evidence } from "../acceptance/evidence.mjs";
 
 const processMode = process.argv[2] === "--process";
 const operationsProof = { pairs: [], checks: 0 };
@@ -34,7 +34,7 @@ async function operations(lab) {
         pair,
         async (base) => {
           const ctx = await setup(base);
-          const observe = observations.observer(lab, "O1", pair);
+          const observe = observations.observer(lab.options.config, "O1", pair);
           const local = await auditDecisions(ctx, observe);
           for (const s of ctx.secrets) secrets.add(s);
           entries.push({ pair, local, observe, lifecycle: new Map() });
@@ -62,7 +62,7 @@ async function operations(lab) {
     report("receipts");
     const { events, decisions } = await receipts(lab, secrets);
     for (const { pair, local, observe, lifecycle } of entries) {
-      const record = observations.observer(lab, "O5", pair);
+      const record = observations.observer(lab.options.config, "O5", pair);
       for (const [name, entry] of lifecycle) {
         const journal = events.filter(
           (e) =>
@@ -80,7 +80,7 @@ async function operations(lab) {
     operationsProof.decisions = decisions;
     report("replay");
     const recovery = await recover((pair, lost, next) => {
-      const observe = observations.observer(lab, "O1", pair);
+      const observe = observations.observer(lab.options.config, "O1", pair);
       observe("siem-outage-and-replay", {
         workspace: lost.workspace,
         processes: [lost.pid, next.pid],
