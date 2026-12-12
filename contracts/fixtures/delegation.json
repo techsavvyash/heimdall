@@ -56,6 +56,12 @@
       "permission": "workspace.manage"
     }
   },
+  "limitProofs": {
+    "missing-depth": [2],
+    "missing-lifetime": [1],
+    "zero-limits": [3],
+    "unbounded-limits": [4, 5]
+  },
   "invalidLimits": [
     {},
     {
@@ -93,6 +99,7 @@
         {
           "op": "grant",
           "id": "grant",
+          "proof": "ineligible-recipient",
           "actor": "humanA",
           "recipient": "humanB",
           "targets": ["readA"],
@@ -126,6 +133,7 @@
         {
           "op": "grant",
           "id": "cycle",
+          "proof": "delegation-cycle",
           "actor": "humanB",
           "recipient": "humanA",
           "targets": ["readA"],
@@ -170,6 +178,7 @@
         {
           "op": "grant",
           "id": "grant",
+          "proof": "ineligible-recipient",
           "actor": "humanA",
           "recipient": "agentA",
           "targets": ["readA"],
@@ -203,6 +212,7 @@
         {
           "op": "grant",
           "id": "cycle",
+          "proof": "delegation-cycle",
           "actor": "agentA",
           "recipient": "humanA",
           "targets": ["readA"],
@@ -255,6 +265,7 @@
         {
           "op": "grant",
           "id": "grant",
+          "proof": "ineligible-recipient",
           "actor": "agentA",
           "recipient": "agentB",
           "targets": ["readA"],
@@ -290,6 +301,7 @@
         {
           "op": "grant",
           "id": "cycle",
+          "proof": "delegation-cycle",
           "actor": "agentB",
           "recipient": "agentA",
           "targets": ["readA"],
@@ -342,6 +354,7 @@
         {
           "op": "grant",
           "id": "grant",
+          "proof": "ineligible-recipient",
           "actor": "agentA",
           "recipient": "humanA",
           "targets": ["readA"],
@@ -377,6 +390,7 @@
         {
           "op": "grant",
           "id": "cycle",
+          "proof": "delegation-cycle",
           "actor": "humanA",
           "recipient": "agentA",
           "targets": ["readA"],
@@ -878,6 +892,7 @@
         {
           "op": "grant",
           "id": "out-of-window",
+          "proof": "deadline-exceeds-limit",
           "actor": "humanA",
           "recipient": "agentA",
           "targets": ["readA"],
@@ -932,6 +947,7 @@
           "op": "check",
           "id": "task",
           "target": "readA",
+          "proof": "before-deadline",
           "wantDeadline": 3000
         },
         {
@@ -942,6 +958,7 @@
           "op": "check",
           "id": "task",
           "target": "readA",
+          "proof": "at-deadline",
           "expected": "forbidden"
         }
       ]

@@ -148,7 +148,15 @@ export async function pairLab(lab, pair, run, configured = authorityOptions(lab)
       };
       async function attach(
         entry,
-        { clientId = primary, peer, previousId, expected, slotKey, workloadId = randomUUID() } = {},
+        {
+          clientId = primary,
+          peer,
+          previousId,
+          expected,
+          slotKey,
+          workloadId = randomUUID(),
+          p = b,
+        } = {},
       ) {
         const signing = slotKey ?? (await key());
         const registration = {
@@ -166,12 +174,12 @@ export async function pairLab(lab, pair, run, configured = authorityOptions(lab)
           previousId,
         };
         const status = await control(
-          b,
+          p,
           previousId ? "rotateCredential" : "addCredential",
           input,
           expected,
         );
-        if (expected) return;
+        if (expected) return { input, signing };
         assert.equal(status.status, "confirmed");
         assert(status.credentialId);
         return {

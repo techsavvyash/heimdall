@@ -151,7 +151,7 @@ async function command(q, call) {
   if (q.op.startsWith("policy."))
     return policyCommand(q, app, actor, run, call, !!service, settings);
   if (q.op.startsWith("agent.") || q.op.startsWith("task."))
-    return authorityCommand(q, app, principals, run, call, !!service);
+    return authorityCommand(q, app, principals, run, call, !!service, pool);
   if (q.op.startsWith("directory")) {
     const scope = {
       ...config,
