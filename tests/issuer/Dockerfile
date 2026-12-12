@@ -1,4 +1,5 @@
 FROM ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b AS issuer
+FROM openfga/openfga:v1.22.0@sha256:9cf9a20af32a40434cd3a788c429879439ee9ea9abf65c9c200ee17cd43f769e AS openfga
 FROM node:24.13.1-alpine3.23@sha256:4f696fbf39f383c1e486030ba6b289a5d9af541642fc78ab197e584a113b9c03 AS javascript
 FROM postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac AS database
 FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS bindings-go
@@ -8,6 +9,11 @@ COPY sdk/go/go.mod sdk/go/go.sum ./
 RUN go mod download
 COPY sdk/go/internal/ ./internal/
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/worker-go ./internal/binding/testdata/worker
+
+FROM bindings-go AS identity-go
+COPY sdk/go/ ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/heimdall-migrate ./cmd/heimdall-migrate
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/identity-go ./testdata/identity-worker
 
 FROM javascript AS bindings-node
 WORKDIR /workspace
@@ -26,6 +32,11 @@ RUN pnpm --filter @techsavvyash/heimdall-sdk --prod deploy --legacy /out/sdk/typ
 RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown test/fixtures/binding-worker.ts \
     --platform node --format esm --external pg --file /out/sdk/typescript/worker.mjs
 
+FROM bindings-node AS identity-node
+COPY sdk/typescript/rolldown.config.ts ./sdk/typescript/rolldown.config.ts
+RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown -c
+COPY sdk/typescript/test/fixtures/identity-worker.mjs /out/sdk/typescript/test/fixtures/identity-worker.mjs
+
 # Copy the PostgreSQL filesystem without inheriting its VOLUME, EXPOSE or entrypoint.
 FROM scratch AS issuer-lab
 COPY --from=database / /
@@ -42,20 +53,50 @@ RUN ["node", "--test", "tests/issuer/process-stack.test.mjs"]
 ENTRYPOINT ["node", "tests/issuer/probe.mjs", "--process"]
 
 FROM issuer-lab AS qualification
-COPY --from=bindings-node /out/ ./
+ENV HEIMDALL_TEST_IDENTITY_MIGRATE=/app/heimdall-migrate
+COPY --from=openfga /openfga /usr/local/bin/openfga
+COPY --from=identity-node /out/ ./
+COPY --from=identity-node /workspace/sdk/typescript/dist/ ./sdk/typescript/dist/
 COPY --from=bindings-go /out/worker-go ./worker-go
+COPY --from=identity-go /out/heimdall-migrate ./heimdall-migrate
+COPY --from=identity-go /out/identity-go ./identity-go
 COPY tests/bindings/*.mjs tests/bindings/
-COPY contracts/persistence/bindings/0001.sql contracts/persistence/bindings/0001.sql
+COPY tests/identity/*.mjs tests/identity/
+COPY contracts/persistence/ contracts/persistence/
+COPY contracts/fixtures/tenant-model-v1.json contracts/fixtures/tenant-model-v1.json
 COPY <<'NODE' /app/qualification.mjs
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-const stages = [
-  ["issuer", "tests/issuer/probe.mjs"],
-  ["cross-SDK binding", "tests/bindings/probe.mjs"],
-];
 const bindingDiagnostic =
   /^Binding qualification failed (?:runtime error|Binding worker failed to exit cleanly|(?:ts|go) (?:worker ended or timed out at )?(?:begin|issue|verify|reserve|finish|bind|rotate|revoke)(?: result category)?)$/;
+const identityDiagnostic =
+  /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|cleanup)(?![\s\S])/;
+const stages = [
+  { label: "issuer", script: "tests/issuer/probe.mjs" },
+  { label: "cross-SDK binding", script: "tests/bindings/probe.mjs", diagnostic: bindingDiagnostic },
+  { label: "public identity", script: "tests/identity/probe.mjs", diagnostic: identityDiagnostic, identity: true },
+];
+
+function identityEvidence(output) {
+  const line = output.endsWith("\n") ? output.slice(0, -1) : output;
+  if (line.includes("\n") || line.includes("\r")) return;
+  try {
+    const checks = JSON.parse(line)?.identityProof?.checks;
+    if (!Number.isSafeInteger(checks) || checks < 40) return;
+    const expected = JSON.stringify({
+      identityProof: {
+        pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
+        profiles: ["browser", "native", "cli"],
+        checks,
+      },
+    });
+    if (line === expected) return expected;
+  } catch {
+    // A missing or malformed proof fails the stage without exposing its output.
+  }
+}
+
 let active;
 let interrupted = false;
 function stop() {
@@ -68,32 +109,38 @@ function stop() {
 
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-const deadline = setTimeout(stop, 12 * 60_000);
+const deadline = setTimeout(stop, 20 * 60_000);
 try {
-  for (const [label, script] of stages) {
-    let passed = false;
+  for (const { label, script, diagnostic, identity } of stages) {
+    let code;
     let diagnostics = "";
+    let output = "";
+    const outputLimit = 4096;
     try {
+      const env = { PATH: "/usr/local/bin:/usr/bin:/bin" };
+      if (identity) env.HEIMDALL_TEST_IDENTITY_MIGRATE = "/app/heimdall-migrate";
       active = spawn(process.execPath, [script, "--process"], {
-        env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
-        stdio: ["ignore", "inherit", "pipe"],
+        env,
+        stdio: ["ignore", identity ? "pipe" : "inherit", "pipe"],
       });
       active.stderr.setEncoding("utf8").on("data", (chunk) => {
         diagnostics += chunk.slice(0, 4096 - diagnostics.length);
       });
-      const [code] = await once(active, "close");
-      passed = code === 0 && !interrupted;
+      active.stdout?.setEncoding("utf8").on("data", (chunk) => {
+        output += chunk.slice(0, outputLimit - output.length);
+      });
+      [code] = await once(active, "close");
     } finally {
       active = undefined;
     }
-    if (!passed) {
-      const safe = label === "cross-SDK binding"
-        ? diagnostics.split("\n").find((line) => bindingDiagnostic.test(line))
-        : undefined;
+    const proof = identity && output.length < outputLimit && identityEvidence(output);
+    if (code !== 0 || interrupted || (identity && !proof)) {
+      const safe = diagnostic && diagnostics.split("\n").find((line) => diagnostic.test(line));
       console.error(safe ?? `The ${label} qualification did not complete successfully.`);
       process.exitCode = 1;
       break;
     }
+    if (proof) console.log(proof);
   }
 } catch {
   console.error("The qualification worker could not start.");
