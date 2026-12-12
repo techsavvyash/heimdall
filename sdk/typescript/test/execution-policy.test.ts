@@ -46,6 +46,29 @@ describe("execution proof", () => {
     expect(registry.rule("web@product", "read")?.delegateWith).toBeUndefined();
     expect(registry.rule("web@product", "unregistered")).toBeUndefined();
   });
+  it("never infers role changes or recovery rights from a role listing or broad business grants", () => {
+    const clients = new ClientRegistry(
+      [
+        {
+          clientId: "reader",
+          principals: ["human"],
+          modes: ["independent"],
+          allGranted: true,
+          administration: ["roles.list", "role_policy.read", "resource.grant"],
+        },
+      ],
+      known,
+    );
+    expect(clients.control("reader", "role_policy.read")).toBe(true);
+    expect(clients.control("reader", "resource.grant")).toBe(true);
+    for (const action of [
+      "role_policy.set",
+      "role_policy.migrate",
+      "resource.revoke",
+      "resource.recover",
+    ])
+      expect(clients.control("reader", action)).toBe(false);
+  });
   it("does not retain mutable product configuration", () => {
     const rules = [{ permission: "read", delegateWith: "can.delegate" }];
     const clients = new ClientRegistry([{ ...fixture.clients[0]!, permissions: rules }], known);

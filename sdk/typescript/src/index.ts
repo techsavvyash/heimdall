@@ -1,3 +1,4 @@
+export type { RolePolicy, WorkspaceRolePolicyOptions } from "./internal/role-policy.js";
 export type { PermissionDecision } from "./internal/permission-snapshot.js";
 export type { AuthorityOptions } from "./internal/execution/authority.js";
 export type {

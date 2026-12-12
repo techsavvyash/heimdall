@@ -59,6 +59,9 @@ import { parseIdentityContext } from "./internal/identity-context.js";
 import { parseDeployment } from "./internal/configuration.js";
 import { discoverOIDC } from "./internal/oidc-discovery.js";
 import type { PermissionDecision, SnapshotSource } from "./internal/permission-snapshot.js";
+import type { RolePolicy, WorkspaceRolePolicyOptions } from "./internal/role-policy.js";
+import { createRolePolicyRuntime } from "./internal/role-policy-runtime.js";
+import { policyAdministration } from "./internal/policy-administration.js";
 import { PinnedModel } from "./internal/model-binding.js";
 import { AuditedAuthentication } from "./internal/audited-authentication.js";
 import { bounded } from "./internal/audited-decision.js";
@@ -98,6 +101,7 @@ export type RuntimeStorage = {
   };
 };
 export type RuntimeOptions = {
+  rolePolicy?: WorkspaceRolePolicyOptions;
   /** Maximum number of tuples per OpenFGA batch request. Defaults to 50. */
   permissionBatchSize?: number;
   /** Direct human clients with bound identity. Use authority.clients when enabling tasks. */
@@ -201,7 +205,11 @@ export type Tenant = Partial<Handoffs> &
       permission: string,
       options: ResourceDiscoveryOptions,
     ): ResourceDiscovery;
-    memberships?: Memberships;
+    rolePolicy?: RolePolicy;
+    memberships?: Memberships & {
+      assignWorkspaceRole?: RolePolicy["assign"];
+      unassignWorkspaceRole?: RolePolicy["unassign"];
+    };
     retire?(
       actor: Principal,
       input: WorkspaceRetirementInput,
@@ -476,6 +484,28 @@ function configureRuntime(
     options.authority === undefined
       ? undefined
       : captureAuthority(options.authority, identity, known);
+  const roleOptions =
+    options.rolePolicy === undefined
+      ? undefined
+      : options.rolePolicy &&
+        Object.freeze({
+          authorize: options.rolePolicy.authorize,
+          authorizeGrant: options.rolePolicy.authorizeGrant,
+          authorizeMaintenance: options.rolePolicy.authorizeMaintenance,
+          verifyQuiescence: options.rolePolicy.verifyQuiescence,
+        });
+  if (
+    (options.rolePolicy !== undefined) !== !!artifact.rolePolicy ||
+    (artifact.rolePolicy &&
+      (!roleOptions ||
+        Object.values(roleOptions).some((v) => typeof v !== "function") ||
+        !managed ||
+        !workspace ||
+        !operations ||
+        !boundSessions ||
+        !(authorityConfig || humanClients)))
+  )
+    throw new HeimdallError("invalid_argument");
   const freshnessMs = identity ? 0 : (options.identityFreshnessMs ?? 60000);
   const profile = config.transportProfile ?? "production";
   const directory =
@@ -518,6 +548,7 @@ function configureRuntime(
     identity,
     boundSessions,
     authorityConfig,
+    roleOptions,
     humanClients,
     profile,
     directory,
@@ -562,6 +593,7 @@ export function initializeRuntime(
       identity,
       boundSessions,
       authorityConfig,
+      roleOptions,
       humanClients,
       profile,
       directory,
@@ -604,6 +636,63 @@ export function initializeRuntime(
           lifetime,
         ),
     );
+    const controls = policyAdministration({
+      auth: authentication,
+      productId: config.productId,
+      environment: config.environment,
+      issuer: config.issuer,
+      modelId: config.openfga.modelId,
+      manifestVersion: config.manifestVersion,
+      policyVersion,
+      model,
+      append,
+    });
+    const rolesRuntime = yield* domainSync(() =>
+      createRolePolicyRuntime({
+        productId: config.productId,
+        environment: config.environment,
+        graph: model,
+        ...(roleOptions && boundSessions && artifact.rolePolicy
+          ? {
+              pool: boundSessions.pool,
+              options: roleOptions,
+              definition: {
+                mapping: artifact.rolePolicy,
+                binding: {
+                  storeId: config.openfga.storeId,
+                  modelId: config.openfga.modelId,
+                  modelHash: artifact.modelHash,
+                  manifestVersion: config.manifestVersion,
+                },
+              },
+            }
+          : {}),
+        verifyActor: (scope, actor, action, signal) =>
+          controls.verify(actor, scope.workspaceId, "role_policy." + action, signal),
+        hasPermission: (scope, actor, p, signal) =>
+          tenant(scope.workspaceId).promise.can(actor, p, { signal }),
+        audit: (scope, actor, event) =>
+          controls.audit(
+            actor,
+            scope.workspaceId,
+            "role_policy." + event.action,
+            event.phase,
+            event.operationId,
+            [
+              event.role ?? "",
+              event.target ?? "",
+              event.permissions ?? [],
+              event.recovery ?? false,
+            ],
+          ),
+      }),
+    );
+    if (rolesRuntime && managed) {
+      yield* providerPromise(() => bounded(rolesRuntime.ready, signal), signal);
+      yield* domainSync(() => model.bindMembership(rolesRuntime.membershipTuple));
+      const allows = managed.allows;
+      managed.allows = async (id, s) => (await allows(id, s)) && rolesRuntime.allows(id, s);
+    }
     const onboarding =
       operations &&
       managedOnboarding(
@@ -872,7 +961,9 @@ export function initializeRuntime(
           signal,
         );
       };
+      const rolePolicy = rolesRuntime?.tenant(id);
       const promise: Tenant = Object.freeze({
+        ...(rolePolicy ? { rolePolicy } : {}),
         ...authority?.tenant(id),
         permissions: (actor: DecisionActor, call: { signal: AbortSignal }) =>
           runRequest(call, (signal) => permissions(actor, signal)),
@@ -886,6 +977,12 @@ export function initializeRuntime(
               ...administration,
               memberships: Object.freeze({
                 ...administration.memberships,
+                ...(rolePolicy
+                  ? {
+                      assignWorkspaceRole: rolePolicy.assign,
+                      unassignWorkspaceRole: rolePolicy.unassign,
+                    }
+                  : {}),
                 list: (actor: Principal, query: MemberQuery) =>
                   runRequest(query, (signal) =>
                     domainPromise(() =>
