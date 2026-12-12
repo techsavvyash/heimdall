@@ -161,16 +161,18 @@ type GrantRecord struct {
 	Targets           []Target         `json:"targets"`
 	AllowRedelegation bool             `json:"allowRedelegation"`
 	Parent            *RecordReference `json:"parent,omitempty"`
+	IssuerExecution   *RecordReference `json:"issuerExecution,omitempty"`
 	Revoked           bool             `json:"revoked"`
 }
 
 type InstructionRecord struct {
 	stateHeader
-	Initiator Participant `json:"initiator"`
-	Executor  Participant `json:"executor"`
-	ClientID  string      `json:"clientId"`
-	Audience  string      `json:"audience"`
-	Target    Target      `json:"target"`
+	Initiator       Participant      `json:"initiator"`
+	Executor        Participant      `json:"executor"`
+	ClientID        string           `json:"clientId"`
+	Audience        string           `json:"audience"`
+	Target          Target           `json:"target"`
+	IssuerExecution *RecordReference `json:"issuerExecution,omitempty"`
 }
 
 type ExecutionRecord struct {

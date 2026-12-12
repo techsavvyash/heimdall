@@ -25,8 +25,10 @@ type pendingWrite struct {
 
 func (p pendingWrite) checkDeadline() error {
 	for _, check := range p.deadlines {
-		if err := check(); err != nil {
-			return err
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

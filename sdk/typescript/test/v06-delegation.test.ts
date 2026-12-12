@@ -374,7 +374,7 @@ it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_PAIR)(
     const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_DELEGATION_DB });
     try {
       const phase = process.env.HEIMDALL_TEST_DELEGATION_PAIR;
-      const testCase = fixture.cases[0]!;
+      const testCase = fixture.cases.find(({ name }) => name === "agent-to-agent")!;
       const steps =
         phase === "seed"
           ? testCase.steps
@@ -382,7 +382,8 @@ it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_PAIR)(
               ...testCase.steps.slice(0, -1),
               { op: "check", id: "task", target: "readA", expected: "forbidden" },
             ];
-      expect(await runCase({ ...testCase, steps }, new PostgresStore(pool), "sdk-pair")).toBe(
+      const workspace = process.env.HEIMDALL_TEST_DELEGATION_PAIR_SCOPE ?? "sdk-pair";
+      expect(await runCase({ ...testCase, steps }, new PostgresStore(pool), workspace)).toBe(
         steps.length,
       );
     } finally {
@@ -443,6 +444,51 @@ it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_DB)(
         }),
       ).rejects.toMatchObject({ code: "unavailable" });
       expect(checks).toBe(1);
+    } finally {
+      await pool.end();
+    }
+  },
+);
+
+it.skipIf(!process.env.HEIMDALL_TEST_DELEGATION_DB)(
+  "keeps an expired staged mutation out of storage",
+  async () => {
+    const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_DELEGATION_DB, max: 1 });
+    const expiresAt = fixture.now + 1000;
+    let remaining = 2;
+    let expireAtCommit = true;
+    const engine = new Engine(
+      new PostgresStore(pool),
+      { eligibility: async () => 1, check: async () => true },
+      {
+        delegation: { maxDepth: 1, maxLifetimeMs: 1000 },
+        now: () => (expireAtCommit && remaining-- === 0 ? expiresAt : fixture.now),
+      },
+    );
+    const scope = {
+      productId: "phase3",
+      environment: "test",
+      workspaceId: "ts-expiry-" + process.pid,
+    };
+    const command: CreateGrant = {
+      operationId: "create",
+      grantId: "grant",
+      caller: { actor: actor("humanA"), clientId: "operator", audience: "product" },
+      recipient: actor("agentA"),
+      targets: [target("readA")],
+      expiresAt,
+      allowRedelegation: false,
+    };
+    try {
+      await expect(engine.createGrant(scope, command, signal)).rejects.toMatchObject({
+        code: "forbidden",
+      });
+      expireAtCommit = false;
+      await expect(engine.createGrant(scope, command, signal)).resolves.toEqual({
+        kind: "grant",
+        id: "grant",
+        revision: 1,
+      });
     } finally {
       await pool.end();
     }

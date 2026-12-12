@@ -187,6 +187,9 @@ func (e *Engine) resolve(ctx context.Context, snapshot Snapshot, scope Scope, ev
 		if err := e.recheckParticipant(ctx, scope, instruction.Executor); err != nil {
 			return resolved{}, err
 		}
+		if err := requireIssuingExecution(ctx, snapshot, issuerOfInstruction(instruction)); err != nil {
+			return resolved{}, err
+		}
 		return resolved{executor: instruction.Executor, authority: evidence.Executor, instruction: instruction}, nil
 	default:
 		executor, err := e.participant(ctx, scope, evidence.Executor)
@@ -223,11 +226,19 @@ func (e *Engine) exercise(ctx context.Context, scope Scope, evidence ExecutionEv
 }
 
 func (e *Engine) request(ctx context.Context, scope Scope, instruction *InstructionRecord) error {
-	return e.requireAuthority(ctx, scope, AuthorityCheck{
-		Purpose: "request", Actor: instruction.Initiator.Actor, Subject: instruction.Initiator.Actor,
-		Authority: instruction.Executor.Actor, Recipient: &instruction.Executor.Actor,
+	check := AuthorityCheck{
+		Actor: instruction.Initiator.Actor, Subject: instruction.Initiator.Actor,
 		ClientID: instruction.ClientID, Audience: instruction.Audience, Target: instruction.Target,
-	})
+	}
+	if instruction.IssuerExecution != nil {
+		independent := check
+		independent.Purpose, independent.Authority = "independent", instruction.Initiator.Actor
+		if err := e.requireAuthority(ctx, scope, independent); err != nil {
+			return err
+		}
+	}
+	check.Purpose, check.Authority, check.Recipient = "request", instruction.Executor.Actor, &instruction.Executor.Actor
+	return e.requireAuthority(ctx, scope, check)
 }
 
 func (e *Engine) now() (int64, error) {

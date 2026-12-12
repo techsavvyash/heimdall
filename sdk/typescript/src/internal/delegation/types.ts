@@ -146,6 +146,7 @@ export interface GrantRecord extends StateHeader {
   readonly targets: readonly Target[];
   readonly allowRedelegation: boolean;
   readonly parent?: RecordReference;
+  readonly issuerExecution?: RecordReference;
   readonly revoked: boolean;
 }
 
@@ -156,6 +157,7 @@ export interface InstructionRecord extends StateHeader {
   readonly clientId: string;
   readonly audience: string;
   readonly target: Target;
+  readonly issuerExecution?: RecordReference;
 }
 
 export interface ExecutionRecord extends StateHeader {

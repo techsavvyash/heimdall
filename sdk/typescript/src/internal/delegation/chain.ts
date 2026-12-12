@@ -5,6 +5,7 @@ import type {
   GrantRecord,
   LiveAuthority,
   Participant,
+  RecordReference,
   Scope,
   Snapshot,
   Target,
@@ -98,6 +99,10 @@ export async function activeChain(
     if (participants.has(grantor)) forbidden();
     participants.add(grantor);
     await recheckParticipant(scope, live, grant.grantor, signal);
+    await requireIssuingExecution(snapshot, {
+      ...grant,
+      issuer: grant.grantor,
+    });
     chain.push(grant);
     id = grant.parent?.id;
   }
@@ -142,12 +147,10 @@ export async function requireDelegatedTarget(
     audience: root.audience,
     target,
   };
-  await requireAuthority(
-    live,
-    scope,
-    { ...exercise, actor: root.grantor.actor, clientId: root.clientId },
-    signal,
-  );
+  const rootCheck = { ...exercise, actor: root.grantor.actor, clientId: root.clientId };
+  if (root.issuerExecution !== undefined)
+    await requireAuthority(live, scope, { ...rootCheck, purpose: "independent" }, signal);
+  await requireAuthority(live, scope, rootCheck, signal);
   if (execution !== undefined)
     await requireAuthority(
       live,
@@ -155,4 +158,50 @@ export async function requireDelegatedTarget(
       { ...exercise, actor: execution.executor, clientId: execution.clientId },
       signal,
     );
+}
+
+interface IssuedAuthority {
+  readonly issuer: Participant;
+  readonly issuerExecution?: RecordReference;
+  readonly parent?: RecordReference;
+  readonly clientId: string;
+  readonly audience: string;
+  readonly issuedAt: number;
+  readonly expiresAt: number;
+  readonly targets: readonly Target[];
+}
+
+export async function requireIssuingExecution(
+  snapshot: Snapshot,
+  grant: IssuedAuthority,
+): Promise<void> {
+  const { issuerExecution, issuer, parent } = grant;
+  if (issuerExecution === undefined) {
+    if (issuer.actor.kind === "agent" || parent !== undefined) forbidden();
+    return;
+  }
+  const source = await snapshot.get("execution", issuerExecution.id);
+  if (
+    source === undefined ||
+    source.revision !== issuerExecution.revision ||
+    !sameActor(source.executor.actor, issuer.actor) ||
+    source.executor.generation !== issuer.generation ||
+    source.evidence.clientId !== grant.clientId ||
+    source.evidence.audience !== grant.audience ||
+    source.issuedAt > grant.issuedAt ||
+    source.expiresAt < grant.expiresAt ||
+    grant.targets.some((target) => !includesTarget(source.targets, target))
+  )
+    forbidden();
+  if (parent === undefined) {
+    if (source.evidence.mode !== "independent" || !sameActor(source.authority, issuer.actor))
+      forbidden();
+  } else if (
+    source.evidence.mode !== "delegated" ||
+    source.evidence.authorityId !== parent.id ||
+    source.reference?.id !== parent.id ||
+    source.reference.revision > parent.revision
+  ) {
+    forbidden();
+  }
 }

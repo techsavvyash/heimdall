@@ -378,12 +378,20 @@ func TestPostgresDelegationPair(t *testing.T) {
 	defer db.Close()
 
 	fixture := loadFixture(t)
-	testCase := fixture.Cases[0]
+	index := slices.IndexFunc(fixture.Cases, func(c fixtureCase) bool { return c.Name == "agent-to-agent" })
+	if index < 0 {
+		t.Fatal("missing agent delegation fixture")
+	}
+	testCase := fixture.Cases[index]
 	testCase.Steps = append(testCase.Steps,
-		fixtureStep{Op: "revoke", ID: "grant", Actor: "humanA", Revision: 1, WantRevision: 2},
+		fixtureStep{Op: "revoke", ID: "grant", Actor: "agentA", ParentTask: "issuing", Revision: 1, WantRevision: 2},
 		fixtureStep{Op: "check", ID: "task", Target: "readA", Expected: "forbidden"},
 	)
-	runCase(t, fixture, testCase, NewPostgresStore(db), "sdk-pair", nil)
+	scope := os.Getenv("HEIMDALL_TEST_DELEGATION_PAIR_SCOPE")
+	if scope == "" {
+		scope = "sdk-pair"
+	}
+	runCase(t, fixture, testCase, NewPostgresStore(db), scope, nil)
 }
 
 func TestPostgresRejectsChangedObservedRevision(t *testing.T) {
@@ -428,5 +436,49 @@ func TestPostgresRejectsChangedObservedRevision(t *testing.T) {
 	})
 	if !errors.Is(err, contract.ErrUnavailable) || checks != 1 {
 		t.Fatalf("stale read returned %v after %d callbacks", err, checks)
+	}
+}
+
+func TestPostgresRefusesExpiredStagedMutation(t *testing.T) {
+	dsn := os.Getenv("HEIMDALL_TEST_DELEGATION_DB")
+	if dsn == "" {
+		t.Skip("disposable PostgreSQL not configured")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal("open PostgreSQL")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	fixture := loadFixture(t)
+	expiresAt, remaining := fixture.Now+1000, 2
+	expireAtCommit := true
+	engine, err := NewEngine(NewPostgresStore(db), &fixtureLive{available: true}, EngineOptions{
+		Delegation: &Limits{MaxDepth: 1, MaxLifetimeMS: 1000},
+		Now: func() int64 {
+			if expireAtCommit {
+				remaining--
+				if remaining < 0 {
+					return expiresAt
+				}
+			}
+			return fixture.Now
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{ProductID: "phase3", Environment: "test", WorkspaceID: fmt.Sprintf("go-expiry-%d", os.Getpid())}
+	command := CreateGrant{
+		OperationID: "create", GrantID: "grant",
+		Caller:    Caller{Actor: fixture.Actors["humanA"], ClientID: "operator", Audience: "product"},
+		Recipient: fixture.Actors["agentA"], Targets: []Target{fixture.Targets["readA"]}, ExpiresAt: expiresAt,
+	}
+	if _, err := engine.CreateGrant(t.Context(), scope, command); !errors.Is(err, contract.ErrForbidden) {
+		t.Fatalf("expired staged grant returned %v", err)
+	}
+	expireAtCommit = false
+	if result, err := engine.CreateGrant(t.Context(), scope, command); err != nil || result.Revision != 1 {
+		t.Fatalf("retry returned %+v, %v", result, err)
 	}
 }

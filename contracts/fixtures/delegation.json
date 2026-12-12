@@ -196,6 +196,14 @@
       },
       "steps": [
         {
+          "op": "bind",
+          "id": "issuing",
+          "mode": "independent",
+          "actor": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 8500
+        },
+        {
           "op": "generation",
           "actor": "agentB",
           "generation": 0
@@ -208,7 +216,8 @@
           "targets": ["readA"],
           "expiresAt": 7000,
           "redelegate": false,
-          "expected": "forbidden"
+          "expected": "forbidden",
+          "parentTask": "issuing"
         },
         {
           "op": "generation",
@@ -222,7 +231,8 @@
           "recipient": "agentB",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false
+          "redelegate": false,
+          "parentTask": "issuing"
         },
         {
           "op": "bind",
@@ -251,6 +261,14 @@
       },
       "steps": [
         {
+          "op": "bind",
+          "id": "issuing",
+          "mode": "independent",
+          "actor": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 8500
+        },
+        {
           "op": "generation",
           "actor": "humanA",
           "generation": 0
@@ -263,7 +281,8 @@
           "targets": ["readA"],
           "expiresAt": 7000,
           "redelegate": false,
-          "expected": "forbidden"
+          "expected": "forbidden",
+          "parentTask": "issuing"
         },
         {
           "op": "generation",
@@ -277,7 +296,8 @@
           "recipient": "humanA",
           "targets": ["readA"],
           "expiresAt": 7000,
-          "redelegate": false
+          "redelegate": false,
+          "parentTask": "issuing"
         },
         {
           "op": "bind",
@@ -1119,6 +1139,316 @@
           "id": "task",
           "target": "readA",
           "wantAuthority": "humanA"
+        }
+      ]
+    },
+    {
+      "name": "independent-task-issues-and-owns-grant",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "bind",
+          "id": "issuing",
+          "mode": "independent",
+          "actor": "agentA",
+          "targets": ["readA", "readB"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "bind",
+          "id": "other",
+          "mode": "independent",
+          "actor": "agentA",
+          "targets": ["readA", "readB"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "agentA",
+          "recipient": "humanB",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "agentA",
+          "recipient": "humanB",
+          "targets": ["deleteA"],
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "agentA",
+          "recipient": "humanB",
+          "targets": ["readA"],
+          "expiresAt": 6001,
+          "parentTask": "issuing",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "delegate",
+          "allowed": false,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "agentA",
+          "recipient": "humanB",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "delegate",
+          "allowed": true,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "agentA",
+          "recipient": "humanB",
+          "targets": ["readA", "readB"],
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "redelegate": true
+        },
+        {
+          "op": "bind",
+          "id": "recipient",
+          "mode": "delegated",
+          "actor": "humanB",
+          "targets": ["readA", "readB"],
+          "expiresAt": 4900,
+          "reference": "root"
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readA",
+          "wantActor": "humanB",
+          "wantAuthority": "agentA"
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "agentA",
+          "parentTask": "other",
+          "revision": 1,
+          "targets": ["readA"],
+          "expiresAt": 4000,
+          "redelegate": true,
+          "expected": "forbidden"
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "agentA",
+          "parentTask": "issuing",
+          "revision": 1,
+          "targets": ["readA"],
+          "expiresAt": 4000,
+          "redelegate": true,
+          "wantRevision": 2
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readA",
+          "wantDeadline": 4000
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readB",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "independent",
+          "allowed": false,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "independent",
+          "allowed": true,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "revoke",
+          "id": "root",
+          "actor": "agentA",
+          "revision": 2,
+          "parentTask": "other",
+          "expected": "forbidden"
+        },
+        {
+          "op": "revoke",
+          "id": "root",
+          "actor": "agentA",
+          "revision": 2,
+          "parentTask": "issuing",
+          "wantRevision": 3
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readA",
+          "expected": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "independent-task-requests-exact-instruction",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "bind",
+          "id": "issuing",
+          "mode": "independent",
+          "actor": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "target": "readA",
+          "expiresAt": 5000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "target": "readB",
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "expected": "forbidden"
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "target": "readA",
+          "expiresAt": 6001,
+          "parentTask": "issuing",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "request",
+          "allowed": false,
+          "subject": "agentA",
+          "recipient": "agentB",
+          "client": "executor"
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "target": "readA",
+          "expiresAt": 5000,
+          "parentTask": "issuing",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "request",
+          "allowed": true,
+          "subject": "agentA",
+          "recipient": "agentB",
+          "client": "executor"
+        },
+        {
+          "op": "instruct",
+          "id": "request",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "target": "readA",
+          "expiresAt": 5000,
+          "parentTask": "issuing"
+        },
+        {
+          "op": "bind",
+          "id": "instructed",
+          "mode": "instructed",
+          "actor": "agentB",
+          "targets": ["readA"],
+          "expiresAt": 4800,
+          "reference": "request"
+        },
+        {
+          "op": "check",
+          "id": "instructed",
+          "target": "readA",
+          "wantAuthority": "agentB",
+          "wantActor": "agentB",
+          "wantInitiator": "agentA"
+        },
+        {
+          "op": "instruct",
+          "id": "second",
+          "actor": "agentB",
+          "recipient": "agentC",
+          "target": "readA",
+          "expiresAt": 4000,
+          "parentTask": "instructed",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "second",
+          "actor": "agentB",
+          "recipient": "agentC",
+          "targets": ["readA"],
+          "expiresAt": 4000,
+          "parentTask": "instructed",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "independent",
+          "allowed": false,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "verify",
+          "id": "instructed",
+          "expected": "forbidden"
         }
       ]
     }
