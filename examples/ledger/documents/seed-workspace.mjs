@@ -63,14 +63,19 @@ async function signIn(client, clientId, user, signal) {
 
 async function withSession(client, settings, user, signal, use) {
   const { issuer, clientId } = settings.config;
+  const subject = user.id;
   const session = await signIn(client, clientId, user, signal);
   const credential = { handle: session.handle, clientId };
+  async function authenticateActor() {
+    const actor = await client.authenticate(credential, { signal });
+    if (actor.issuer !== issuer || actor.subject !== subject)
+      throw new Error("Documents seed authenticated an unexpected account");
+    return actor;
+  }
+
   let outcome;
   try {
-    const actor = await client.authenticate(credential, { signal });
-    if (actor.issuer !== issuer || actor.subject !== user.id)
-      throw new Error("Documents seed authenticated an unexpected account");
-    outcome = { value: await use(actor) };
+    outcome = { value: await use(authenticateActor) };
   } catch (error) {
     outcome = { error };
   }
@@ -105,10 +110,10 @@ function operatorClient(settings, pool, owner, signal) {
   });
 }
 
-async function workspaceReceipt(client, settings, owner, signal) {
+async function workspaceReceipt(client, settings, authenticateOwner, signal) {
   const call = { signal };
   let status = await client.onboarding.create(
-    owner,
+    await authenticateOwner(),
     { name: workspaceName, idempotencyKey: workspaceKey },
     call,
   );
@@ -117,7 +122,7 @@ async function workspaceReceipt(client, settings, owner, signal) {
     status.status === "pending" &&
     status.reason !== "recovery_required"
   )
-    status = await client.onboarding.resume(owner, status.operationId, call);
+    status = await client.onboarding.resume(await authenticateOwner(), status.operationId, call);
   if (status.status !== "active")
     throw new Error(
       "Documents workspace creation is unconfirmed. Inspect its managed operation before retrying.",
@@ -127,13 +132,18 @@ async function workspaceReceipt(client, settings, owner, signal) {
   return status.workspaceId;
 }
 
-async function checkRole(settings, tenant, actor, role, signal) {
+async function identityFor(authenticateActor) {
+  const { issuer, subject } = await authenticateActor();
+  return { issuer, subject };
+}
+
+async function checkRole(settings, tenant, authenticateActor, role, signal) {
   const call = { signal };
-  const assigned = await tenant.roles(actor, call);
+  const assigned = await tenant.roles(await authenticateActor(), call);
   if (assigned.length !== (role ? 1 : 0) || (role && assigned[0] !== role))
     throw new Error("Documents workspace role grants have drifted");
   const granted = role ? settings.manifest.roles[role] : [];
-  const decisions = await tenant.checkPermissions(actor, permissions, call);
+  const decisions = await tenant.checkPermissions(await authenticateActor(), permissions, call);
   if (
     decisions.length !== permissions.length ||
     decisions.some(
@@ -155,19 +165,26 @@ function requireConfirmed(receipt, workspaceId) {
 export async function seedWorkspace(settings, pool, users, signal) {
   checkSettings(settings, users);
   const client = await operatorClient(settings, pool, users.owner, signal);
-  return withSession(client, settings, users.owner, signal, async (owner) => {
-    const workspaceId = await workspaceReceipt(client, settings, owner, signal);
+  return withSession(client, settings, users.owner, signal, async (authenticateOwner) => {
+    const workspaceId = await workspaceReceipt(client, settings, authenticateOwner, signal);
     const tenant = client.tenant(workspaceId);
-    return withSession(client, settings, users.reader, signal, (reader) =>
-      withSession(client, settings, users.publisher, signal, async (publisher) => {
-        const actors = { owner, reader, publisher };
+    return withSession(client, settings, users.reader, signal, (authenticateReader) =>
+      withSession(client, settings, users.publisher, signal, async (authenticatePublisher) => {
+        const authenticate = {
+          owner: authenticateOwner,
+          reader: authenticateReader,
+          publisher: authenticatePublisher,
+        };
         if (settings.workspaceId === undefined) {
+          const targets = {
+            reader: await identityFor(authenticateReader),
+            publisher: await identityFor(authenticatePublisher),
+          };
           for (const role of ["reader", "publisher"]) {
-            const { issuer, subject } = actors[role];
             const receipt = await tenant.memberships.add(
-              owner,
+              await authenticateOwner(),
               {
-                target: { issuer, subject },
+                target: targets[role],
                 roles: [role],
                 idempotencyKey: "documents-development-member-" + role + "-v1",
               },
@@ -176,7 +193,8 @@ export async function seedWorkspace(settings, pool, users, signal) {
             requireConfirmed(receipt, workspaceId);
           }
         }
-        for (const role of roles) await checkRole(settings, tenant, actors[role], role, signal);
+        for (const role of roles)
+          await checkRole(settings, tenant, authenticate[role], role, signal);
         return { workspaceId };
       }),
     );
@@ -198,15 +216,16 @@ export async function setReader(settings, pool, users, enabled, operationId, sig
       "Documents reader change requires an initialized workspace and an operation key",
     );
   const client = await operatorClient(settings, pool, users.owner, signal);
-  return withSession(client, settings, users.owner, signal, async (owner) => {
-    const workspaceId = await workspaceReceipt(client, settings, owner, signal);
+  return withSession(client, settings, users.owner, signal, async (authenticateOwner) => {
+    const workspaceId = await workspaceReceipt(client, settings, authenticateOwner, signal);
     const tenant = client.tenant(workspaceId);
-    await checkRole(settings, tenant, owner, "owner", signal);
-    return withSession(client, settings, users.reader, signal, async (actor) => {
+    await checkRole(settings, tenant, authenticateOwner, "owner", signal);
+    return withSession(client, settings, users.reader, signal, async (authenticateReader) => {
       const input = {
-        target: { issuer: actor.issuer, subject: actor.subject },
+        target: await identityFor(authenticateReader),
         idempotencyKey: operationId,
       };
+      const owner = await authenticateOwner();
       const receipt = enabled
         ? await tenant.memberships.add(owner, { ...input, roles: ["reader"] }, { signal })
         : await tenant.memberships.remove(
@@ -215,7 +234,7 @@ export async function setReader(settings, pool, users, enabled, operationId, sig
             { signal },
           );
       requireConfirmed(receipt, workspaceId);
-      await checkRole(settings, tenant, actor, enabled ? "reader" : undefined, signal);
+      await checkRole(settings, tenant, authenticateReader, enabled ? "reader" : undefined, signal);
       return receipt;
     });
   });
