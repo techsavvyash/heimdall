@@ -165,6 +165,33 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
     } finally {
       await pool.query("DROP TRIGGER reject_receipt ON heimdall_bindings.receipts");
     }
+    // An unresponsive primary can hold row and relation locks after a
+    // client disconnect. Require server-side deadlines in both workers.
+    const blocker = await pool.connect();
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(
+        "LOCK TABLE heimdall_bindings.epochs, heimdall_bindings.families IN ACCESS EXCLUSIVE MODE",
+      );
+      await Promise.all([
+        write.request(scope, blocked, "unavailable"),
+        verify(unaffected.family, "unavailable"),
+      ]);
+      const waiting = await blocker.query(`SELECT count(*)::integer AS n FROM pg_catalog.pg_locks
+        WHERE NOT granted AND relation IN ('heimdall_bindings.epochs'::regclass,'heimdall_bindings.families'::regclass)`);
+      assert.equal(
+        waiting.rows[0].n,
+        0,
+        "A worker retained a blocked statement after reporting failure",
+      );
+    } finally {
+      try {
+        await blocker.query("ROLLBACK");
+      } finally {
+        blocker.release();
+      }
+    }
+    await verify(unaffected.family);
     const inFlight = await begin();
     const delayedLogin = await fixture.login(other, fixture.web, flowHash(inFlight));
     const clientCutoff = await write.request(scope, blocked);
@@ -318,6 +345,7 @@ async function provePair({ stack, paths, fixture, pool, writer, reader }) {
       rotation: true,
       unboundRefused: true,
       outageClosed: true,
+      blockedStatementsReleased: true,
     };
   } finally {
     await Promise.all([write.close(), read.close()]);

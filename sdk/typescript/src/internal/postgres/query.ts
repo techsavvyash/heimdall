@@ -125,11 +125,16 @@ export function readSnapshot<T>(
   pool: Pool,
   action: (client: PoolClient) => Promise<T>,
   caller?: AbortSignal,
+  isolation: "repeatable read" | "read committed" = "repeatable read",
 ): Promise<T> {
   return withConnection(
     pool,
     async (client) => {
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await client.query(
+        isolation === "read committed"
+          ? "BEGIN ISOLATION LEVEL READ COMMITTED"
+          : "BEGIN ISOLATION LEVEL REPEATABLE READ",
+      );
       try {
         return await action(client);
       } finally {
