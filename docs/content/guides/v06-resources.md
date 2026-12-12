@@ -81,6 +81,7 @@ The native TypeScript builders produce that same policy.
 ```typescript
 import {
   actor, allOf, compilePolicy, lessThanOrEqual, not, relation, resource, workspace,
+  type AttributeResolver, type ResourcePolicyOptions,
 } from "@techsavvyash/heimdall-sdk";
 
 const declarations = {
@@ -89,7 +90,7 @@ const declarations = {
   relations: ["creator", "reviewer"],
 };
 
-const expensePolicy = compilePolicy({
+export const expensePolicy = compilePolicy({
   schemaVersion: 1,
   attributes: {
     "resource.amount": { type: "integer", source: "perCall" },
@@ -105,40 +106,64 @@ const expensePolicy = compilePolicy({
     manage: workspace({ name: "expense.share", subject: "actor" }),
   },
 }, declarations);
+
+export function expensePolicies(resolveLimit: AttributeResolver): ResourcePolicyOptions {
+  return {
+    expense: {
+      policy: expensePolicy,
+      resolvers: { "actor.approvalLimit": resolveLimit },
+    },
+  };
+}
 ```
 
 The equivalent Go builders live in `github.com/techsavvyash/heimdall/sdk/go/policy`. Use the same declarations for `policy.Compile`, `policy.ParseYAML` and `policy.ParseJSON`.
 
 ```go
-expensePolicy, err := policy.Compile(policy.Document{
-    SchemaVersion: 1,
-    Attributes: map[string]policy.AttributeDeclaration{
-        "resource.amount":     {Type: policy.ScalarType(policy.Integer), Source: policy.PerCall},
-        "actor.approvalLimit": {Type: policy.ScalarType(policy.Integer), Source: policy.Resolver},
-    },
-    Permissions: map[string]policy.Expression{
-        "approve": policy.AllOf(
-            policy.Workspace("expense.review", policy.Authority),
-            policy.Relation("reviewer", policy.Authority),
-            policy.Not(policy.Relation("creator", policy.Actor)),
-            policy.LessThanOrEqual(
-                policy.ResourceAttributes.Integer("amount"),
-                policy.ActorAttributes.Integer("approvalLimit"),
-            ),
-        ),
-        "manage": policy.Workspace("expense.share", policy.Actor),
-    },
-}, policy.Declarations{
-    Actions:              []string{"approve", "manage"},
-    WorkspacePermissions: []string{"expense.review", "expense.share"},
-    Relations:            []string{"creator", "reviewer"},
-})
-if err != nil {
-    return err
+package expense
+
+import (
+	heimdall "github.com/techsavvyash/heimdall/sdk/go"
+	"github.com/techsavvyash/heimdall/sdk/go/policy"
+)
+
+func ExpensePolicies(resolveLimit policy.AttributeResolver) (map[string]heimdall.ResourcePolicy, error) {
+	compiled, err := policy.Compile(policy.Document{
+		SchemaVersion: 1,
+		Attributes: map[string]policy.AttributeDeclaration{
+			"resource.amount":     {Type: policy.ScalarType(policy.Integer), Source: policy.PerCall},
+			"actor.approvalLimit": {Type: policy.ScalarType(policy.Integer), Source: policy.Resolver},
+		},
+		Permissions: map[string]policy.Expression{
+			"approve": policy.AllOf(
+				policy.Workspace("expense.review", policy.Authority),
+				policy.Relation("reviewer", policy.Authority),
+				policy.Not(policy.Relation("creator", policy.Actor)),
+				policy.LessThanOrEqual(
+					policy.ResourceAttributes.Integer("amount"),
+					policy.ActorAttributes.Integer("approvalLimit"),
+				),
+			),
+			"manage": policy.Workspace("expense.share", policy.Actor),
+		},
+	}, policy.Declarations{
+		Actions:              []string{"approve", "manage"},
+		WorkspacePermissions: []string{"expense.review", "expense.share"},
+		Relations:            []string{"creator", "reviewer"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]heimdall.ResourcePolicy{
+		"expense": {
+			Policy:    compiled,
+			Resolvers: map[string]policy.AttributeResolver{"actor.approvalLimit": resolveLimit},
+		},
+	}, nil
 }
 ```
 
-Register the compiled policy as `resourcePolicies.expense.policy` in TypeScript or the `Policy` field of `Options.ResourcePolicies["expense"]` in Go. Register the limit lookup under `resolvers["actor.approvalLimit"]` or `Resolvers["actor.approvalLimit"]`. A resolver gets the verified subject, scoped resource identifiers, a trusted time sample and cancellation. Return `{ value }` in TypeScript or `policy.Observation{Value: value}` in Go. If the declaration includes `maxAge`, include the authoritative observation time using `observedAtMillis` or `ObservedAt`.
+Pass the returned map as `resourcePolicies` in TypeScript or `Options.ResourcePolicies` in Go. Register the limit lookup under `resolvers["actor.approvalLimit"]` or `Resolvers["actor.approvalLimit"]`. A resolver gets the verified subject, scoped resource identifiers, a trusted time sample and cancellation. Return `{ value }` in TypeScript or `policy.Observation{Value: value}` in Go. If the declaration includes `maxAge`, include the authoritative observation time using `observedAtMillis` or `ObservedAt`.
 
 For independent and instructed execution, the executor supplies their own authority. For delegated execution, `authority` is the root grantor. `actor` always identifies the executor. Creator exclusions apply to that actor even when the approving authority comes from a different person. A positive creator privilege follows the membership lifetime of the original grant. Missing required facts, stale observations and failed lookups fail the check, including under negation. Use registered resolvers for facts required during task binding and target admission. The per-call examples below use a bound session or managed discovery.
 
@@ -159,43 +184,107 @@ flowchart TD
 ### TypeScript Promise
 
 ```typescript
-const row = await expenses.load(workspaceId, expenseId, signal);
-await auth.tenant(workspaceId).resource("expense", row.id).require(principal, "approve", {
-  signal,
-  incarnation: row.incarnation,
-  attributes: { "resource.amount": row.amountMinor },
-});
-await expenses.approveIfCurrent(workspaceId, row.id, row.incarnation, row.version, signal);
+import type { Heimdall, Principal } from "@techsavvyash/heimdall-sdk";
+
+type Expense = Readonly<{
+  id: string;
+  incarnation: string;
+  version: string;
+  amountMinor: number;
+}>;
+
+type ExpenseStore = {
+  load(workspaceId: string, expenseId: string, signal: AbortSignal): Promise<Expense>;
+  approveIfCurrent(workspaceId: string, expense: Expense, signal: AbortSignal): Promise<void>;
+};
+
+export async function approveExpense(
+  auth: Heimdall, principal: Principal, expenses: ExpenseStore,
+  workspaceId: string, expenseId: string, signal: AbortSignal,
+) {
+  const row = await expenses.load(workspaceId, expenseId, signal);
+  await auth.tenant(workspaceId).resource("expense", row.id).require(principal, "approve", {
+    signal,
+    incarnation: row.incarnation,
+    attributes: { "resource.amount": row.amountMinor },
+  });
+  await expenses.approveIfCurrent(workspaceId, row, signal);
+}
 ```
 
 ### TypeScript Effect
 
-Use the same runtime options. The Effect service supplies cancellation from the current program.
+Use the same runtime options. Provide the Heimdall layer around the program. The SDK receives cancellation from the running Effect. The product supplies Effects for its own reads and writes.
 
 ```typescript
-import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
+import { Heimdall, type Principal } from "@techsavvyash/heimdall-sdk/effect";
 import * as Effect from "effect/Effect";
 
-const authorize = Effect.gen(function* () {
-  const auth = yield* Heimdall;
-  const tenant = yield* auth.tenant(workspaceId);
-  yield* tenant.resource("expense", row.id).require(principal, "approve", {
-    incarnation: row.incarnation,
-    attributes: { "resource.amount": row.amountMinor },
+type Expense = Readonly<{
+  id: string;
+  incarnation: string;
+  version: string;
+  amountMinor: number;
+}>;
+
+type ExpenseStore<E> = {
+  load(workspaceId: string, expenseId: string): Effect.Effect<Expense, E>;
+  approveIfCurrent(workspaceId: string, expense: Expense): Effect.Effect<void, E>;
+};
+
+export function approveExpense<E>(
+  principal: Principal, expenses: ExpenseStore<E>, workspaceId: string, expenseId: string,
+) {
+  return Effect.gen(function* () {
+    const auth = yield* Heimdall;
+    const row = yield* expenses.load(workspaceId, expenseId);
+    const tenant = yield* auth.tenant(workspaceId);
+    yield* tenant.resource("expense", row.id).require(principal, "approve", {
+      incarnation: row.incarnation,
+      attributes: { "resource.amount": row.amountMinor },
+    });
+    yield* expenses.approveIfCurrent(workspaceId, row);
   });
-});
+}
 ```
 
 ### Go
 
 ```go
-expense := auth.Tenant(workspaceID).Resource("expense", row.ID)
-if err := expense.RequireAt(ctx, principal, "approve", row.Incarnation, heimdall.Attributes{
-    "resource.amount": row.AmountMinor,
-}); err != nil {
-    return err
+package expense
+
+import (
+	"context"
+
+	heimdall "github.com/techsavvyash/heimdall/sdk/go"
+)
+
+type Expense struct {
+	ID, Incarnation, Version string
+	AmountMinor              int64
 }
-return expenses.ApproveIfCurrent(ctx, workspaceID, row.ID, row.Incarnation, row.Version)
+
+type ExpenseStore interface {
+	Load(ctx context.Context, workspaceID, expenseID string) (Expense, error)
+	ApproveIfCurrent(ctx context.Context, workspaceID string, expense Expense) error
+}
+
+func ApproveExpense(
+	ctx context.Context, auth *heimdall.Client, principal *heimdall.Principal,
+	expenses ExpenseStore, workspaceID, expenseID string,
+) error {
+	row, err := expenses.Load(ctx, workspaceID, expenseID)
+	if err != nil {
+		return err
+	}
+	expense := auth.Tenant(workspaceID).Resource("expense", row.ID)
+	if err := expense.RequireAt(ctx, principal, "approve", row.Incarnation, heimdall.Attributes{
+		"resource.amount": row.AmountMinor,
+	}); err != nil {
+		return err
+	}
+	return expenses.ApproveIfCurrent(ctx, workspaceID, row)
+}
 ```
 
 Use `can` in TypeScript or `CanAt` in Go when you need the evaluated allow or deny. Go also offers `RequireWithAttributes` and `CanWithAttributes` when the product has no explicit incarnation assertion to supply. At 10,000 minor units, a reviewer with a limit of 10,000 passes the inclusive comparison. At 10,001, the same reviewer fails it. Reauthorize with current facts if the record or an applicable limit changes before commit.
@@ -205,47 +294,205 @@ Use `can` in TypeScript or `CanAt` in Go when you need the evaluated allow or de
 The product supplies a scoped candidate source and stable query key. The SDK verifies each candidate against current policy. For managed discovery, use `conditions` or `Conditions` to supply facts for the exact incarnation selected by the SDK. The callback receives the verified viewer and scoped record. Its values go through the same audited decision as a direct check. A callback error fails the page and an incarnation mismatch denies that item. A sparse page can have a continuation.
 
 ```typescript
-const approvals = auth.tenant(workspaceId).createResourceDiscovery("expense", "approve", {
-  source: expenseCandidates,
-  queryKey: "pending-expenses-v1",
-  activeKeyId: cursorKeyId,
-  keys: cursorKeys,
-  async conditions(record, _viewer, operation) {
-    const row = await expenses.loadAt(
-      record.workspaceId, record.id, record.incarnation, operation,
-    );
-    return {
-      incarnation: row.incarnation,
-      attributes: { "resource.amount": row.amountMinor },
-    };
-  },
-});
-const page = await approvals.list(principal, { signal, limit: 20, cursor });
+import type {
+  Principal, ResourceDiscoveryOptions, ResourceSource, Tenant,
+} from "@techsavvyash/heimdall-sdk";
+
+type CurrentExpense = Readonly<{ incarnation: string; amountMinor: number }>;
+type LoadExpenseAt = (
+  workspaceId: string, id: string, incarnation: string, signal: AbortSignal,
+) => Promise<CurrentExpense>;
+type CursorSigning = Pick<ResourceDiscoveryOptions, "activeKeyId" | "keys">;
+
+export function expenseDiscoveryOptions(
+  source: ResourceSource, signing: CursorSigning, loadAt: LoadExpenseAt,
+): ResourceDiscoveryOptions {
+  return {
+    ...signing,
+    source,
+    queryKey: "pending-expenses-v1",
+    async conditions(record, _viewer, signal) {
+      const row = await loadAt(record.workspaceId, record.id, record.incarnation, signal);
+      return {
+        incarnation: row.incarnation,
+        attributes: { "resource.amount": row.amountMinor },
+      };
+    },
+  };
+}
+
+export async function listApprovals(
+  tenant: Tenant, viewer: Principal, options: ResourceDiscoveryOptions,
+  cursor: string | undefined, signal: AbortSignal,
+) {
+  const approvals = tenant.createResourceDiscovery("expense", "approve", options);
+  return approvals.list(viewer, { signal, limit: 20, ...(cursor === undefined ? {} : { cursor }) });
+}
 ```
 
-Use the same discovery options with the Effect tenant. In Go, set `ResourceDiscoveryOptions.Conditions` to a `func(context.Context, heimdall.ResourceDiscoveryRecord, *heimdall.Principal) (heimdall.ResourceConditions, error)`. Return `ResourceConditions{Incarnation: row.Incarnation, Attributes: heimdall.Attributes{"resource.amount": row.AmountMinor}}` from the scoped load. Call `tenant.NewResourceDiscovery("expense", "approve", options)` and then `List` with the verified viewer.
+Use the same discovery options with the Effect tenant. Build them from trusted backend configuration and scope the candidate source to the selected workspace before listing.
+
+```typescript
+import { Heimdall, type Principal } from "@techsavvyash/heimdall-sdk/effect";
+import type { ResourceDiscoveryOptions } from "@techsavvyash/heimdall-sdk";
+import * as Effect from "effect/Effect";
+
+export function listApprovals(
+  workspaceId: string, viewer: Principal, options: ResourceDiscoveryOptions, cursor?: string,
+) {
+  return Effect.gen(function* () {
+    const auth = yield* Heimdall;
+    const tenant = yield* auth.tenant(workspaceId);
+    const approvals = yield* tenant.createResourceDiscovery("expense", "approve", options);
+    return yield* approvals.list(viewer, { limit: 20, ...(cursor === undefined ? {} : { cursor }) });
+  });
+}
+```
+
+In Go, pass the scoped lookup as the conditions callback.
+
+```go
+package expense
+
+import (
+	"context"
+
+	heimdall "github.com/techsavvyash/heimdall/sdk/go"
+)
+
+type CurrentExpense struct {
+	Incarnation string
+	AmountMinor int64
+}
+
+type LoadExpenseAt func(ctx context.Context, workspaceID, id, incarnation string) (CurrentExpense, error)
+
+func NewApprovalDiscovery(
+	tenant *heimdall.Tenant, source heimdall.ResourceSource, activeKeyID string,
+	keys map[string][]byte, loadAt LoadExpenseAt,
+) (*heimdall.ResourceDiscovery, error) {
+	return tenant.NewResourceDiscovery("expense", "approve", heimdall.ResourceDiscoveryOptions{
+		Source:      source,
+		QueryKey:    "pending-expenses-v1",
+		ActiveKeyID: activeKeyID,
+		Keys:        keys,
+		Conditions: func(ctx context.Context, record heimdall.ResourceDiscoveryRecord, _ *heimdall.Principal) (heimdall.ResourceConditions, error) {
+			row, err := loadAt(ctx, record.WorkspaceID, record.ID, record.Incarnation)
+			if err != nil {
+				return heimdall.ResourceConditions{}, err
+			}
+			return heimdall.ResourceConditions{
+				Incarnation: row.Incarnation,
+				Attributes:  heimdall.Attributes{"resource.amount": row.AmountMinor},
+			}, nil
+		},
+	})
+}
+
+func ListApprovals(
+	ctx context.Context, discovery *heimdall.ResourceDiscovery, viewer *heimdall.Principal, cursor string,
+) (heimdall.ResourcePage, error) {
+	return discovery.List(ctx, viewer, heimdall.WorkspaceListOptions{Cursor: cursor, Limit: 20})
+}
+```
 
 ## Manage relationships and recover safely
 
 Stage the business record and its initialization intent together. The lookup must be able to identify the staged incarnation. Keep protected access closed until initialization confirms. Configure `authorizeLifecycle` or `AuthorizeLifecycle` to decide which verified principals may initialize or retire that record. Initialization derives the creator from the verified principal. A grant or revoke checks the declared relation's `manage` action, so keep that action evaluable with the facts available to administration.
 
 ```typescript
-import { HeimdallError } from "@techsavvyash/heimdall-sdk";
+import {
+  HeimdallError, type Principal, type ResourceGrantInput, type ResourceRecoveryInput, type Tenant,
+} from "@techsavvyash/heimdall-sdk";
 
-const expense = auth.tenant(workspaceId).resource("expense", expenseId);
-if (!expense.initialize || !expense.grant) throw new HeimdallError("unavailable");
+type StagedExpense = Readonly<{ id: string; incarnation: string }>;
+type ReviewGrant = Readonly<{
+  target: NonNullable<ResourceGrantInput["target"]>;
+  expiresAt: number;
+  idempotencyKey: string;
+}>;
 
-await expense.initialize(author, { incarnation, idempotencyKey: initializationKey }, { signal });
-await expense.grant(manager, {
-  incarnation,
-  relation: "reviewer",
-  target: reviewerIdentity, // verified issuer and subject from the product directory
-  expiresAt: reviewDeadlineMillis,
-  idempotencyKey: grantKey,
-}, { signal });
+export async function initializeExpense(
+  tenant: Tenant, author: Principal, row: StagedExpense,
+  idempotencyKey: string, signal: AbortSignal,
+) {
+  const expense = tenant.resource("expense", row.id);
+  if (!expense.initialize) throw new HeimdallError("invalid_argument");
+  return expense.initialize(author, { incarnation: row.incarnation, idempotencyKey }, { signal });
+}
+
+export async function grantReview(
+  tenant: Tenant, manager: Principal, row: StagedExpense, review: ReviewGrant, signal: AbortSignal,
+) {
+  const expense = tenant.resource("expense", row.id);
+  if (!expense.grant) throw new HeimdallError("invalid_argument");
+  return expense.grant(manager, {
+    ...review,
+    incarnation: row.incarnation,
+    relation: "reviewer",
+  }, { signal });
+}
+
+export async function recoverExpenseMutation(
+  tenant: Tenant, operator: Principal, input: ResourceRecoveryInput, signal: AbortSignal,
+) {
+  if (!tenant.recoverResource) throw new HeimdallError("invalid_argument");
+  return tenant.recoverResource(operator, input, { signal });
+}
 ```
 
-The corresponding Go methods are `Initialize`, `Grant`, `Revoke` and `Retire` on `Resource`. Use a distinct idempotency key for each intended effect. Grant and revoke a user relation with the target's stable issuer and subject. For a declared `workspace_members` relation, omit the target and let the assignment follow the live workspace member userset. Relationship deadlines use absolute Unix milliseconds and are exclusive. A grant stops contributing at the deadline. Direct user privileges bind to a membership generation, so a later rejoin starts without old assignments. Retirement closes access to the incarnation and preserves its tombstone. Reusing the business ID requires a fresh incarnation and initialization.
+Record the initialization receipt before issuing a separate reviewer grant. Use the equivalent Go methods on `Resource`.
+
+```go
+package expense
+
+import (
+	"context"
+
+	heimdall "github.com/techsavvyash/heimdall/sdk/go"
+)
+
+type StagedExpense struct {
+	ID, Incarnation string
+}
+
+type ReviewGrant struct {
+	Target         heimdall.Identity
+	ExpiresAt      int64
+	IdempotencyKey string
+}
+
+func InitializeExpense(
+	ctx context.Context, tenant *heimdall.Tenant, author *heimdall.Principal,
+	row StagedExpense, idempotencyKey string,
+) (heimdall.ResourceMutationStatus, error) {
+	return tenant.Resource("expense", row.ID).Initialize(ctx, author, heimdall.ResourceInitializeInput{
+		Incarnation:    row.Incarnation,
+		IdempotencyKey: idempotencyKey,
+	})
+}
+
+func GrantReview(
+	ctx context.Context, tenant *heimdall.Tenant, manager *heimdall.Principal,
+	row StagedExpense, review ReviewGrant,
+) (heimdall.ResourceMutationStatus, error) {
+	return tenant.Resource("expense", row.ID).Grant(ctx, manager, heimdall.ResourceGrantInput{
+		Incarnation:    row.Incarnation,
+		Relation:       "reviewer",
+		Target:         &review.Target,
+		ExpiresAt:      &review.ExpiresAt,
+		IdempotencyKey: review.IdempotencyKey,
+	})
+}
+
+func RecoverExpenseMutation(
+	ctx context.Context, tenant *heimdall.Tenant, operator *heimdall.Principal, input heimdall.ResourceRecoveryInput,
+) (heimdall.ResourceMutationStatus, error) {
+	return tenant.RecoverResource(ctx, operator, input)
+}
+```
+
+Use a distinct idempotency key for each intended effect. Grant and revoke a user relation with the target's stable issuer and subject. For a declared `workspace_members` relation, omit the target and let the assignment follow the live workspace member userset. Relationship deadlines use absolute Unix milliseconds and are exclusive. A grant stops contributing at the deadline. Direct user privileges bind to a membership generation, so a later rejoin starts without old assignments. Retirement closes access to the incarnation and preserves its tombstone. Reusing the business ID requires a fresh incarnation and initialization.
 
 ```mermaid
 flowchart LR
