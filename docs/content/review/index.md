@@ -4,7 +4,7 @@ aliases:
   - design/explorations/v06/index
 ---
 
-**v0.6.0 · One coordinated TypeScript and Go release.** D1–D6 are recorded in the implementation contract. The published baseline is v0.5.0. The new contracts are design targets. ZITADEL is the sole identity platform. Phone-only OTP is deferred. The [[review/contracts/provider-trial|local provider results]] guide session and credential revocation tests. Integrated qualification, setup and SDK implementation are pending.
+**v0.6.0 · One coordinated TypeScript and Go release.** D1–D6 are recorded in the implementation contract. The published baseline is v0.5.0. The new contracts are design targets. ZITADEL is the sole identity platform. Phone-only OTP is deferred. The [[review/contracts/provider-trial|local provider results]] guide session and credential revocation tests. The [[evidence/v06-setup|verification setup]] records the baseline and its limits. Follow [[review/delivery/plan|phase progress]] for SDK work.
 
 ## Reading order
 

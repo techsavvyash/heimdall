@@ -2,7 +2,7 @@
 title: How we test the integration
 ---
 
-[[review/delivery/scenarios|30 acceptance scenarios]] · [[review/scope|D1–D6]] · **Proposed validation setup for v0.6.0**. Local observations below cover existing behavior. The new release has not qualified.
+[[review/delivery/scenarios|30 acceptance scenarios]] · [[review/scope|D1–D6]] · **Validation strategy for v0.6.0**. Local observations below cover existing behavior. The new release has not qualified.
 
 ## Start with a user journey
 
@@ -109,6 +109,6 @@ sh tests/integration/resource-model-local.sh
 HEIMDALL_PROBE_PINNED_ADMIN=1 HEIMDALL_PROBE_SDK_RECOVERY=1 python3 tests/integration/postgres-records.py
 ```
 
-The local commands do not establish live issuer, deployment or release readiness. The next setup milestone is one automated journey with its negative controls and a missing-result failure, followed by the full requirement inventory.
+The [[evidence/v06-setup|automated setup run]] adds an inventory checker, a disposable issuer lab and a real browser journey. Use the linked case and deployment evidence to distinguish covered checks from the full release gate.
 
 [[review/delivery/plan|Next · Review gates and phases]]
