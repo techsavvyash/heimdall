@@ -28,7 +28,7 @@ export async function withIssuerPort(run) {
   const rules = new Map();
   const directory = new Map();
 
-  function issue(scope, subject, kind = "human") {
+  function issue(scope, subject, kind = "human", lifetimeMs = 300000) {
     const accessToken = secret();
     const refreshToken = kind === "human" ? secret() : undefined;
     const live = {
@@ -37,7 +37,7 @@ export async function withIssuerPort(run) {
       audience: [scope.audience],
       clientId: kind === "human" ? scope.clientId : subject,
       active: true,
-      expiresAt: Date.now() + 300000,
+      expiresAt: Date.now() + lifetimeMs,
     };
     access.set(accessToken, { key: scopeKey(scope), live });
     if (refreshToken)

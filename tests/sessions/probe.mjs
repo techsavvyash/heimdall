@@ -3,6 +3,11 @@ import { readFile } from "node:fs/promises";
 import { digest, withIssuerPort } from "./issuer.mjs";
 import { withLab, worker } from "./lab.mjs";
 import { verifyProviderCleanup } from "./cleanup.mjs";
+import { exactDeadlines } from "./deadlines.mjs";
+import { evidence } from "../acceptance/evidence.mjs";
+
+const evidencePath = process.env.HEIMDALL_SESSIONS_EVIDENCE;
+const observations = evidencePath ? evidence() : undefined;
 
 const { deployment: fixture, clients } = JSON.parse(
   await readFile(
@@ -42,13 +47,14 @@ async function pair(lab, issuer, writer, reader) {
       { ...targetDeployment, clientId },
       subject,
       execution ? "machine" : "human",
+      options.accessLifetimeMs,
     );
     const issue = {
       flow,
       tokens,
       workspaceId: options.workspaceId,
       deviceLabel: options.label,
-      authenticatedAt: execution ? undefined : Date.now() - 5000,
+      authenticatedAt: execution ? undefined : (options.authenticatedAt ?? Date.now() - 5000),
       enterpriseEvidence: options.enterpriseEvidence,
       execution,
       ...execution,
@@ -557,6 +563,27 @@ async function pair(lab, issuer, writer, reader) {
       actor,
       operator,
     });
+    if (observations && writer === reader) {
+      await exactDeadlines({
+        lab,
+        issuer,
+        deployment,
+        worker: first,
+        clients,
+        issue,
+        using,
+        value,
+        refuse,
+        observe: (profile, details) =>
+          observations.observer(
+            deployment,
+            "I4",
+            [writer],
+            "contract",
+            profile,
+          )("policy-deadline", { ...details, processes: [first.pid] }),
+      });
+    }
   } finally {
     await Promise.allSettled([first.stop(), second.stop()]).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -601,3 +628,7 @@ await withLab((lab) =>
     }
   }),
 );
+
+if (observations) {
+  console.log(JSON.stringify({ sessionObservations: observations.finish(evidencePath, 6) }));
+}
