@@ -37,12 +37,22 @@ test("fixture key setup waits only for the exact registered projection before th
     expected,
   );
   assert.equal(reads, 2);
+  // Pinned ZITADEL omits the repeated field when there is no projected key.
+  reads = 0;
+  await awaitCreatedKey(
+    async () => (++reads === 1 ? { pagination: { appliedLimit: "2" } } : { result: [expected] }),
+    expected,
+  );
+  assert.equal(reads, 2);
   await assert.rejects(
     awaitCreatedKey(async () => ({ result: [] }), expected, 0),
     /never visible/,
   );
   for (const item of [
     {},
+    { pagination: { appliedLimit: "1" } },
+    { pagination: { appliedLimit: "2", totalResult: "1" } },
+    { pagination: { appliedLimit: "2" }, result: null },
     { result: "unexpected" },
     { result: [expected, expected] },
     { result: [{ ...expected, id: "other" }] },

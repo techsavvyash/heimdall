@@ -23,7 +23,14 @@ export async function awaitCreatedHuman(read, timeoutMs = 5000) {
 export async function awaitCreatedKey(read, expected, timeoutMs = 5000) {
   const deadline = performance.now() + timeoutMs;
   for (;;) {
-    const { result } = await read();
+    const page = await read();
+    // An empty v2 list omits result and the zero total. Recognize only the
+    // expected page from this registration query, never an arbitrary object.
+    const empty =
+      page.pagination?.appliedLimit === "2" &&
+      page.pagination.totalResult === undefined &&
+      !Object.hasOwn(page, "result");
+    const result = empty ? [] : page.result;
     assert(Array.isArray(result) && result.length <= 1, "Unexpected issuer key search result");
     if (result.length === 1) {
       const [key] = result;

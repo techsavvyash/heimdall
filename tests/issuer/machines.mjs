@@ -27,6 +27,7 @@ export function machineCredentials({ api, grant, organizationId, project }, issu
     await awaitCreatedKey(
       () =>
         api("POST", "/v2/users/keys/search", {
+          pagination: { limit: 2 },
           filters: [{ keyIdFilter: { id: keyId } }],
         }),
       { id: keyId, userId: subject, organizationId },

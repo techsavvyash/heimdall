@@ -115,6 +115,19 @@ test("qualification runs all three private probes in order and stops on failure"
     return true;
   });
 
+  await writeFile(
+    issuer,
+    check +
+      'console.error("Issuer qualification failed at machine private diagnostic");' +
+      'console.error("Issuer qualification failed at projection"); process.exitCode = 1;',
+  );
+  await assert.rejects(execute(), (failure) => {
+    assert.equal(failure.code, 1);
+    assert.equal(failure.stdout, "");
+    assert.equal(failure.stderr, "Issuer qualification failed at projection\n");
+    return true;
+  });
+
   await writeFile(issuer, check + 'console.log("issuer");');
   await writeFile(
     binding,
