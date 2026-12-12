@@ -431,17 +431,21 @@ func (a *Audit) prepare(event map[string]any) (*preparedAudit, error) {
 
 	return &preparedAudit{snapshot, encoded, receipt}, nil
 }
+func (p *preparedAudit) storageEnvelope() string {
+	r := p.receipt
+	raw, _ := json.Marshal(map[string]any{"format": "ha1", "productId": r.ProductID, "environment": r.Environment, "eventId": r.EventID, "recordedAt": r.RecordedAt, "payload": base64.RawURLEncoding.EncodeToString(p.encoded)})
+	return string(raw)
+}
+
 func (a *Audit) writePrepared(ctx context.Context, tx *sql.Tx, prepared *preparedAudit, existingOnly bool) (bool, error) {
 	receipt := prepared.receipt
 	eventID := receipt.EventID
 	digest := receipt.PayloadDigest
-	encoded := prepared.encoded
-	storageEnvelope, _ := json.Marshal(map[string]any{"format": "ha1", "productId": a.product, "environment": a.environment, "eventId": eventID, "recordedAt": receipt.RecordedAt, "payload": base64.RawURLEncoding.EncodeToString(encoded)})
 	digestBytes, _ := hex.DecodeString(digest)
 	var inserted sql.Result
 	var err error
 	if !existingOnly {
-		inserted, err = tx.ExecContext(ctx, "INSERT INTO heimdall.audit_events(product_id,environment,event_id,payload_digest,recorded_at,event) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING", a.product, a.environment, eventID, digestBytes, receipt.RecordedAt, string(storageEnvelope))
+		inserted, err = tx.ExecContext(ctx, "INSERT INTO heimdall.audit_events(product_id,environment,event_id,payload_digest,recorded_at,event) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING", a.product, a.environment, eventID, digestBytes, receipt.RecordedAt, prepared.storageEnvelope())
 		if err != nil {
 			return false, databaseError(ctx)
 		}
@@ -455,13 +459,7 @@ func (a *Audit) writePrepared(ctx context.Context, tx *sql.Tx, prepared *prepare
 	if err != nil {
 		return false, databaseError(ctx)
 	}
-	if hex.EncodeToString(storedDigest) != digest {
-		return false, contract.ErrConflict
-	}
-	if recordedAt != receipt.RecordedAt {
-		return false, contract.ErrAuditUnavailable
-	}
-	if _, err = a.decodeStored(storedEvent, eventID, recordedAt, digest); err != nil {
+	if err = a.verifyPreparedReceipt(receipt, storedDigest, recordedAt, storedEvent); err != nil {
 		return false, err
 	}
 	count := int64(0)
@@ -480,4 +478,15 @@ func (a *Audit) writePrepared(ctx context.Context, tx *sql.Tx, prepared *prepare
 	}
 
 	return count == 1, nil
+}
+
+func (a *Audit) verifyPreparedReceipt(receipt contract.AuditReceipt, digest []byte, at int64, payload []byte) error {
+	if hex.EncodeToString(digest) != receipt.PayloadDigest {
+		return contract.ErrConflict
+	}
+	if at != receipt.RecordedAt {
+		return contract.ErrAuditUnavailable
+	}
+	_, err := a.decodeStored(payload, receipt.EventID, at, receipt.PayloadDigest)
+	return err
 }

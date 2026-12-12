@@ -45,6 +45,16 @@ func NewAuthentication(config identity.StatusConfig, secret func(context.Context
 	}
 	return a, nil
 }
+
+// EnableAuditBatch is called once before the SDK is returned to the application.
+func (a *Authentication) EnableAuditBatch(append AppendBatch) error {
+	if append == nil || a.writer.appendBatch != nil {
+		return contract.ErrInvalidArgument
+	}
+	a.writer.appendBatch = append
+	return nil
+}
+
 func (a *Authentication) Owns(p *identity.Principal) bool {
 	return a.verifier.Owns(p) && (a.resolveBinding == nil || identity.IsSessionBound(p))
 }

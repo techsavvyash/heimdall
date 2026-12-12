@@ -124,6 +124,7 @@ func NewStorage(db *sql.DB, options StorageOptions) (heimdall.RuntimeStorage, er
 				return gate.Invalidate(ctx, value)
 			},
 		},
+		AppendAuditBatch: audit.AppendSnapshotBatch,
 		AppendAudit: func(ctx context.Context, event map[string]any) (heimdall.AuditReceipt, error) {
 			if ctx == nil {
 				return heimdall.AuditReceipt{}, heimdall.ErrInvalidArgument
