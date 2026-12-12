@@ -49,6 +49,7 @@ export class IdentityVerifier {
     private readonly secret: (signal: AbortSignal) => Promise<string>,
     private readonly gate: Gate,
     private readonly now: () => number = Date.now,
+    lifetime?: AbortSignal,
   ) {
     if (
       ![config.productId, config.environment, config.policyVersion].every(
@@ -65,7 +66,7 @@ export class IdentityVerifier {
       throw new HeimdallError("invalid_argument");
     this.gate = { check: gate.check.bind(gate), invalidate: gate.invalidate.bind(gate) };
     this.config = { ...config };
-    this.tokens = new TokenVerifier(config, now);
+    this.tokens = new TokenVerifier(config, now, lifetime);
   }
   owns(value: unknown) {
     return typeof value === "object" && value !== null && this.principals.has(value);

@@ -15,8 +15,10 @@ import {
   createPostgresStorage,
 } from "../src/postgres.js";
 import { readFileSync } from "node:fs";
+import { Cause, Effect, Exit, Fiber, Option } from "effect";
 import { afterEach, expect, test, vi } from "vitest";
-import { createHeimdall, auditEventDigest as auditDigest } from "../src/index.js";
+import { Heimdall as HeimdallService, makeHeimdall } from "../src/effect.js";
+import { createHeimdall, HeimdallError, auditEventDigest as auditDigest } from "../src/index.js";
 import type { RuntimeOptions } from "../src/index.js";
 import { revokeDirectoryGrant } from "../src/index.js";
 import { encodeIdentity } from "../src/internal/identity-encoding.js";
@@ -33,10 +35,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-function setup(failure = "", environment = "production") {
+function setup(failure = "", environment = "production", usePinnedResource = true) {
   vi.spyOn(Date, "now").mockReturnValue(token.now);
   const config = { ...base.config, environment, issuer: token.issuer, audience: token.audience };
-  const resourceRuntime = failure === "resource" && process.env.HEIMDALL_TEST_RESOURCE_RUNTIME;
+  const resourceRuntime =
+    usePinnedResource && failure === "resource" && process.env.HEIMDALL_TEST_RESOURCE_RUNTIME;
   const pinned =
     resourceRuntime ||
     (environment === "onboarding-ts" && process.env.HEIMDALL_TEST_PINNED_OPENFGA);
@@ -394,6 +397,267 @@ test.each(cases)("public runtime startup $name", async (c) => {
   );
   expect(result).toBe(c.expected);
   expect(s.events).toHaveLength(0);
+});
+test.each(cases)("Effect runtime startup $name", async (c) => {
+  const s = setup(c.failure);
+  const abort = new AbortController();
+  if (c.failure === "cancelled") abort.abort();
+  const initialize = Effect.scoped(
+    makeHeimdall(JSON.stringify(s.config), JSON.stringify(s.manifest), s.options),
+  );
+  expect(s.order).toEqual([]);
+  const exit = await Effect.runPromiseExit(initialize, { signal: abort.signal });
+  const result = Exit.isSuccess(exit)
+    ? "ready"
+    : Cause.hasInterruptsOnly(exit.cause)
+      ? "cancelled"
+      : Option.getOrUndefined(Cause.findErrorOption(exit.cause))?.code;
+  expect(result).toBe(c.expected);
+  expect(c.failure !== "cancelled" || s.order.length === 0).toBe(true);
+  expect(s.events).toHaveLength(0);
+});
+test("the Effect layer lazily provides audited bearer, tenant, role and resource checks", async () => {
+  const s = setup("resource", "production", false);
+  s.options.resourceAccess = async (ref) => ref.workspaceId === "acme";
+  const config = JSON.stringify(s.config);
+  const manifest = JSON.stringify(s.manifest);
+  const layer = HeimdallService.layer(config, manifest, s.options);
+  const program = Effect.gen(function* () {
+    const runtime = yield* HeimdallService;
+    const authenticate = runtime.tokens.verify(raw);
+    expect(s.events).toEqual([]);
+    const actor = yield* authenticate;
+    const tenant = yield* runtime.tenant("acme");
+    yield* tenant.require(actor, "invoice.approve");
+    expect(yield* tenant.roles(actor)).toContain("approver");
+    const invoice = tenant.resource("invoice", "invoice-42");
+    const check = invoice.can(actor, "approve");
+    const beforeCheck = s.events.length;
+    expect(yield* check).toBe(true);
+    expect(s.events.slice(beforeCheck).map((e) => e.outcome)).toEqual(["requested", "allow"]);
+    const other = yield* runtime.tenant("globex");
+    yield* other
+      .resource("invoice", "invoice-42")
+      .require(actor, "approve")
+      .pipe(
+        Effect.match({
+          onFailure: (failure) => expect(failure).toMatchObject({ code: "forbidden" }),
+          onSuccess: () => expect.unreachable("resource crossed workspace boundary"),
+        }),
+      );
+    const outage = yield* runtime.tenant("outage");
+    return yield* outage.can(actor, "invoice.approve");
+  }).pipe(Effect.provide(layer));
+  expect(s.order).toEqual([]);
+  await expect(Effect.runPromise(program)).rejects.toMatchObject({ code: "unavailable" });
+  expect(s.events.map((e) => e.outcome).slice(-2)).toEqual(["requested", "unavailable"]);
+  expect(s.order.slice(0, 3)).toEqual(["ready", "discovery", "model"]);
+});
+test("a configuration defect bypasses the typed Effect recovery channel", async () => {
+  const s = setup();
+  const defect = new Error("fault injected into SDK configuration access");
+  Object.defineProperty(s.options, "policyVersion", {
+    get() {
+      throw defect;
+    },
+  });
+  const result = await Effect.runPromiseExit(
+    Effect.scoped(
+      makeHeimdall(JSON.stringify(s.config), JSON.stringify(s.manifest), s.options).pipe(
+        Effect.catch(() => Effect.succeed("typed recovery")),
+      ),
+    ),
+  );
+  expect(Exit.isFailure(result) && Cause.hasDies(result.cause)).toBe(true);
+  expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBe(defect);
+  expect(s.order).toEqual([]);
+});
+test("interrupted Effect startup cancels dispatched readiness without advancing", async () => {
+  const s = setup();
+  const started = Promise.withResolvers<AbortSignal>();
+  s.options.storage.ready = (signal) => {
+    started.resolve(signal);
+    return new Promise(() => {});
+  };
+  const work = Effect.runFork(
+    Effect.scoped(makeHeimdall(JSON.stringify(s.config), JSON.stringify(s.manifest), s.options)),
+  );
+  const signal = await started.promise;
+  await Effect.runPromise(Fiber.interrupt(work));
+  expect(signal.aborted).toBe(true);
+  expect(s.order).toEqual([]);
+  expect(s.events).toEqual([]);
+});
+test.each([false, true])(
+  "interrupted Effect authorization awaits durable finalization (failed receipt: %s)",
+  async (badReceipt) => {
+    const s = setup();
+    const dispatched = Promise.withResolvers<AbortSignal>();
+    const writing = Promise.withResolvers<AbortSignal>();
+    const commit = Promise.withResolvers<void>();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((input, init) => {
+        if (!String(input).endsWith("/check")) return originalFetch(input, init);
+        dispatched.resolve(init!.signal!);
+        return new Promise(() => {});
+      }),
+    );
+    const append = s.options.storage.appendAudit;
+    s.options.storage.appendAudit = async (event, signal) => {
+      if (event.eventType === "heimdall.authorization.completed") {
+        writing.resolve(signal);
+        await commit.promise;
+        const receipt = await append(event, signal);
+        return badReceipt ? { ...receipt, payloadDigest: "" } : receipt;
+      }
+      return append(event, signal);
+    };
+    const work = Effect.runFork(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const auth = yield* makeHeimdall(
+            JSON.stringify(s.config),
+            JSON.stringify(s.manifest),
+            s.options,
+          );
+          const actor = yield* auth.tokens.verify(raw);
+          const tenant = yield* auth.tenant("acme");
+          return yield* tenant.can(actor, "invoice.approve");
+        }),
+      ),
+    );
+    const signal = await dispatched.promise;
+    expect(s.events.map((event) => event.outcome)).toEqual(["succeeded", "requested"]);
+    const interrupted = Effect.runPromise(Fiber.interrupt(work));
+    const auditSignal = await writing.promise;
+    const beforeRelease = work.pollUnsafe();
+    commit.resolve();
+    await interrupted;
+    expect(signal.aborted).toBe(true);
+    expect(auditSignal.aborted).toBe(false);
+    expect(beforeRelease).toBeUndefined();
+    expect(s.events.map((event) => event.outcome)).toEqual(["succeeded", "requested", "cancelled"]);
+    const exit = work.pollUnsafe()!;
+    expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
+    const error = Exit.isFailure(exit)
+      ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+      : undefined;
+    expect(error?.code).toBe(badReceipt ? "audit_unavailable" : undefined);
+  },
+);
+test("closing an Effect client waits for detached work and aborts SDK-owned JWKS refresh", async () => {
+  const s = setup();
+  const dispatched = Promise.withResolvers<AbortSignal>();
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input, init) => {
+      if (!String(input).endsWith("/keys")) return originalFetch(input, init);
+      const signal = init!.signal!;
+      dispatched.resolve(signal);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("closed")), { once: true });
+      });
+    }),
+  );
+  const { auth, work } = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const auth = yield* makeHeimdall(
+          JSON.stringify(s.config),
+          JSON.stringify(s.manifest),
+          s.options,
+        );
+        const work = yield* Effect.forkDetach(auth.tokens.verify(raw));
+        yield* Effect.promise(() => dispatched.promise);
+        return { auth, work };
+      }),
+    ),
+  );
+  expect((await dispatched.promise).aborted).toBe(true);
+  expect(s.events.map((event) => event.outcome)).toEqual(["cancelled"]);
+  expect(work.pollUnsafe()).toBeDefined();
+  await expect(Effect.runPromise(auth.tokens.verify(raw))).rejects.toMatchObject({
+    code: "cancelled",
+  });
+});
+test("Effect browser authentication propagates a dispatched session write's unknown outcome", async () => {
+  const s = setup();
+  const writeStarted = Promise.withResolvers<AbortSignal>();
+  const expiresAt = token.now + 10000;
+  const value = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 1,
+      productId: "ledger",
+      environment: "production",
+      issuer: token.issuer,
+      subject: token.subject,
+      policyVersion: s.options.policyVersion,
+      createdAt: token.now,
+      lastActivityAt: token.now,
+      absoluteExpiresAt: expiresAt + 10000,
+      idleExpiresAt: expiresAt,
+      accessTokenExpiresAt: expiresAt,
+      identityValidatedAt: token.now,
+      state: "active",
+      accessToken: raw,
+    }),
+  );
+  const touch = vi.fn<
+    NonNullable<RuntimeOptions["storage"]["browser"]>["sessions"]["compareAndSwapSession"]
+  >((_key, _revision, _value, _expires, signal) => {
+    writeStarted.resolve(signal!);
+    return new Promise((_resolve, reject) => {
+      signal!.addEventListener(
+        "abort",
+        () => reject(new HeimdallError("outcome_unknown", "session-touch")),
+        { once: true },
+      );
+    });
+  });
+  const unexpected = async () => {
+    throw new Error("unexpected session storage operation");
+  };
+  s.options.storage.browser = {
+    login: { start: unexpected, claim: unexpected },
+    sessions: {
+      getSession: async () => ({ revision: "1", expiresAt, value }),
+      createSession: unexpected,
+      compareAndSwapSession: touch,
+      deleteSession: unexpected,
+    },
+  };
+  const program = Effect.scoped(
+    Effect.gen(function* () {
+      const auth = yield* makeHeimdall(
+        JSON.stringify(s.config),
+        JSON.stringify(s.manifest),
+        s.options,
+      );
+      const browser = yield* auth.createSessions({
+        callbackUrl: s.manifest.clients.web.redirectUris[0],
+        zitadelAPIAudience: "zitadel",
+        returnTo: "/",
+      });
+      const request = new Request("https://ledger.example.com", {
+        headers: {
+          cookie:
+            "__Host-heimdall-6-ledger-production-session=" + Buffer.alloc(32).toString("base64url"),
+        },
+      });
+      return yield* browser.authenticate(request);
+    }),
+  );
+  const work = Effect.runFork(program);
+  const signal = await writeStarted.promise;
+  await Effect.runPromise(Fiber.interrupt(work));
+  expect(signal.aborted).toBe(true);
+  expect(touch).toHaveBeenCalledTimes(1);
+  const exit = work.pollUnsafe()!;
+  const error = Exit.isFailure(exit) && Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+  expect(error).toMatchObject({ code: "outcome_unknown", operationId: "session-touch" });
 });
 test("public bearer verification requires audit and preserves captured ports", async () => {
   const s = setup();
