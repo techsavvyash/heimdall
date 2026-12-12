@@ -228,12 +228,18 @@ export async function prepareDatabase(databaseURL, scope) {
 
   let createdDatabase = false;
   let createdRole = false;
+  const exporter = name + "_exporter";
+  let createdExporter = false;
   let activated = false;
   async function close() {
     await withDatabase(databaseURL, async (pool) => {
       if (createdDatabase) {
         await pool.query(`DROP DATABASE ${name} WITH (FORCE)`);
         createdDatabase = false;
+      }
+      if (createdExporter) {
+        await pool.query(`DROP ROLE ${exporter}`);
+        createdExporter = false;
       }
       if (createdRole) {
         await pool.query(`DROP ROLE ${writer}`);
@@ -275,6 +281,32 @@ export async function prepareDatabase(databaseURL, scope) {
   return {
     adminURL,
     writerURL,
+    async installExporter() {
+      const url = new URL(adminURL);
+      url.username = exporter;
+      url.password = randomBytes(24).toString("hex");
+      await transact(adminURL, async (client) => {
+        await client
+          .query(`CREATE ROLE ${exporter} LOGIN NOINHERIT PASSWORD '${url.password}'`)
+          .catch(() => {
+            throw new Error("Identity lab could not create its export role");
+          });
+        await client.query(`
+          GRANT CONNECT ON DATABASE ${name} TO ${exporter};
+          GRANT USAGE ON SCHEMA heimdall, heimdall_capacity, heimdall_retention, heimdall_bindings, heimdall_sign_in TO ${exporter};
+          GRANT SELECT ON heimdall.schema_metadata, heimdall.migrations,
+            heimdall.audit_events, heimdall.audit_deliveries,
+            heimdall_capacity.policy, heimdall_capacity.upgrade, heimdall_capacity.backfill,
+            heimdall_retention.capacity, heimdall_retention.upgrade, heimdall_retention.backfill,
+            heimdall_retention.event_identities, heimdall_retention.hold_release_capacity,
+            heimdall_retention.hold_release_reservations TO ${exporter};
+          GRANT UPDATE (state, attempts, next_attempt_at, delivered_at)
+            ON heimdall.audit_deliveries TO ${exporter};
+        `);
+      });
+      createdExporter = true;
+      return url.href;
+    },
     async installProduct() {
       const product = scope.productId;
       assert(["ledger", "support"].includes(product));

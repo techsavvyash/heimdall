@@ -56,7 +56,7 @@ test("a canceled run never enters its callback", async () => {
   );
 });
 
-test("qualification runs all four private probes in order and stops on failure", async (t) => {
+test("qualification runs all private probes in order and stops on failure", async (t) => {
   const dockerfile = await readFile(new URL("Dockerfile", import.meta.url), "utf8");
   const entry = dockerfile.split("COPY <<'NODE' /app/qualification.mjs\n")[1]?.split("\nNODE\n")[0];
   assert(entry, "Expected an embedded qualification entrypoint");
@@ -118,6 +118,20 @@ test("qualification runs all four private probes in order and stops on failure",
   });
   const printPolicy = `console.log(${JSON.stringify(policyProof)});`;
   await writeFile(policy, identityCheck + printPolicy);
+  const operations = join(dir, "tests", "identity", "operations.mjs");
+  const operationsProof = JSON.stringify({
+    operationsProof: {
+      pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
+      checks: 1400,
+      events: 3800,
+      decisions: 1200,
+      delivered: 3800,
+      replayed: 300,
+      observations: 40,
+    },
+  });
+  const printOperations = `console.log(${JSON.stringify(operationsProof)});`;
+  await writeFile(operations, identityCheck + printOperations);
   const execute = () =>
     promisify(execFile)(process.execPath, [entryPath], {
       cwd: dir,
@@ -130,9 +144,33 @@ test("qualification runs all four private probes in order and stops on failure",
 
   const result = await execute();
   const previous = `issuer\nbinding\n${proof}\n${authorityProof}\n`;
-  assert.equal(result.stdout, previous + policyProof + "\n");
+  assert.equal(result.stdout, previous + policyProof + "\n" + operationsProof + "\n");
   assert.equal(result.stderr, "");
 
+  for (const [name, script] of [
+    ["missing", ""],
+    ["extra", printOperations + 'console.log("private diagnostic");'],
+    ["missing pair", printOperations.replace("go-go", "ts-ts")],
+    ["incomplete checks", printOperations.replace("1400", "1199")],
+    ["incomplete decisions", printOperations.replace("1200", "999")],
+    ["missing receipts", printOperations.replaceAll("3800", "2999")],
+    ["unreconciled delivery", printOperations.replace("3800", "3801")],
+    ["too few retries", printOperations.replace("300", "199")],
+    ["missing case", printOperations.replace("40}", "39}")],
+    [
+      "untrusted output",
+      'console.error("Operations qualification failed at outage private diagnostic");process.exitCode=1;',
+    ],
+  ])
+    await t.test("operations " + name, async () => {
+      await writeFile(operations, identityCheck + script);
+      await assert.rejects(execute, (error) => {
+        assert.equal(error.stdout, previous + policyProof + "\n");
+        assert.equal(error.stderr, "The operations qualification did not complete successfully.\n");
+        return true;
+      });
+    });
+  await writeFile(operations, identityCheck + printOperations);
   const policyFailure = "The public policy qualification did not complete successfully.";
   for (const [name, script, diagnostic = policyFailure] of [
     ["missing", ""],

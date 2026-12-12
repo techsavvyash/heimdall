@@ -124,6 +124,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Verify managed policy, resources, recovery and outbound decisions
         run: pnpm run test:policy
+      - name: Reconcile audit, SIEM and managed recovery across SDKs
+        run: node tests/identity/operations.mjs
 
   developer-stack:
     name: Developer stack (${{ matrix.stack }})
