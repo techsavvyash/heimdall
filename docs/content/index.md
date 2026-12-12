@@ -15,7 +15,7 @@ Heimdall adds authentication and workspace authorization to a product backend th
 | What a product developer integrates | [SDK contracts](review/contracts/sdk) and [integration examples](review/delivery/adoption) |
 | How access survives failures and migrations | [Graph and storage](review/contracts/state) and [acceptance scenarios](review/delivery/scenarios) |
 | How to integrate and test sign-in | [Candidate guide](guides/v06-identity) and [identity evidence](evidence/v06-identity) |
-| How to connect an agent and restrict its tasks | [Agent integration](guides/v06-agents) and [delegation](guides/v06-delegation) |
+| How to connect an agent and restrict its tasks | [Agent integration](guides/v06-agents), [delegation](guides/v06-delegation) and [test evidence](evidence/v06-authority) |
 | Current implementation and release gates | [Delivery plan](review/delivery/plan) |
 
 ## Use the released SDKs
