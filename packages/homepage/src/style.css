@@ -349,7 +349,7 @@ small {
     font-size: 14px;
   }
   nav a[href="#features"],
-  nav a[href="/review/"],
+  nav a[href$="/review/"],
   .github span {
     display: none;
   }

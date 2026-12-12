@@ -62,7 +62,7 @@ Documentation: https://docs-production-7570859e.up.railway.app/. First-release s
 
 ## Homepage and Vercel
 
-Run `pnpm run homepage:dev` for the React homepage. The default artwork is the portal.
+Run `pnpm run homepage:dev` for the React homepage. Start `pnpm run docs:dev` in a second terminal for the quickstart and documentation links on port 8080. The default artwork is the portal.
 Set `VITE_HERO=portrait` in `packages/homepage/.env.local` and restart Vite to select the portrait.
 Use `VITE_HERO=portal` to switch back. Each production build bundles only the selected image.
 
