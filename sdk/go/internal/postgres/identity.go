@@ -2,17 +2,20 @@ package postgres
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"github.com/lib/pq"
-	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
-	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/lib/pq"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 )
 
 // IdentityRecords persists denial and exact-session invalidation without encryption keys.
@@ -132,19 +135,73 @@ func (s *IdentityRecords) InvalidateIdentity(ctx context.Context, issuer, subjec
 	}
 	r := s
 	return identityTransaction(ctx, r.db, identityLock(r.product, r.environment, identity), r.retainedRuntime, func(ctx context.Context, tx *sql.Tx) (int64, error) {
-		return r.invalidateLocked(ctx, tx, identity, observedAt, reason)
+		return r.invalidateLocked(ctx, tx, issuer, subject, identity, observedAt, reason)
 	})
 }
 
-func (s *IdentityRecords) invalidateLocked(ctx context.Context, tx *sql.Tx, identity []byte, observedAt int64, reason string) (int64, error) {
+func (s *IdentityRecords) invalidateLocked(ctx context.Context, tx *sql.Tx, issuer, subject string, identity []byte, observedAt int64, reason string) (int64, error) {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO heimdall.identity_denials(product_id,environment,identity_hash,observed_at,reason) VALUES($1,$2,$3,$4,$5) ON CONFLICT(product_id,environment,identity_hash) DO UPDATE SET observed_at=GREATEST(identity_denials.observed_at,EXCLUDED.observed_at),reason=CASE WHEN identity_denials.reason='deleted' OR EXCLUDED.reason='deleted' THEN 'deleted' ELSE 'inactive' END", s.product, s.environment, identity, observedAt, reason); err != nil {
 		return 0, err
+	}
+	if s.retainedRuntime {
+		if err := s.invalidateBoundSessions(ctx, tx, issuer, subject); err != nil {
+			return 0, err
+		}
 	}
 	result, err := tx.ExecContext(ctx, "DELETE FROM heimdall.records WHERE product_id=$1 AND environment=$2 AND identity_hash=$3", s.product, s.environment, identity)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+func (s *IdentityRecords) invalidateBoundSessions(ctx context.Context, tx *sql.Tx, issuer, subject string) error {
+	// The retention admission lock keeps the reader protocol fixed through commit.
+	// Directory workers share this path with live authentication observations.
+	var databaseVersion int
+	if err := tx.QueryRowContext(ctx, "SELECT database_version FROM heimdall.schema_metadata WHERE singleton").Scan(&databaseVersion); err != nil {
+		return err
+	}
+	if databaseVersion == 4 || databaseVersion == 5 {
+		return nil
+	}
+	if databaseVersion != 6 {
+		return contract.ErrUnavailable
+	}
+	principal, err := contract.EncodeIdentity(issuer, subject)
+	if err != nil {
+		return err
+	}
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	const source = "identity-lifecycle"
+	request, err := json.Marshal(map[string]any{
+		"version": 1, "op": "revoke", "productId": s.product, "environment": s.environment,
+		"issuer": issuer, "clientId": source, "audience": source, "actor": source,
+		"targetType": "human", "targetId": principal, "operationId": source + ":" + hex.EncodeToString(nonce[:]),
+	})
+	if err != nil {
+		return contract.ErrUnavailable
+	}
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, "SELECT heimdall_bindings.apply($1::jsonb)", string(request)).Scan(&raw); err != nil {
+		return err
+	}
+	var cutoff struct {
+		Revision int64
+		Replayed *bool
+		Code     string
+	}
+	if json.Unmarshal(raw, &cutoff) != nil {
+		return contract.ErrUnavailable
+	}
+	if cutoff.Code == "audit_unavailable" {
+		return contract.ErrAuditUnavailable
+	}
+	if cutoff.Revision <= 0 || cutoff.Replayed == nil || *cutoff.Replayed {
+		return contract.ErrUnavailable
+	}
+	return nil
 }
 
 func (s *IdentityRecords) RecordDirectoryDeactivation(ctx context.Context, issuer, subject, org, state string, at int64) (int64, error) {
@@ -179,7 +236,7 @@ WHERE deactivations.issuer=EXCLUDED.issuer AND deactivations.subject=EXCLUDED.su
 		if rows, err := result.RowsAffected(); err != nil || rows != 1 {
 			return 0, contract.ErrConflict
 		}
-		return s.invalidateLocked(ctx, tx, binding, at, reason)
+		return s.invalidateLocked(ctx, tx, issuer, subject, binding, at, reason)
 	})
 }
 

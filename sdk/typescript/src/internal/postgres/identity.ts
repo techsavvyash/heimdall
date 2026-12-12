@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { encodeIdentity } from "../identity-encoding.js";
 import type { IdentityVerifier } from "../identity-verifier.js";
@@ -153,7 +153,7 @@ export class IdentityRecords {
       async (client) => {
         if (this.retainedRuntime) await lockRetentionAdmission(client);
         await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [this.lock(identity)]);
-        return this.invalidateLocked(client, identity, observedAt, reason);
+        return this.invalidateLocked(client, issuer, subject, identity, observedAt, reason);
       },
       signal,
     );
@@ -161,6 +161,8 @@ export class IdentityRecords {
 
   private async invalidateLocked(
     client: PoolClient,
+    issuer: string,
+    subject: string,
     identity: Buffer,
     observedAt: number,
     reason: "inactive" | "deleted",
@@ -169,11 +171,50 @@ export class IdentityRecords {
       "INSERT INTO heimdall.identity_denials(product_id,environment,identity_hash,observed_at,reason) VALUES($1,$2,$3,$4,$5) ON CONFLICT(product_id,environment,identity_hash) DO UPDATE SET observed_at=GREATEST(identity_denials.observed_at,EXCLUDED.observed_at),reason=CASE WHEN identity_denials.reason='deleted' OR EXCLUDED.reason='deleted' THEN 'deleted' ELSE 'inactive' END",
       [this.productId, this.environment, identity, observedAt, reason],
     );
+    if (this.retainedRuntime) await this.invalidateBoundSessions(client, issuer, subject);
     const removed = await client.query(
       "DELETE FROM heimdall.records WHERE product_id=$1 AND environment=$2 AND identity_hash=$3",
       [this.productId, this.environment, identity],
     );
     return removed.rowCount!;
+  }
+
+  private async invalidateBoundSessions(client: PoolClient, issuer: string, subject: string) {
+    // The retention admission lock keeps the reader protocol fixed through commit.
+    // Directory workers share this path with live authentication observations.
+    const { rows } = await client.query<{ databaseVersion: number }>(
+      'SELECT database_version AS "databaseVersion" FROM heimdall.schema_metadata WHERE singleton',
+    );
+    const version = rows[0]?.databaseVersion;
+    if (version === 4 || version === 5) return;
+    if (version !== 6) throw new HeimdallError("unavailable");
+    const source = "identity-lifecycle";
+    const { rows: cutoffs } = await client.query<{
+      result: { revision?: number; replayed?: boolean; code?: string };
+    }>("SELECT heimdall_bindings.apply($1::jsonb) AS result", [
+      JSON.stringify({
+        version: 1,
+        op: "revoke",
+        productId: this.productId,
+        environment: this.environment,
+        issuer,
+        clientId: source,
+        audience: source,
+        actor: source,
+        targetType: "human",
+        targetId: encodeIdentity(issuer, subject),
+        operationId: source + ":" + randomUUID(),
+      }),
+    ]);
+    const cutoff = cutoffs[0]?.result;
+    if (cutoff?.code === "audit_unavailable") throw new HeimdallError("audit_unavailable");
+    if (
+      typeof cutoff?.revision !== "number" ||
+      !Number.isSafeInteger(cutoff.revision) ||
+      cutoff.revision <= 0 ||
+      cutoff.replayed !== false
+    )
+      throw new HeimdallError("unavailable");
   }
 
   async recordDirectoryDeactivation(
@@ -226,7 +267,7 @@ export class IdentityRecords {
           ],
         );
         if (recorded.rowCount !== 1) throw new HeimdallError("conflict");
-        return this.invalidateLocked(client, identity, observedAt, reason);
+        return this.invalidateLocked(client, issuer, subject, identity, observedAt, reason);
       },
       signal,
     );

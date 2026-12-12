@@ -22,6 +22,7 @@ export async function withIssuerPort(run) {
   const holds = new Map();
   const accessHolds = new Map();
   const rules = new Map();
+  const directory = new Map();
 
   function issue(scope, subject, kind = "human") {
     const accessToken = secret();
@@ -90,6 +91,19 @@ export async function withIssuerPort(run) {
 
   const server = createServer(async (request, response) => {
     try {
+      if (request.method === "GET") {
+        const subject = request.url.slice(request.url.lastIndexOf("/") + 1);
+        const state = directory.get(subject);
+        if (!state || request.headers.authorization !== "Bearer test-directory") {
+          response.writeHead(401).end();
+          return;
+        }
+        const body = request.url.startsWith("/v2/users/")
+          ? { user: { userId: subject, state, human: {}, details: { resourceOwner: "org" } } }
+          : { id: subject, active: state === "USER_STATE_ACTIVE", externalId: "directory-key" };
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+        return;
+      }
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const [status, body] = await respond(
@@ -111,6 +125,7 @@ export async function withIssuerPort(run) {
       holdRefresh: (token) => hold(holds, token),
       holdAccess: (token) => hold(accessHolds, token),
       setRule: (scope, workspace, rule) => rules.set(policyKey(scope, workspace), rule),
+      setDirectoryState: (subject, state) => directory.set(subject, "USER_STATE_" + state),
       inactivate: (token) => {
         access.get(token).live.active = false;
       },
