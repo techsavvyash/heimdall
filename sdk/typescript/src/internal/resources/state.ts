@@ -58,19 +58,39 @@ export function validScope(scope: ResourceScope): boolean {
     (scope.policyRevision === undefined || token(scope.policyRevision))
   );
 }
-export function pin(scope: ResourceScope, definition: Definition): string {
+export function layoutPin(
+  scope: ResourceScope,
+  workspaceId: string,
+  definition: Definition,
+): string {
   return hash([
-    "heimdall.resource-model.v1",
+    "heimdall.resource-layout.v1",
     scope.productId,
     scope.environment,
+    workspaceId,
     scope.storeId,
+    definition.graphType,
+    definition.creatorRelation ?? null,
+    Object.keys(definition.relations)
+      .sort()
+      .map((name) => {
+        const { assignment, kind } = definition.relations[name]!;
+        return [name, assignment, kind];
+      }),
+  ]);
+}
+
+export function operationPin(scope: ResourceScope, layout: string): string {
+  return hash([
+    "heimdall.resource-operation-pin.v1",
+    layout,
     scope.modelId,
     scope.modelHash,
     scope.manifestVersion,
     scope.policyRevision ?? null,
-    definition.creatorRelation ?? null,
   ]);
 }
+
 export function operationKey(scope: ResourceScope, request: Mutation): string {
   return hash([
     "heimdall.resource-operation.v1",
@@ -223,13 +243,14 @@ export function validateCommand(
     relation && Object.hasOwn(definition.relations, relation)
       ? definition.relations[relation]
       : undefined;
+  if (!validRef(resource) || !token(resource.incarnation)) throw new HeimdallError("unavailable");
+  const layout = layoutPin(scope, resource.workspaceId, definition);
   const base =
-    validRef(resource) &&
-    token(resource.incarnation) &&
     kind(effect) &&
     canonicalUser(actor) &&
     generation(actorGeneration) &&
-    pin(scope, definition) === command.pin &&
+    layout === command.pin &&
+    operationPin(scope, layout) === command.operationPin &&
     creatorRelation === (definition.creatorRelation ?? null) &&
     (expiresAt === null || timestamp(expiresAt));
   const blankTarget = target === null && targetGeneration === null;

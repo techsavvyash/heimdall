@@ -226,7 +226,7 @@ func (r *Runtime) Evaluate(ctx context.Context, ref ResourceRef, evaluatePolicy 
 	if err != nil || record == nil || record.retired {
 		return false, err
 	}
-	if record.pin != pin(scope, def) || (def.CreatorRelation == "") != (record.creator == "") {
+	if record.pin != layoutPin(scope, ref.WorkspaceID, def) || (def.CreatorRelation == "") != (record.creator == "") {
 		return false, contract.ErrUnavailable
 	}
 	present, err := r.matches(ctx, parent(scope, resource, def), false)
@@ -354,7 +354,8 @@ func (r *Runtime) Mutate(ctx context.Context, ref ResourceRef, request Mutation)
 
 	scope := r.options.Scope
 	operationID := operationKey(scope, request)
-	binding := pin(scope, def)
+	layout := layoutPin(scope, ref.WorkspaceID, def)
+	binding := operationPin(scope, layout)
 	fingerprint := requestDigest(operationID, ref, request, binding)
 	prior, err := r.options.Store.find(ctx, scope, operationID, "")
 	if err != nil {
@@ -386,7 +387,7 @@ func (r *Runtime) Mutate(ctx context.Context, ref ResourceRef, request Mutation)
 		return Receipt{}, contract.ErrForbidden
 	}
 
-	command, err := r.prepare(ctx, ref, request, def, binding)
+	command, err := r.prepare(ctx, ref, request, def, layout, binding)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -457,7 +458,7 @@ func validateMutation(request Mutation, def Definition) error {
 	return nil
 }
 
-func (r *Runtime) prepare(ctx context.Context, ref ResourceRef, request Mutation, def Definition, binding string) (Command, error) {
+func (r *Runtime) prepare(ctx context.Context, ref ResourceRef, request Mutation, def Definition, layout, binding string) (Command, error) {
 	actorGeneration, err := r.lifetime(ctx, ref.WorkspaceID, request.Actor)
 	if err != nil {
 		return Command{}, err
@@ -483,7 +484,7 @@ func (r *Runtime) prepare(ctx context.Context, ref ResourceRef, request Mutation
 		if record == nil || record.retired {
 			return Command{}, contract.ErrForbidden
 		}
-		if record.pin != binding {
+		if record.pin != layout {
 			return Command{}, contract.ErrUnavailable
 		}
 	}
@@ -493,7 +494,7 @@ func (r *Runtime) prepare(ctx context.Context, ref ResourceRef, request Mutation
 		Resource: resource, Kind: request.Kind, Actor: request.Actor, ActorGeneration: actorGeneration,
 		Target: stringPointer(request.Target), Relation: stringPointer(request.Relation),
 		Manage: stringPointer(mapping.Manage), CreatorRelation: stringPointer(def.CreatorRelation),
-		ExpiresAt: request.ExpiresAt, Pin: binding,
+		ExpiresAt: request.ExpiresAt, Pin: layout, OperationPin: binding,
 	}
 	switch {
 	case request.Kind == Initialize && def.CreatorRelation != "":

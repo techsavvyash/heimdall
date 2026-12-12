@@ -53,7 +53,10 @@ export type Command = Readonly<{
   creatorRelation: string | null;
   expiresAt: number | null;
   edgeSubject: string | null;
+  /** Durable graph layout stored with the incarnation. */
   pin: string;
+  /** Exact policy and model binding for operation replay and recovery. */
+  operationPin: string;
 }>;
 export type Receipt = Readonly<{
   operationId: string;

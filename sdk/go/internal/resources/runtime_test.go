@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +28,7 @@ type fixture struct {
 		Allowed, Historical   bool
 	}
 	Encodings struct {
-		OperationKey, OperationID, RequestDigest, Pin, Object, HistoryObject, AssigneeGeneration string
+		OperationKey, OperationID, RequestDigest, LayoutPin, OperationPin, Object, HistoryObject, AssigneeGeneration string
 	}
 }
 
@@ -53,11 +55,13 @@ func (f fixture) grant() Mutation {
 func TestPortableEncodings(t *testing.T) {
 	f := loadFixture(t)
 	op := operationKey(f.Scope, f.grant())
-	bound := pin(f.Scope, f.Definition)
+	layout := layoutPin(f.Scope, f.Resource.WorkspaceID, f.Definition)
+	bound := operationPin(f.Scope, layout)
 	for _, c := range []struct{ name, got, want string }{
 		{"operation", op, f.Encodings.OperationID},
 		{"request", requestDigest(op, f.Resource.ResourceRef, f.grant(), bound), f.Encodings.RequestDigest},
-		{"pin", bound, f.Encodings.Pin},
+		{"layout", layout, f.Encodings.LayoutPin},
+		{"operation pin", bound, f.Encodings.OperationPin},
 		{"object", object(f.Scope, f.Resource, f.Definition.GraphType, false), f.Encodings.Object},
 		{"history", object(f.Scope, f.Resource, f.Definition.GraphType, true), f.Encodings.HistoryObject},
 		{"generation", generationSubject(f.Scope, f.Resource.WorkspaceID, f.Assignee, 1), f.Encodings.AssigneeGeneration},
@@ -146,7 +150,7 @@ func TestRelationshipReadback(t *testing.T) {
 		edge(f.Scope, ref, f.Definition, "reviewer", inherited): true,
 	}}
 	store := seededStore{
-		row: incarnationRow{pin: pin(f.Scope, f.Definition), creator: f.Creator},
+		row: incarnationRow{pin: layoutPin(f.Scope, ref.WorkspaceID, f.Definition), creator: f.Creator},
 		assignments: map[string]map[string]bool{
 			"creator": {creator: true}, "editor": {assignee: true}, "reviewer": {inherited: true},
 		},
@@ -173,6 +177,46 @@ func TestRelationshipReadback(t *testing.T) {
 		})
 	}
 
+	upgraded := upgradedScope(f.Scope)
+	for _, variant := range []string{"policy-only", "creator", "store", "assignment", "kind"} {
+		t.Run(variant, func(t *testing.T) {
+			def := f.Definition
+			def.Relations = maps.Clone(def.Relations)
+			relation := def.Relations["editor"]
+			relation.Manage = "publish"
+			scope := upgraded
+			switch variant {
+			case "creator":
+				def.CreatorRelation = "editor"
+			case "store":
+				scope.StoreID = "different-store"
+			case "assignment":
+				relation.Assignment = "r_5"
+			case "kind":
+				relation.Kind = "workspace_members"
+			}
+			def.Relations["editor"] = relation
+			options := testOptions(f, store, graph.graph(f))
+			options.Scope = scope
+			options.Definition = func(string) (Definition, bool) { return def, true }
+			options.Now = func() time.Time { return time.UnixMilli(f.ExpiresAt - 1) }
+			runtime, err := NewRuntime(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ok, err := runtime.Evaluate(ctx, ref.ResourceRef, func(consult Consult) (bool, error) {
+				return consult.Relation("editor", f.Assignee, 1, false)
+			})
+			if variant == "policy-only" {
+				if !ok || err != nil {
+					t.Fatalf("compatible layout decision = %v, %v", ok, err)
+				}
+			} else if ok || !errors.Is(err, contract.ErrUnavailable) {
+				t.Fatalf("different layout decision = %v, %v", ok, err)
+			}
+		})
+	}
+
 	options := testOptions(f, store, graph.graph(f))
 	options.Now = func() time.Time { return time.UnixMilli(f.ExpiresAt - 1) }
 	runtime, err := NewRuntime(options)
@@ -194,6 +238,14 @@ func TestRelationshipReadback(t *testing.T) {
 	if ok || !errors.Is(err, contract.ErrUnavailable) {
 		t.Fatalf("missing historical author = %v, %v", ok, err)
 	}
+}
+
+func upgradedScope(scope Scope) Scope {
+	scope.ModelID = "new-model"
+	scope.ModelHash = strings.Repeat("b", 64)
+	scope.ManifestVersion++
+	scope.PolicyRevision = "v2"
+	return scope
 }
 
 func TestPostgresRecoveryAndRetirement(t *testing.T) {
@@ -297,6 +349,15 @@ func TestPostgresRecoveryAndRetirement(t *testing.T) {
 	if _, err := runtime.Recover(ctx, ref.WorkspaceID, id, f.Creator, "proof"); !errors.Is(err, contract.ErrUnavailable) {
 		t.Fatalf("matching graph reopened without proof: %v", err)
 	}
+	upgradedOptions := options
+	upgradedOptions.Scope = upgradedScope(f.Scope)
+	upgraded, err := NewRuntime(upgradedOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upgraded.Recover(ctx, ref.WorkspaceID, id, f.Creator, "proof"); !errors.Is(err, contract.ErrUnavailable) {
+		t.Fatalf("a different model recovered an operation: %v", err)
+	}
 	if _, err := runtime.Recover(ctx, south.WorkspaceID, id, f.Creator, "proof"); !errors.Is(err, contract.ErrNotFound) {
 		t.Fatalf("operation was visible in an unrelated workspace: %v", err)
 	}
@@ -317,7 +378,15 @@ func TestPostgresRecoveryAndRetirement(t *testing.T) {
 	if replay != recovered || err != nil {
 		t.Fatalf("replay = %+v err = %v", replay, err)
 	}
-	if _, err := runtime.Mutate(ctx, ref, Mutation{Kind: Retire, Actor: f.Creator, IdempotencyKey: "retire", Incarnation: current}); err != nil {
+	if _, err := upgraded.Mutate(ctx, ref, f.grant()); !errors.Is(err, contract.ErrConflict) {
+		t.Fatalf("a different model replayed an operation: %v", err)
+	}
+	if allowed, err := upgraded.Evaluate(ctx, ref, func(consult Consult) (bool, error) {
+		return consult.Relation("editor", f.Assignee, 1, false)
+	}); !allowed || err != nil {
+		t.Fatalf("updated model lost the original grant: %t, %v", allowed, err)
+	}
+	if _, err := upgraded.Mutate(ctx, ref, Mutation{Kind: Retire, Actor: f.Creator, IdempotencyKey: "retire", Incarnation: current}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := check(ref); ok || err != nil {

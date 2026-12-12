@@ -9,9 +9,10 @@ import {
   generationSubject,
   hashText,
   kind,
+  layoutPin,
   operationKey,
+  operationPin,
   parent,
-  pin,
   requestDigest,
   timestamp,
   token,
@@ -217,7 +218,7 @@ export function createResourceRuntime(options: Options) {
     const record = await store.incarnation(scope, resource, signal);
     if (!record || record.retired) return false;
     if (
-      record.pin !== pin(scope, def) ||
+      record.pin !== layoutPin(scope, ref.workspaceId, def) ||
       (def.creatorRelation === undefined) !== (record.creator === null) ||
       !(await matches(parent(scope, resource, def), signal))
     )
@@ -329,7 +330,8 @@ export function createResourceRuntime(options: Options) {
       throw new HeimdallError("invalid_argument");
 
     const resource = Object.freeze({ ...ref, incarnation });
-    const binding = pin(scope, def);
+    const layout = layoutPin(scope, ref.workspaceId, def);
+    const binding = operationPin(scope, layout);
     const operationId = operationKey(scope, request);
     const fingerprint = requestDigest(operationId, ref, request, binding);
     const prior = await store.find(scope, operationId, signal);
@@ -348,7 +350,7 @@ export function createResourceRuntime(options: Options) {
       if (record) throw new HeimdallError("conflict");
     } else {
       if (!record || record.retired) throw new HeimdallError("forbidden");
-      if (record.pin !== binding) return unavailable();
+      if (record.pin !== layout) return unavailable();
     }
 
     const createsAuthor = effect === "initialize" && creatorRelation !== null;
@@ -373,7 +375,8 @@ export function createResourceRuntime(options: Options) {
       creatorRelation,
       expiresAt: expiresAt ?? null,
       edgeSubject,
-      pin: binding,
+      pin: layout,
+      operationPin: binding,
     });
     validateCommand(command, scope, def);
     const allowed = await transport(() => authorize(command, signal), signal);

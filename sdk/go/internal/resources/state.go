@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
@@ -83,9 +85,19 @@ func hash(values ...any) string {
 	return hashText(string(payload))
 }
 
-func pin(scope Scope, def Definition) string {
-	return hash("heimdall.resource-model.v1", scope.ProductID, scope.Environment, scope.StoreID,
-		scope.ModelID, scope.ModelHash, scope.ManifestVersion, stringPointer(scope.PolicyRevision), stringPointer(def.CreatorRelation))
+func layoutPin(scope Scope, workspace string, def Definition) string {
+	relations := make([][3]string, 0, len(def.Relations))
+	for _, name := range slices.Sorted(maps.Keys(def.Relations)) {
+		mapping := def.Relations[name]
+		relations = append(relations, [3]string{name, mapping.Assignment, mapping.Kind})
+	}
+	return hash("heimdall.resource-layout.v1", scope.ProductID, scope.Environment, workspace,
+		scope.StoreID, def.GraphType, stringPointer(def.CreatorRelation), relations)
+}
+
+func operationPin(scope Scope, layout string) string {
+	return hash("heimdall.resource-operation-pin.v1", layout, scope.ModelID, scope.ModelHash,
+		scope.ManifestVersion, stringPointer(scope.PolicyRevision))
 }
 
 func operationKey(scope Scope, request Mutation) string {
@@ -145,9 +157,11 @@ func ValidDefinition(def Definition, kind string) bool {
 }
 
 func validateCommand(command Command, scope Scope, def Definition) error {
+	layout := layoutPin(scope, command.Resource.WorkspaceID, def)
 	if !validRef(command.Resource.ResourceRef) || !token(command.Resource.Incarnation, 128) ||
 		!validKind(command.Kind) || !canonicalUser(command.Actor) || !generation(command.ActorGeneration) ||
-		command.Pin != pin(scope, def) || stringValue(command.CreatorRelation) != def.CreatorRelation ||
+		command.Pin != layout || command.OperationPin != operationPin(scope, layout) ||
+		stringValue(command.CreatorRelation) != def.CreatorRelation ||
 		(command.ExpiresAt != nil && !timestamp(*command.ExpiresAt)) {
 		return contract.ErrUnavailable
 	}

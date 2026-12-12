@@ -9,9 +9,10 @@ import {
   edge,
   generationSubject,
   object,
+  layoutPin,
   operationKey,
+  operationPin,
   parent,
-  pin,
   requestDigest,
   workspaceMembers,
 } from "../src/internal/resources/state.js";
@@ -53,7 +54,8 @@ const f = JSON.parse(
     operationKey: string;
     operationId: string;
     requestDigest: string;
-    pin: string;
+    layoutPin: string;
+    operationPin: string;
     object: string;
     historyObject: string;
     assigneeGeneration: string;
@@ -73,9 +75,11 @@ const grant: Mutation = {
 it("uses shared resource, author, assignee and operation encodings", () => {
   const { scope, resource, definition, encodings } = f;
   const operation = operationKey(scope, grant);
-  const binding = pin(scope, definition);
+  const layout = layoutPin(scope, resource.workspaceId, definition);
+  const binding = operationPin(scope, layout);
   expect(operation).toBe(encodings.operationId);
-  expect(binding).toBe(encodings.pin);
+  expect(layout).toBe(encodings.layoutPin);
+  expect(binding).toBe(encodings.operationPin);
   expect(requestDigest(operation, resource, grant, binding)).toBe(encodings.requestDigest);
   expect(object(scope, resource, definition.graphType)).toBe(encodings.object);
   expect(object(scope, resource, definition.graphType, true)).toBe(encodings.historyObject);
@@ -177,7 +181,11 @@ async function seeded() {
   const store: Store = {
     ready: async () => {},
     gate: async () => ({ lifecycle: "active", blocked: false, revision: "1" }),
-    incarnation: async () => ({ pin: pin(scope, definition), retired: false, creator }),
+    incarnation: async () => ({
+      pin: layoutPin(scope, resource.workspaceId, definition),
+      retired: false,
+      creator,
+    }),
     businessId: async () => f.resource.id,
     async assignment(_scope, _ref, relation, subject) {
       return assignments.some((assignment) => {
@@ -192,7 +200,7 @@ async function seeded() {
     confirm: vi.fn<Store["confirm"]>(),
     complete: vi.fn<Store["complete"]>(),
   };
-  return { ...h, history, assignments, runtime: createResourceRuntime(h.options(store)) };
+  return { ...h, history, assignments, store, runtime: createResourceRuntime(h.options(store)) };
 }
 
 it.each(f.checks)("$name", async ({ now, relation, historical, actor, generation, allowed }) => {
@@ -224,6 +232,60 @@ it("requires real graph evidence for a positive edge and historical authorship",
       async (consult) => !(await consult.relation("creator", f.assignee, 1, true)),
       signal,
     ),
+  ).rejects.toMatchObject({ code: "unavailable" });
+});
+
+function upgradedScope(scope: ResourceScope): ResourceScope {
+  return {
+    ...scope,
+    modelId: "new-model",
+    modelHash: "b".repeat(64),
+    manifestVersion: scope.manifestVersion + 1,
+    policyRevision: "v2",
+  };
+}
+
+it("preserves existing grants for model and policy revisions with the same layout", async () => {
+  const h = await seeded();
+  h.setInstant(f.expiresAt - 1);
+  const compatible: Definition = {
+    ...f.definition,
+    relations: {
+      ...f.definition.relations,
+      editor: { ...f.definition.relations.editor!, manage: "publish" },
+    },
+  };
+  const scope = upgradedScope(f.scope);
+  const evaluate = (definition: Definition, overrides?: Partial<ResourceScope>) =>
+    createResourceRuntime({
+      ...h.options(h.store),
+      scope: { ...scope, ...overrides },
+      definition: () => definition,
+    }).evaluate(f.resource, (consult) => consult.relation("editor", f.assignee, 1), signal);
+  await expect(evaluate(compatible)).resolves.toBe(true);
+  await expect(evaluate({ ...compatible, creatorRelation: "editor" })).rejects.toMatchObject({
+    code: "unavailable",
+  });
+  await expect(evaluate(compatible, { storeId: "different-store" })).rejects.toMatchObject({
+    code: "unavailable",
+  });
+  await expect(
+    evaluate({
+      ...compatible,
+      relations: {
+        ...compatible.relations,
+        editor: { ...compatible.relations.editor!, assignment: "r_5" },
+      },
+    }),
+  ).rejects.toMatchObject({ code: "unavailable" });
+  await expect(
+    evaluate({
+      ...compatible,
+      relations: {
+        ...compatible.relations,
+        editor: { ...compatible.relations.editor!, kind: "workspace_members" },
+      },
+    }),
   ).rejects.toMatchObject({ code: "unavailable" });
 });
 
@@ -302,6 +364,10 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
       expect(unknown).toMatchObject({ code: "outcome_unknown", operationId: id });
       h.loseReply(false);
       const restarted = createResourceRuntime(h.options(createResourceStore(pool)));
+      const upgraded = createResourceRuntime({ ...h.options(store), scope: upgradedScope(scope) });
+      await expect(
+        upgraded.recover(workspaceId, id, f.creator, "proof", signal),
+      ).rejects.toMatchObject({ code: "unavailable" });
       await expect(restarted.mutate(f.resource, grant, signal)).rejects.toMatchObject({
         code: "outcome_unknown",
         operationId: id,
@@ -362,14 +428,17 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
         status: "confirmed",
       });
 
+      await expect(upgraded.mutate(f.resource, grant, signal)).rejects.toMatchObject({
+        code: "conflict",
+      });
       const canEdit = () =>
-        runtime.evaluate(
+        upgraded.evaluate(
           f.resource,
           (consult) => consult.relation("editor", f.assignee, 1),
           signal,
         );
       await expect(canEdit()).resolves.toBe(true);
-      await runtime.mutate(
+      await upgraded.mutate(
         f.resource,
         {
           actor: f.creator,
@@ -383,7 +452,7 @@ it.skipIf(!process.env.HEIMDALL_TEST_RESOURCE_DATABASE_URL)(
       );
       await expect(canEdit()).resolves.toBe(false);
 
-      await runtime.mutate(
+      await upgraded.mutate(
         f.resource,
         { actor: f.creator, kind: "retire", incarnation, idempotencyKey: "retire" },
         signal,
