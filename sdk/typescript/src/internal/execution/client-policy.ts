@@ -1,3 +1,4 @@
+import { applicationScope } from "../scopes.js";
 import { validClientId } from "../endpoints.js";
 import { HeimdallError } from "../errors.js";
 export type Kind = "human" | "agent";
@@ -49,6 +50,8 @@ const controls = new Set([
 export type ClientRule = Readonly<{
   permission: string;
   resourceType?: string;
+  /** Also require this exact granted application scope on a direct human client. */
+  requiredScope?: string;
   /** Separate workspace permission required to confer this exact action. */
   delegateWith?: string;
   /** Separate workspace permission required to ask another identity to act. */
@@ -140,6 +143,7 @@ export class ClientRegistry {
               ![
                 "permission",
                 "resourceType",
+                "requiredScope",
                 "delegateWith",
                 "requestWith",
                 "recipientWith",
@@ -149,6 +153,16 @@ export class ClientRegistry {
           (rule.resourceType !== undefined &&
             (typeof rule.resourceType !== "string" || !rule.resourceType)) ||
           !known(rule.permission, rule.resourceType) ||
+          (rule.requiredScope !== undefined &&
+            (!applicationScope(rule.requiredScope) ||
+              input.allGranted ||
+              principals.size !== 1 ||
+              !principals.has("human") ||
+              modes.size !== 1 ||
+              !modes.has("independent") ||
+              rule.delegateWith !== undefined ||
+              rule.requestWith !== undefined ||
+              rule.recipientWith !== undefined)) ||
           [rule.delegateWith, rule.requestWith, rule.recipientWith].some(
             (v) => v !== undefined && (typeof v !== "string" || !known(v)),
           )
@@ -182,11 +196,18 @@ export class ClientRegistry {
       this.#clients.get(id)?.administration.has(op.startsWith("role.") ? "roles.list" : op) === true
     );
   }
-  rule(id: string, permission: string, type?: string): ClientRule | undefined {
+  rule(
+    id: string,
+    permission: string,
+    type?: string,
+    scopes?: readonly string[],
+  ): ClientRule | undefined {
     const c = this.#clients.get(id);
     if (!c || !this.#known(permission, type)) return;
+    const rule = c.rules.get(key(permission, type));
+    if (rule?.requiredScope && !scopes?.includes(rule.requiredScope)) return;
     return (
-      c.rules.get(key(permission, type)) ??
+      rule ??
       (c.all ? Object.freeze({ permission, ...(type ? { resourceType: type } : {}) }) : undefined)
     );
   }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"slices"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/auditflow"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/binding"
@@ -145,7 +146,7 @@ func (b *boundIdentity) configureSessions(ctx context.Context, metadata identity
 				if err != nil {
 					return err
 				}
-				if current.Family.FamilyID != used.Family.FamilyID || current.Family.Principal != key {
+				if current.Family.FamilyID != used.Family.FamilyID || current.Family.Principal != key || current.Live.Principal == nil || !slices.Equal(current.Live.Principal.GrantedScopes(), principal.GrantedScopes()) {
 					return ErrUnauthenticated
 				}
 				if workspaceID != "" {
