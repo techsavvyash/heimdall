@@ -232,6 +232,14 @@ export async function lifecycle(ctx, { invoice, expense, ownExpense }, dispatch)
   await invoice.can(a, "reader", "review", true);
   const retired = await invoice.mutation(a, "retire");
   assert.equal(retired.status, "confirmed");
+  const { productId, environment } = lab.options.config;
+  const { type, id, incarnation } = invoice.resource;
+  const { rows } = await lab.sql.query(
+    `SELECT retired FROM heimdall_resources.incarnations
+     WHERE (product_id,environment,workspace_id,resource_type,resource_id,incarnation)=($1,$2,$3,$4,$5,$6)`,
+    [productId, environment, workspace, type, id, incarnation],
+  );
+  assert.deepEqual(rows, [{ retired: true }]);
   await invoice.can(b, "reader", "review", false);
   await invoice.discover(b, "reader", "review", false);
   observe("P4", "resource-retirement", retired.operationId, "retired", ["old-grants-inactive"]);

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pairLab, read } from "./authority-host.mjs";
 import { matrix } from "./lab.mjs";
+import { principal } from "./operations-lifecycle-state.mjs";
 import { policyObserver } from "./policy-evidence.mjs";
 import { policyOptions, setup, withPolicyProfile } from "./policy-host.mjs";
 import { product } from "./policy-resources.mjs";
@@ -115,10 +117,25 @@ async function timeline(ctx, results) {
   await delay(Math.max(0, expiresAt - Date.now()) + 1);
   await check(profiles[1], false);
 
+  const identityHash = createHash("sha256").update(principal(lab, subject)).digest();
+  const { productId, environment } = lab.options.config;
+  const generation = async () => {
+    const { rows } = await lab.sql.query(
+      `SELECT generation::int,active FROM heimdall_managed.membership_generations
+       WHERE (product_id,environment,workspace_id,identity_hash)=($1,$2,$3,$4)`,
+      [productId, environment, workspace, identityHash],
+    );
+    assert.equal(rows.length, 1);
+    return rows[0];
+  };
+  const old = await generation();
+  assert.equal(old.active, true);
   await member("remove", subject);
+  assert.deepEqual(await generation(), { ...old, active: false });
   await can("reader", read, false);
   for (const { row, action } of profiles) await row.can(b, "reader", action, false);
   const joined = await member("add", subject, ["viewer"]);
+  assert.deepEqual(await generation(), { generation: old.generation + 1, active: true });
   await can("reader", read, true);
   for (const profile of profiles) {
     const { name, row, action } = profile;
