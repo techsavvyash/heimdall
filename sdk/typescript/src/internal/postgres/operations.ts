@@ -15,7 +15,7 @@ import { validateAuditShape } from "../audit-shape.js";
 import { validateAuditEvent } from "../audit.js";
 import { PostgresAudit } from "./audit.js";
 import {
-  managedRetentionSQL,
+  managedWriteReadinessSQL,
   retentionArgs,
   managedChecksum,
   managedReadQuery,
@@ -177,7 +177,7 @@ export class OperationRecords {
           event,
           async (client) => {
             const rows = (
-              await client.query<{ ready: boolean }>(managedRetentionSQL, [
+              await client.query<{ ready: boolean }>(managedWriteReadinessSQL, [
                 ...retentionArgs,
                 managedChecksum,
               ])

@@ -14,15 +14,21 @@ import (
 func UpgradeManagedOwnership(ctx context.Context, db *sql.DB, migration []byte) error {
 	readiness := "SELECT ownership.ready OR retirement.ready FROM (" + managedOwnershipReadinessSQL +
 		") ownership CROSS JOIN (" + managedRetirementReadinessSQL + ") retirement"
-	return upgradeManaged(ctx, db, migration, 2, managedOwnershipChecksum, managedLegacyReadinessSQL, readiness)
+	return upgradeManaged(ctx, db, migration, 2, 2, managedOwnershipChecksum, managedLegacyReadinessSQL, readiness)
 }
 
 // UpgradeManagedRetirement activates the immutable managed protocol 3 migration.
 func UpgradeManagedRetirement(ctx context.Context, db *sql.DB, migration []byte) error {
-	return upgradeManaged(ctx, db, migration, 3, managedRetirementChecksum, managedOwnershipReadinessSQL, managedRetirementReadinessSQL)
+	return upgradeManaged(ctx, db, migration, 3, 3, managedRetirementChecksum, managedOwnershipReadinessSQL, managedRetirementReadinessSQL)
 }
 
-func upgradeManaged(ctx context.Context, db *sql.DB, migration []byte, version int, checksum, previous, readiness string) error {
+// UpgradeManagedMembershipGenerations opts a drained managed deployment into protocol 6.
+func UpgradeManagedMembershipGenerations(ctx context.Context, db *sql.DB, migration []byte) error {
+	previous := "SELECT legacy.ready AND heimdall_v06.ready('" + v06FoundationChecksum + "',6,6) FROM (" + managedRetirementReadinessSQL + ") legacy"
+	return upgradeManaged(ctx, db, migration, 4, 6, managedGenerationChecksum, previous, managedGenerationReadinessSQL)
+}
+
+func upgradeManaged(ctx context.Context, db *sql.DB, migration []byte, version, protocol int, checksum, previous, readiness string) error {
 	digest := sha256.Sum256(migration)
 	if ctx == nil || db == nil || hex.EncodeToString(digest[:]) != checksum {
 		return contract.ErrInvalidArgument
@@ -56,7 +62,7 @@ func upgradeManaged(ctx context.Context, db *sql.DB, migration []byte, version i
 	if _, err = tx.ExecContext(ctx, "INSERT INTO heimdall_managed.migrations(version,checksum) VALUES($1,$2)", version, checksum); err != nil {
 		return databaseError(ctx)
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE heimdall_managed.schema_metadata SET database_version=$1,reader_min=$1,reader_max=$1,writer_min=$1,writer_max=$1 WHERE singleton", version); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE heimdall_managed.schema_metadata SET database_version=$1,reader_min=$2,reader_max=$2,writer_min=$2,writer_max=$2 WHERE singleton", version, protocol); err != nil {
 		return databaseError(ctx)
 	}
 	if err = contract.CheckCancellation(ctx); err != nil {

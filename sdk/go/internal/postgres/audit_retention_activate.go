@@ -158,7 +158,7 @@ func CheckRetentionVersion(ctx context.Context, db *sql.DB, version int, managed
 	return checkReadiness(ctx, db, sql, args...)
 }
 
-var managedRetentionReadinessSQL = "SELECT base.ready AND managed.ready AS ready FROM (" + retentionReadinessSQL + ") base CROSS JOIN (" + strings.ReplaceAll(managedOnlyReadinessSQL, "$1", "$7") + ") managed"
+var managedRetentionReadinessSQL = "SELECT base.ready AND managed.ready AS ready FROM (" + retentionReadinessSQL + ") base CROSS JOIN (" + strings.ReplaceAll(managedRuntimeReadinessSQL, "$1", "$7") + ") managed"
 
 func CheckManagedRetentionReadiness(ctx context.Context, db *sql.DB) error {
 	return checkReadiness(ctx, db, managedRetentionReadinessSQL, append(retentionReadinessArgs(), managedChecksum)...)

@@ -183,3 +183,58 @@ protocol 3. The new SDK continues to accept protocols 1 and 2 for their
 supported operations. Protocol 3 is required for retirement and rejects legacy
 managed clients. It reuses the existing scoped workspace tombstone and candidate
 tables. It does not delete application data or run migrations from the SDK.
+
+## Membership generations
+
+Managed migration `0004.sql` opts an activated v0.6 application database into
+managed database version 4, reader protocol 6 and writer protocol 6. The earlier
+managed migration bytes and the identity-only v0.6 profile remain available.
+Drain incompatible managed processes and external graph writers, review any
+unfinished operations against the existing quiescence rules, and verify the
+v0.6 and managed v3 ledgers before applying the upgrade. The internal Go
+`UpgradeManagedMembershipGenerations` helper validates the checksum and both
+source protocols, acquires the exclusive deployment lock, and installs the SQL,
+ledger row and managed protocol markers in one transaction. This migration has
+no general-purpose CLI mode or automatic SDK initialization.
+
+Backfill starts at generation one only where completed journal history and a
+corresponding candidate support membership. Candidate-only identities, ambiguous
+operation ordering, removed identities and retired workspaces remain ineligible.
+Existing unfinished operations retain their workspace gate. Resume or recover
+them with the new SDK against their original operation IDs and pinned model.
+
+Completion of a managed operation updates generation state in its existing
+workspace, journal and audit transaction. Role and owner changes preserve a
+current membership lifetime. Removing membership or disabling an identity
+revokes the lifetime and a fresh admission advances its generation. Releasing a
+directory denial can activate a new lifetime only in a workspace with a confirmed
+operation linked to that approved reactivation revision. Workspace retirement
+revokes every lifetime in that workspace.
+
+The generation reader needs the existing managed and bound runtime readiness
+grants, plus SELECT on `heimdall_managed.membership_generations` and
+`heimdall.identity_denials`. The runtime role needs no direct mutation access to
+generation rows. The migration-owned triggers use narrowly scoped, schema-qualified
+queries. Preserve their ownership and default trigger execution mode. Verify both
+SDKs using the intended runtime roles before enabling generation-dependent access.
+The read port supplies current primary membership state for authorization, which
+also requires the pinned OpenFGA check and durable decision audit.
+
+To rehearse the upgrade, start with a disposable v0.6 database with the directory
+schema installed and managed database version 3. Run the following from
+`sdk/go` with `HEIMDALL_TEST_MEMBERSHIP_GENERATION_UPGRADE_URL` set to the
+disposable database. The test stages completed and unfinished operations, applies
+the migration and leaves the database upgraded.
+
+```sh
+go test -race -count=1 ./internal/postgres -run '^TestMembershipGenerationUpgrade$'
+```
+
+Set `HEIMDALL_TEST_MEMBERSHIP_GENERATION_DATABASE_URL` to the upgraded disposable
+database using a runtime role. From the same directory run the Go lifecycle
+test, then from the repository root run the TypeScript suite.
+
+```sh
+go test -race -count=1 ./internal/postgres -run '^TestMembershipGenerationLive$'
+pnpm --filter @techsavvyash/heimdall-sdk exec vitest run test/postgres-membership-generations.test.ts
+```
