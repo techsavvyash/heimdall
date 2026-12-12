@@ -41,6 +41,9 @@ func TestEvidenceRefusalsDoNotDispatch(t *testing.T) {
 		"wrong kind":        func(e *Evidence) { e.Kind = MachineEvidence },
 		"wrong issuer":      func(e *Evidence) { e.Issuer += "/" },
 		"wrong audience":    func(e *Evidence) { e.Audience = []string{"other"} },
+		"empty audience":    func(e *Evidence) { e.Audience = append(e.Audience, "") },
+		"missing flow":      func(e *Evidence) { e.FlowDigest = "" },
+		"swapped flow":      func(e *Evidence) { e.FlowDigest = strings.Repeat("b", 64) },
 		"wrong client":      func(e *Evidence) { e.ClientID = "different-client@ledger" },
 		"expired":           func(e *Evidence) { e.ExpiresAt = time.Now().UnixMilli() - 1 },
 		"unsafe expiry":     func(e *Evidence) { e.ExpiresAt = maxSafe + 1 },
@@ -55,8 +58,9 @@ func TestEvidenceRefusalsDoNotDispatch(t *testing.T) {
 			script := &scriptedDB{}
 			store := openScript(t, script)
 			evidence := humanEvidence()
+			flow, flowDigest := newSecret()
+			evidence.FlowDigest = flowDigest
 			alter(&evidence)
-			flow, _ := newSecret()
 			_, err := store.IssueHuman(ctx, testScope, HumanIssue{
 				Flow: flow, Evidence: evidence, ExpiresAt: time.Now().Add(time.Minute).UnixMilli(),
 			})
@@ -85,11 +89,23 @@ func TestSecretAndRegistrationErrors(t *testing.T) {
 		t.Fatal("partial execution binding was not refused", err)
 	}
 	evidence := humanEvidence()
+	evidence.FlowDigest = checkedDigest(t, canonical)
 	bad := "not-a-digest"
 	if _, err := store.IssueHuman(ctx, testScope, HumanIssue{
 		Flow: canonical, Evidence: evidence, ExpiresAt: evidence.ExpiresAt, RefreshDigest: &bad,
 	}); !errors.Is(err, contract.ErrUnauthenticated) {
 		t.Fatal("malformed refresh digest was not refused", err)
+	}
+	if _, err := store.Begin(ctx, testScope, &ExecutionBinding{CredentialID: "slot"}); !errors.Is(err, contract.ErrInvalidArgument) {
+		t.Fatal("partial machine flow binding was not refused", err)
+	}
+	evidence.Kind, evidence.Source = MachineEvidence, MachineAssertion
+	evidence.ClientID = evidence.Subject
+	if _, err := store.IssueMachine(ctx, testScope, MachineIssue{
+		Flow: canonical, Evidence: evidence, ExpiresAt: evidence.ExpiresAt,
+		CredentialID: "slot", ExecutionID: "execution",
+	}); !errors.Is(err, contract.ErrUnauthenticated) {
+		t.Fatal("machine assertion without a key ID was not refused", err)
 	}
 	mgmt := Management{"ops", "bind-op"}
 	input := BindCredential{
@@ -106,6 +122,18 @@ func TestSecretAndRegistrationErrors(t *testing.T) {
 	input.Registration.Issuer = "https://wrong-issuer.example"
 	if _, err := store.Bind(ctx, testScope, input); !errors.Is(err, contract.ErrUnauthenticated) {
 		t.Fatal("a different registration issuer was not refused", err)
+	}
+	input.Registration.Issuer = "https:malformed"
+	if _, err := store.Bind(ctx, testScope, input); !errors.Is(err, contract.ErrInvalidArgument) {
+		t.Fatal("malformed registration issuer was not refused", err)
+	}
+	input.Registration.Issuer, input.Registration.Subject = testScope.Issuer, "abc\x00bad"
+	if _, err := store.Bind(ctx, testScope, input); !errors.Is(err, contract.ErrInvalidArgument) {
+		t.Fatal("malformed registration subject was not refused", err)
+	}
+	input.Registration.Subject = "provider-subject"
+	if _, err := store.Rotate(ctx, testScope, RotateCredential{input, input.CredentialID}); !errors.Is(err, contract.ErrInvalidArgument) {
+		t.Fatal("same-slot rotation was not refused", err)
 	}
 	if _, err := store.Revoke(ctx, testScope, RevokeBinding{
 		Management: mgmt, TargetType: TargetFamily, TargetID: "*",

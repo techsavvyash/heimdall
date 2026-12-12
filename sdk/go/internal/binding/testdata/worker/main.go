@@ -62,21 +62,24 @@ func evidenceInput(raw json.RawMessage) (binding.Evidence, error) {
 	return evidence, nil
 }
 
+func (in request) execution() *binding.ExecutionBinding {
+	if in.CredentialID == nil && in.ExecutionID == nil {
+		return nil
+	}
+	return &binding.ExecutionBinding{
+		CredentialID: stringInput(in.CredentialID),
+		ExecutionID:  stringInput(in.ExecutionID),
+	}
+}
+
 func run(ctx context.Context, store *binding.Store, scope binding.Scope, in request) (any, error) {
 	switch in.Op {
 	case "begin":
-		return store.Begin(ctx, scope)
+		return store.Begin(ctx, scope, in.execution())
 	case "issue":
 		return issue(ctx, store, scope, in)
 	case "verify":
-		var execution *binding.ExecutionBinding
-		if in.CredentialID != nil || in.ExecutionID != nil {
-			execution = &binding.ExecutionBinding{
-				CredentialID: stringInput(in.CredentialID),
-				ExecutionID:  stringInput(in.ExecutionID),
-			}
-		}
-		return store.Verify(ctx, scope, stringInput(in.Handle), execution)
+		return store.Verify(ctx, scope, stringInput(in.Handle), in.execution())
 	case "reserve":
 		return store.Reserve(ctx, scope, stringInput(in.Handle))
 	case "finish":

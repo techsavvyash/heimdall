@@ -26,6 +26,7 @@ type projection struct {
 	Version       int        `json:"version"`
 	Op            string     `json:"op"`
 	Flow          string     `json:"flow,omitempty"`
+	FlowDigest    string     `json:"flowDigest,omitempty"`
 	Handle        string     `json:"handle,omitempty"`
 	Attempt       string     `json:"attempt,omitempty"`
 	FamilyID      string     `json:"familyId,omitempty"`

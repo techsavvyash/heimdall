@@ -2,16 +2,26 @@ package binding
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
 
-func (s *Store) Begin(ctx context.Context, scope Scope) (Flow, error) {
+func (s *Store) Begin(ctx context.Context, scope Scope, execution *ExecutionBinding) (Flow, error) {
 	if err := validScope(ctx, scope); err != nil {
 		return Flow{}, err
 	}
+	request := projection{Scope: scope, Op: "begin"}
+	if execution != nil {
+		if !validExecution(execution.CredentialID, execution.ExecutionID) {
+			return Flow{}, contract.ErrInvalidArgument
+		}
+		request.CredentialID = execution.CredentialID
+		request.ExecutionID = execution.ExecutionID
+	}
 	secret, hash := newSecret()
-	if err := s.apply(ctx, projection{Scope: scope, Op: "begin", Flow: hash}, &empty{}); err != nil {
+	request.Flow = hash
+	if err := s.apply(ctx, request, &empty{}); err != nil {
 		return Flow{}, err
 	}
 	return Flow{Flow: secret}, nil
@@ -51,10 +61,11 @@ func (s *Store) IssueMachine(ctx context.Context, scope Scope, input MachineIssu
 	if err != nil {
 		return IssuedFamily{}, err
 	}
-	if !validExecution(input.CredentialID, input.ExecutionID) {
+	if !validExecution(input.CredentialID, input.ExecutionID) || !idPattern.MatchString(input.Evidence.KeyID) {
 		return IssuedFamily{}, contract.ErrUnauthenticated
 	}
 	request.Kind = AgentFamily
+	request.KeyID = input.Evidence.KeyID
 	request.Machine = digest([]byte(subject))
 	request.CredentialID = input.CredentialID
 	request.ExecutionID = input.ExecutionID
@@ -66,11 +77,14 @@ func issueProjection(scope Scope, flow string, evidence Evidence, expiresAt int6
 	if err != nil {
 		return projection{}, err
 	}
+	if subtle.ConstantTimeCompare([]byte(evidence.FlowDigest), []byte(flowHash)) != 1 {
+		return projection{}, contract.ErrUnauthenticated
+	}
 	if !validMillis(expiresAt) {
 		return projection{}, contract.ErrInvalidArgument
 	}
 	return projection{
-		Scope: scope, Op: "issue", Flow: flowHash, AccessUntil: evidence.ExpiresAt,
+		Scope: scope, Op: "issue", Flow: flowHash, FlowDigest: evidence.FlowDigest, AccessUntil: evidence.ExpiresAt,
 		ExpiresAt: expiresAt, Proof: evidence.ProofID,
 	}, nil
 }

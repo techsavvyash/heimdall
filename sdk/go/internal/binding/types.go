@@ -28,15 +28,17 @@ const (
 // Evidence contains facts from a trusted exchange after verification of
 // signature, liveness, audience and the authentication flow.
 type Evidence struct {
-	Kind      EvidenceKind   `json:"kind"`
-	Issuer    string         `json:"issuer"`
-	Subject   string         `json:"subject"`
-	Audience  []string       `json:"audience"`
-	ClientID  string         `json:"clientId"`
-	Active    bool           `json:"active"`
-	ExpiresAt int64          `json:"expiresAt"`
-	Source    EvidenceSource `json:"source"`
-	ProofID   string         `json:"proofId"`
+	Kind       EvidenceKind   `json:"kind"`
+	Issuer     string         `json:"issuer"`
+	Subject    string         `json:"subject"`
+	Audience   []string       `json:"audience"`
+	ClientID   string         `json:"clientId"`
+	Active     bool           `json:"active"`
+	ExpiresAt  int64          `json:"expiresAt"`
+	Source     EvidenceSource `json:"source"`
+	ProofID    string         `json:"proofId"`
+	FlowDigest string         `json:"flowDigest,omitempty"`
+	KeyID      string         `json:"keyId,omitempty"`
 }
 
 type FamilyKind string
@@ -86,7 +88,7 @@ type MachineIssue struct {
 	ExecutionID  string
 }
 
-// ExecutionBinding is nil when verifying a human family.
+// ExecutionBinding is nil for a human flow or family.
 type ExecutionBinding struct {
 	CredentialID string
 	ExecutionID  string

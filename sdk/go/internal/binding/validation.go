@@ -86,6 +86,7 @@ func principal(issuer, subject string) (string, error) {
 func evidencePrincipal(scope Scope, evidence Evidence, kind EvidenceKind, source EvidenceSource) (string, error) {
 	if !evidence.Active || evidence.Kind != kind || evidence.Source != source ||
 		evidence.Issuer != scope.Issuer || !slices.Contains(evidence.Audience, scope.Audience) ||
+		slices.Contains(evidence.Audience, "") || source == RefreshExchange && evidence.FlowDigest != "" ||
 		!validMillis(evidence.ExpiresAt) || evidence.ExpiresAt <= time.Now().UnixMilli() ||
 		!digestPattern.MatchString(evidence.ProofID) {
 		return "", contract.ErrUnauthenticated

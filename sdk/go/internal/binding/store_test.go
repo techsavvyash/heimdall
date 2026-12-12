@@ -170,7 +170,7 @@ func TestHumanFlowAndRefreshProjections(t *testing.T) {
 	ctx := context.Background()
 	script := &scriptedDB{result: "{}"}
 	store := openScript(t, script)
-	flow, err := store.Begin(ctx, testScope)
+	flow, err := store.Begin(ctx, testScope, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +179,7 @@ func TestHumanFlowAndRefreshProjections(t *testing.T) {
 	}
 
 	evidence := humanEvidence()
+	evidence.FlowDigest = checkedDigest(t, flow.Flow)
 	refresh := strings.Repeat("b", 64)
 	script.result = testFamily(t, evidence, HumanFamily, 1)
 	issued, err := store.IssueHuman(ctx, testScope, HumanIssue{
@@ -190,6 +191,7 @@ func TestHumanFlowAndRefreshProjections(t *testing.T) {
 	expected, _ := contract.EncodeIdentity(testScope.Issuer, evidence.Subject)
 	req := script.request(t)
 	if req.Op != "issue" || req.Kind != HumanFamily || req.Flow != checkedDigest(t, flow.Flow) ||
+		req.FlowDigest != evidence.FlowDigest ||
 		req.Handle != checkedDigest(t, issued.Handle) || !familyPattern.MatchString(req.FamilyID) ||
 		req.Principal != expected || req.Machine != "" || req.AccessUntil != evidence.ExpiresAt ||
 		req.ExpiresAt != evidence.ExpiresAt-1000 || req.Proof != evidence.ProofID || req.RefreshDigest != refresh ||
@@ -209,7 +211,7 @@ func TestHumanFlowAndRefreshProjections(t *testing.T) {
 		t.Fatal("refresh reservation was projected incorrectly")
 	}
 
-	evidence.Source, evidence.ProofID = RefreshExchange, refresh
+	evidence.Source, evidence.ProofID, evidence.FlowDigest = RefreshExchange, refresh, ""
 	script.result = testFamily(t, evidence, HumanFamily, 2)
 	nextRefresh := strings.Repeat("c", 64)
 	finished, err := store.Finish(ctx, testScope, FinishRefresh{
@@ -221,7 +223,7 @@ func TestHumanFlowAndRefreshProjections(t *testing.T) {
 	req = script.request(t)
 	if req.Op != "finish" || req.Handle != checkedDigest(t, issued.Handle) ||
 		req.Attempt != checkedDigest(t, reserved.Attempt) || req.RefreshDigest != nextRefresh ||
-		req.Proof != refresh || req.Principal != expected || req.AccessUntil != evidence.ExpiresAt ||
+		req.Proof != refresh || req.Principal != expected || req.AccessUntil != evidence.ExpiresAt || req.FlowDigest != "" ||
 		finished.Revision != 2 || strings.Contains(script.payload, reserved.Attempt) {
 		t.Fatal("refresh finish was projected incorrectly")
 	}
@@ -253,16 +255,29 @@ func TestMachineAndManagementProjections(t *testing.T) {
 	evidence := humanEvidence()
 	evidence.Kind, evidence.Source = MachineEvidence, MachineAssertion
 	evidence.Subject, evidence.ClientID = registration.Subject, registration.Subject
-	flow, _ := newSecret()
+	evidence.KeyID = registration.KeyIDs[0]
+	script.result = "{}"
+	flow, err := store.Begin(ctx, testScope, &ExecutionBinding{"slot", "execution"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence.FlowDigest = checkedDigest(t, flow.Flow)
+	req = script.request(t)
+	if req.Op != "begin" || req.Flow != evidence.FlowDigest ||
+		req.CredentialID != "slot" || req.ExecutionID != "execution" {
+		t.Fatal("machine begin was projected incorrectly")
+	}
+
 	script.result = testFamily(t, evidence, AgentFamily, 1)
 	grant, err := store.IssueMachine(ctx, testScope, MachineIssue{
-		Flow: flow, Evidence: evidence, ExpiresAt: evidence.ExpiresAt, CredentialID: "slot", ExecutionID: "execution",
+		Flow: flow.Flow, Evidence: evidence, ExpiresAt: evidence.ExpiresAt, CredentialID: "slot", ExecutionID: "execution",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	req = script.request(t)
-	if req.Op != "issue" || req.Machine != machine || req.KeyID != "" || req.Kind != AgentFamily ||
+	if req.Op != "issue" || req.Machine != machine || req.KeyID != evidence.KeyID || req.Kind != AgentFamily ||
+		req.FlowDigest != evidence.FlowDigest ||
 		req.Principal != "" || req.RefreshDigest != "" || req.CredentialID != "slot" ||
 		req.ExecutionID != "execution" || req.Handle != checkedDigest(t, grant.Handle) {
 		t.Fatal("machine issue was projected incorrectly")
@@ -309,7 +324,7 @@ func TestStorageFailureDistinctions(t *testing.T) {
 		contract.Unauthenticated, contract.InvalidArgument, contract.Conflict, contract.Unavailable, contract.AuditUnavailable,
 	} {
 		script := &scriptedDB{result: `{"code":"` + string(code) + `"}`}
-		_, err := openScript(t, script).Begin(ctx, testScope)
+		_, err := openScript(t, script).Begin(ctx, testScope, nil)
 		if !errors.Is(err, contract.NewError(code, "")) || script.commits != 1 {
 			t.Fatal("SQL refusal was not committed or mapped correctly", err)
 		}
@@ -335,7 +350,7 @@ func TestStorageFailureDistinctions(t *testing.T) {
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	noDispatch := &scriptedDB{}
-	_, err = openScript(t, noDispatch).Begin(cancelled, testScope)
+	_, err = openScript(t, noDispatch).Begin(cancelled, testScope, nil)
 	if !errors.Is(err, contract.ErrCancelled) || noDispatch.query != "" || noDispatch.settings != "" {
 		t.Fatal("cancellation did not prevent dispatch", err)
 	}

@@ -22,7 +22,7 @@ func (s *Store) Rotate(ctx context.Context, scope Scope, input RotateCredential)
 	if err := validScope(ctx, scope); err != nil {
 		return Receipt{}, err
 	}
-	if !idPattern.MatchString(input.PreviousID) {
+	if !idPattern.MatchString(input.PreviousID) || input.PreviousID == input.CredentialID {
 		return Receipt{}, contract.ErrInvalidArgument
 	}
 	request, err := bindProjection(scope, input.BindCredential)
@@ -41,11 +41,14 @@ func bindProjection(scope Scope, input BindCredential) (projection, error) {
 		len(registration.KeyIDs) != 1 || !idPattern.MatchString(registration.KeyIDs[0]) {
 		return projection{}, contract.ErrInvalidArgument
 	}
-	if registration.Issuer != scope.Issuer {
-		return projection{}, contract.ErrUnauthenticated
+	if !validIssuer(registration.Issuer) {
+		return projection{}, contract.ErrInvalidArgument
 	}
-	encoded, err := principal(scope.Issuer, registration.Subject)
+	encoded, err := principal(registration.Issuer, registration.Subject)
 	if err != nil {
+		return projection{}, err
+	}
+	if registration.Issuer != scope.Issuer {
 		return projection{}, contract.ErrUnauthenticated
 	}
 	return projection{
