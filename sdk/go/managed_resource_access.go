@@ -59,7 +59,7 @@ func (p policyAdministration) enableResources(ctx context.Context, activation *r
 	result := &recordAccess{port: p, activation: activation, managed: managed}
 	digest := sha256.Sum256([]byte(p.version + "." + activation.registry.combinedDigest()))
 	scope := resources.Scope{ProductID: cfg.ProductID, Environment: cfg.Environment, StoreID: cfg.OpenFGA.StoreID, ModelID: cfg.OpenFGA.ModelID, ModelHash: artifact.ModelHash, ManifestVersion: cfg.ManifestVersion, PolicyRevision: hex.EncodeToString(digest[:])}
-	records, err := newManagedResources(ctx, activation.management, db, scope, p.model, resourceAdministrationActors{
+	actors := resourceAdministrationActors{
 		verify: func(ctx context.Context, actor *Principal, workspace, action string) (string, error) {
 			return p.verify(ctx, actor, workspace, "resource."+action)
 		},
@@ -68,7 +68,20 @@ func (p policyAdministration) enableResources(ctx context.Context, activation *r
 			rec := event.Resource
 			return p.auth.CommitPolicy(actor, rec.WorkspaceID, event.Action, event.Stage, event.OperationID, cfg.OpenFGA.ModelID, cfg.ManifestVersion, p.version, rec.Type, rec.ID, rec.Incarnation, event.Status)
 		},
-	}, time.Now)
+	}
+	if authorize := activation.management.authorizeRecovery; authorize != nil {
+		actors.verifyRecovery = func(ctx context.Context, actor *Principal, workspace, operationID string) (string, error) {
+			return p.verifyWithPolicy(ctx, actor, workspace, "resource.recover", func(ctx context.Context) (allowed bool, err error) {
+				defer func() {
+					if recover() != nil {
+						allowed, err = false, ErrUnavailable
+					}
+				}()
+				return authorize(ctx, actor, workspace, operationID)
+			})
+		}
+	}
+	records, err := newManagedResources(ctx, activation.management, db, scope, p.model, actors, time.Now)
 	if err != nil {
 		return nil, err
 	}

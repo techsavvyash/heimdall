@@ -37,10 +37,13 @@ export function captureResourceManagement(
 ) {
   if (options === undefined) return undefined;
   if (!options || typeof options !== "object") return invalid();
-  const { lookup, authorizeLifecycle, verifyQuiescence, creatorRelations } = options;
+  const { lookup, authorizeLifecycle, authorizeRecovery, verifyQuiescence, creatorRelations } =
+    options;
   if (
     typeof lookup !== "function" ||
     (authorizeLifecycle !== undefined && typeof authorizeLifecycle !== "function") ||
+    (authorizeRecovery !== undefined) !== (verifyQuiescence !== undefined) ||
+    (authorizeRecovery !== undefined && typeof authorizeRecovery !== "function") ||
     (verifyQuiescence !== undefined && typeof verifyQuiescence !== "function") ||
     (creatorRelations !== undefined &&
       (!creatorRelations ||
@@ -109,6 +112,7 @@ export function captureResourceManagement(
     definition: (type: string) => definitions.get(type),
     lookup,
     authorizeLifecycle,
+    authorizeRecovery,
     verifyQuiescence: verifyQuiescence ?? (async () => false),
   });
 }

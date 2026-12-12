@@ -1085,6 +1085,7 @@ export function initializeRuntime(
         );
       };
       const rolePolicy = rolesRuntime?.tenant(id);
+      const recoverResource = records?.administration.recover;
       const guardClients =
         identity && boundSessions && managed
           ? (authorityConfig?.registry ?? humanClients)
@@ -1122,13 +1123,13 @@ export function initializeRuntime(
             : () => {
                 throw new HeimdallError("invalid_argument");
               },
-        ...(records
+        ...(recoverResource
           ? {
               recoverResource: (
                 actor: Principal,
                 input: ResourceRecoveryInput,
                 call: { signal: AbortSignal },
-              ) => records.administration.recover(id, actor, input, call),
+              ) => recoverResource(id, actor, input, call),
             }
           : {}),
         ...(rolePolicy ? { rolePolicy } : {}),

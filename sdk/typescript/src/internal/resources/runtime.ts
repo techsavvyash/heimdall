@@ -55,6 +55,21 @@ function receipt(operation: Operation): Receipt {
   return { status: "confirmed", operationId: operation.operationId };
 }
 
+export function validRecoveryRequest(
+  workspace: string,
+  operationId: string,
+  proof: string,
+): boolean {
+  return (
+    token(workspace) &&
+    digest(operationId) &&
+    typeof proof === "string" &&
+    !!proof &&
+    proof.isWellFormed() &&
+    Buffer.byteLength(proof) <= 4096
+  );
+}
+
 export function createResourceRuntime(options: Options) {
   if (
     !options ||
@@ -429,15 +444,7 @@ export function createResourceRuntime(options: Options) {
     proof: string,
     signal: AbortSignal,
   ): Promise<Receipt> {
-    if (
-      !token(workspace) ||
-      !digest(operationId) ||
-      !canonicalUser(operator) ||
-      typeof proof !== "string" ||
-      !proof ||
-      !proof.isWellFormed() ||
-      Buffer.byteLength(proof) > 4096
-    )
+    if (!validRecoveryRequest(workspace, operationId, proof) || !canonicalUser(operator))
       throw new HeimdallError("invalid_argument");
     const operation = await store.find(scope, operationId, signal, workspace);
     if (!operation || operation.command.resource.workspaceId !== workspace)

@@ -147,7 +147,7 @@ test.each(vectors.checks)("$name", async (vector) => {
   vi.mocked(createManagedResources).mockResolvedValue({
     administration: {
       forResource: vi.fn<ManagedResources["administration"]["forResource"]>(),
-      recover: vi.fn<ManagedResources["administration"]["recover"]>(),
+      recover: vi.fn<NonNullable<ManagedResources["administration"]["recover"]>>(),
     },
     resolve: async () => null,
     async evaluate(resource, consult) {

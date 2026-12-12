@@ -21,6 +21,12 @@ type policyAdministration struct {
 // Verify the direct client, active principal and membership before invoking the
 // product policy. Recovery must still work while the mutation gate is closed.
 func (p policyAdministration) verify(ctx context.Context, actor *Principal, workspace, action string) (string, error) {
+	return p.verifyWithPolicy(ctx, actor, workspace, action, nil)
+}
+
+func (p policyAdministration) verifyWithPolicy(
+	ctx context.Context, actor *Principal, workspace, action string, authorize func(context.Context) (bool, error),
+) (string, error) {
 	var user string
 	allowed, err := p.auth.CheckPermission(ctx, actor, workspace, action, p.cfg.OpenFGA.ModelID, p.cfg.ManifestVersion, func(ctx context.Context) (bool, error) {
 		id := actor.Identity()
@@ -32,7 +38,14 @@ func (p policyAdministration) verify(ctx context.Context, actor *Principal, work
 			return false, err
 		}
 		user = key
-		return p.model.CheckMembership(ctx, key, workspace)
+		member, err := p.model.CheckMembership(ctx, key, workspace)
+		if err != nil || !member || authorize == nil {
+			return member, err
+		}
+		if err := contract.CheckCancellation(ctx); err != nil {
+			return false, err
+		}
+		return authorize(ctx)
 	})
 	if err != nil {
 		return "", err
