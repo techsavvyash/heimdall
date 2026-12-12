@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { bounded, commitAuditEvent, known } from "./audited-decision.js";
+import { snapshotAuditLimit } from "./audit-batch.js";
+import {
+  bounded,
+  commitAuditBatch,
+  commitAuditEvent,
+  known,
+  type AuditAppendBatch,
+} from "./audited-decision.js";
 import { validateAuditShape } from "./audit-shape.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
 import { sdkVersion } from "./version.js";
@@ -27,12 +34,13 @@ type Call = {
   allowedByClient: (action: string) => boolean;
   task?: (action: string, signal: AbortSignal) => Promise<boolean>;
   append: Parameters<typeof commitAuditEvent>[1];
+  appendBatch?: AuditAppendBatch;
   now: () => number;
 };
 
 export function snapshotActions(source: SnapshotSource, requested: readonly string[] | undefined) {
   if (requested === undefined) return Object.keys(source.permissions).sort();
-  if (!Array.isArray(requested) || requested.length > 256)
+  if (!Array.isArray(requested) || requested.length > snapshotAuditLimit)
     throw new HeimdallError("invalid_argument");
   const actions = Array.from(requested as readonly string[]);
   if (
@@ -122,11 +130,19 @@ export async function auditedSnapshot(
   let failure: HeimdallError | undefined;
   try {
     const before = await bounded(call.source.state, signal);
-    for (const action of call.actions) {
-      checkCancellation(signal);
-      const event = requested(call, action, requestId, before.revision);
-      await commit(event);
-      requests.push(event);
+    if (call.appendBatch && call.actions.length > 0) {
+      const batch = call.actions.map((action) =>
+        requested(call, action, requestId, before.revision),
+      );
+      await commitAuditBatch(batch, call.appendBatch, validateAuditShape, signal);
+      requests.push(...batch);
+    } else {
+      for (const action of call.actions) {
+        checkCancellation(signal);
+        const event = requested(call, action, requestId, before.revision);
+        await commit(event);
+        requests.push(event);
+      }
     }
     await resolve(call, answers, signal, before);
   } catch (error) {
@@ -136,11 +152,7 @@ export async function auditedSnapshot(
   // One finalization budget for the whole batch, including receipts after cancellation.
   const finalize = AbortSignal.timeout(5000);
   let receiptFailure = false;
-  for (const event of requests) {
-    if (finalize.aborted) {
-      receiptFailure = true;
-      break;
-    }
+  const complete = (event: (typeof requests)[number]) => {
     const allowed = answers.get(event.permission);
     const at = Math.max(call.now(), event.recordedAt);
     const incomplete = allowed === undefined;
@@ -154,20 +166,31 @@ export async function auditedSnapshot(
       : allowed
         ? "allow"
         : "deny";
-    try {
-      await commit({
-        ...event,
-        eventId: randomUUID(),
-        occurredAt: at,
-        recordedAt: at,
-        eventType: "heimdall.authorization.completed",
-        outcome,
-        ...(incomplete ? { reasonCode: code } : {}),
-      });
-    } catch {
-      receiptFailure = true;
-    }
     if (!incomplete) results.push(Object.freeze({ permission: event.permission, allowed }));
+    return {
+      ...event,
+      eventId: randomUUID(),
+      occurredAt: at,
+      recordedAt: at,
+      eventType: "heimdall.authorization.completed",
+      outcome,
+      ...(incomplete ? { reasonCode: code } : {}),
+    };
+  };
+  if (call.appendBatch && requests.length > 0) {
+    await commitAuditBatch(requests.map(complete), call.appendBatch, validateAuditShape, finalize);
+  } else {
+    for (const event of requests) {
+      if (finalize.aborted) {
+        receiptFailure = true;
+        break;
+      }
+      try {
+        await commit(complete(event));
+      } catch {
+        receiptFailure = true;
+      }
+    }
   }
   if (receiptFailure) throw new HeimdallError("audit_unavailable");
   if (failure) throw failure;

@@ -79,7 +79,7 @@ import type {
 import type { ResourcePolicyOptions } from "./internal/resource-policy.js";
 import { PinnedModel } from "./internal/model-binding.js";
 import { AuditedAuthentication } from "./internal/audited-authentication.js";
-import { bounded } from "./internal/audited-decision.js";
+import { bounded, type AuditAppendBatch } from "./internal/audited-decision.js";
 import { domainPromise, domainSync, providerPromise } from "./internal/effect-runtime.js";
 import { HeimdallError, checkCancellation } from "./internal/errors.js";
 import type { TenantSSOPolicy } from "./internal/enterprise-evidence.js";
@@ -96,6 +96,8 @@ export type RuntimeStorage = {
   ready(signal: AbortSignal): Promise<void>;
   identity: IdentityGate;
   appendAudit: AuditAppend;
+  /** Atomically retain up to 256 same-phase snapshot children and return receipts in input order. */
+  appendAuditBatch?: AuditAppendBatch;
   managed?: {
     allows(id: string, signal: AbortSignal): Promise<boolean>;
     source(actor: Principal): WorkspaceSource;
@@ -376,6 +378,7 @@ function configureRuntime(
     storage?.environment !== config.environment ||
     typeof storage?.ready !== "function" ||
     typeof storage?.appendAudit !== "function" ||
+    (storage.appendAuditBatch !== undefined && typeof storage.appendAuditBatch !== "function") ||
     typeof storage?.identity?.check !== "function" ||
     typeof storage?.identity?.invalidate !== "function" ||
     typeof options.credentials?.clientSecret !== "function" ||
@@ -386,6 +389,7 @@ function configureRuntime(
   const resourceAccess = options.resourceAccess;
   const ready = storage.ready.bind(storage);
   const append = storage.appendAudit.bind(storage);
+  const appendBatch = storage.appendAuditBatch?.bind(storage);
   if (storage.browser && options.sessionStorage) throw new HeimdallError("invalid_argument");
   const custom =
     options.sessionStorage &&
@@ -573,6 +577,7 @@ function configureRuntime(
     resourceAccess,
     ready,
     append,
+    appendBatch,
     gate,
     managed,
     workspace,
@@ -620,6 +625,7 @@ export function initializeRuntime(
       resourceAccess,
       ready,
       append,
+      appendBatch,
       gate,
       managed,
       workspace,
@@ -684,6 +690,7 @@ export function initializeRuntime(
           Date.now,
           tenantSSOPolicy,
           lifetime,
+          appendBatch,
         ),
     );
     const controls = policyAdministration({
