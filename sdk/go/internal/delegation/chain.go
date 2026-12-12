@@ -90,7 +90,7 @@ func (e *Engine) activeChain(ctx context.Context, snapshot Snapshot, scope Scope
 		if err := e.recheckParticipant(ctx, scope, grant.Grantor); err != nil {
 			return nil, err
 		}
-		if err := requireIssuingExecution(ctx, snapshot, issuerOfGrant(grant)); err != nil {
+		if err := e.requireIssuingExecution(ctx, snapshot, issuerOfGrant(grant)); err != nil {
 			return nil, err
 		}
 		chain = append(chain, grant)
@@ -168,7 +168,7 @@ func issuerOfInstruction(instruction *InstructionRecord) issuedAuthority {
 	}
 }
 
-func requireIssuingExecution(ctx context.Context, snapshot Snapshot, grant issuedAuthority) error {
+func (e *Engine) requireIssuingExecution(ctx context.Context, snapshot Snapshot, grant issuedAuthority) error {
 	if grant.issuerExecution == nil {
 		if grant.issuer.Actor.Kind == "agent" || grant.parent != nil {
 			return contract.ErrForbidden
@@ -191,6 +191,29 @@ func requireIssuingExecution(ctx context.Context, snapshot Snapshot, grant issue
 		}
 	} else if source.Evidence.Mode != Delegated || source.Evidence.AuthorityID != grant.parent.ID ||
 		source.Reference == nil || source.Reference.ID != grant.parent.ID || source.Reference.Revision > grant.parent.Revision {
+		return contract.ErrForbidden
+	}
+	return e.requireLiveIssuingAgent(ctx, source.Evidence)
+}
+
+func (e *Engine) requireLiveIssuingAgent(ctx context.Context, source ExecutionEvidence) error {
+	if source.Executor.Kind != "agent" {
+		return nil
+	}
+	if err := contract.CheckCancellation(ctx); err != nil {
+		return err
+	}
+	if e.issuingAgent == nil {
+		return contract.ErrUnavailable
+	}
+	active, err := e.issuingAgent(ctx, source)
+	if err != nil {
+		return err
+	}
+	if err := contract.CheckCancellation(ctx); err != nil {
+		return err
+	}
+	if !active {
 		return contract.ErrForbidden
 	}
 	return nil

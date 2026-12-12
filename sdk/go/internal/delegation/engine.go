@@ -9,17 +9,18 @@ import (
 )
 
 type Engine struct {
-	store  Store
-	live   LiveAuthority
-	limits *Limits
-	clock  func() int64
+	store        Store
+	live         LiveAuthority
+	limits       *Limits
+	clock        func() int64
+	issuingAgent func(context.Context, ExecutionEvidence) (bool, error)
 }
 
 func NewEngine(store Store, live LiveAuthority, options EngineOptions) (*Engine, error) {
 	if store == nil || live == nil {
 		return nil, contract.ErrInvalidArgument
 	}
-	engine := &Engine{store: store, live: live, clock: options.Now}
+	engine := &Engine{store: store, live: live, clock: options.Now, issuingAgent: options.IssuingAgent}
 	if engine.clock == nil {
 		engine.clock = func() int64 { return time.Now().UnixMilli() }
 	}
@@ -187,7 +188,7 @@ func (e *Engine) resolve(ctx context.Context, snapshot Snapshot, scope Scope, ev
 		if err := e.recheckParticipant(ctx, scope, instruction.Executor); err != nil {
 			return resolved{}, err
 		}
-		if err := requireIssuingExecution(ctx, snapshot, issuerOfInstruction(instruction)); err != nil {
+		if err := e.requireIssuingExecution(ctx, snapshot, issuerOfInstruction(instruction)); err != nil {
 			return resolved{}, err
 		}
 		return resolved{executor: instruction.Executor, authority: evidence.Executor, instruction: instruction}, nil

@@ -140,6 +140,7 @@ async function runCase(
   const rules: Step[] = [];
   const generations = new Map<string, number>();
   const executions = new Map<string, ExecutionEvidence>();
+  const issuingExecutions = new Map<string, boolean>();
   let available = true;
   let now = fixture.now;
   const live: LiveAuthority = {
@@ -162,7 +163,17 @@ async function runCase(
       );
     },
   };
-  const engine = new Engine(store, live, { delegation: testCase.limits, now: () => now });
+  const issuingAgent = async (source: ExecutionEvidence) => {
+    await readEligibility?.();
+    return issuingExecutions.get(source.executionId) ?? true;
+  };
+  const createEngine = (hasVerifier: boolean) =>
+    new Engine(store, live, {
+      delegation: testCase.limits,
+      now: () => now,
+      ...(hasVerifier ? { issuingAgent } : {}),
+    });
+  let engine = createEngine(true);
 
   async function dispatch(step: Step, index: number) {
     const scope = {
@@ -191,6 +202,12 @@ async function runCase(
         return;
       case "rule":
         rules.push(step);
+        return;
+      case "issuingAgent":
+        issuingExecutions.set(id, step.allowed!);
+        return;
+      case "issuingAgentVerifier":
+        engine = createEngine(step.available!);
         return;
       case "dependency":
         available = step.available!;

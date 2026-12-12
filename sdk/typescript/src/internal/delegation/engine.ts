@@ -7,6 +7,7 @@ import {
   requireAuthority,
   requireDelegatedTarget,
   requireIssuingExecution,
+  requireLiveIssuingAgent,
 } from "./chain.js";
 import type {
   ActorRef,
@@ -71,6 +72,7 @@ function receipt(record: StateRecord): OperationReceipt {
 export class Engine {
   readonly #limits: Limits | undefined;
   readonly #clock: () => number;
+  readonly #issuingAgent: EngineOptions["issuingAgent"];
 
   constructor(
     readonly store: Store,
@@ -81,7 +83,8 @@ export class Engine {
       typeof store?.read !== "function" ||
       typeof store.write !== "function" ||
       typeof live?.eligibility !== "function" ||
-      typeof live.check !== "function"
+      typeof live.check !== "function" ||
+      (options.issuingAgent !== undefined && typeof options.issuingAgent !== "function")
     )
       invalid();
     if (options.delegation !== undefined) {
@@ -89,6 +92,7 @@ export class Engine {
       this.#limits = { ...options.delegation };
     }
     this.#clock = options.now ?? Date.now;
+    this.#issuingAgent = options.issuingAgent;
   }
 
   async createGrant(
@@ -432,6 +436,7 @@ export class Engine {
         this.#delegation().maxDepth,
         now,
         signal,
+        this.#issuingAgent,
       );
       const executor = chain[0]!.recipient;
       if (!sameActor(evidence.executor, executor.actor)) forbidden();
@@ -449,11 +454,12 @@ export class Engine {
         forbidden();
       await recheckParticipant(scope, this.live, instruction.initiator, signal);
       await recheckParticipant(scope, this.live, instruction.executor, signal);
-      await requireIssuingExecution(snapshot, {
-        ...instruction,
-        issuer: instruction.initiator,
-        targets: [instruction.target],
-      });
+      await requireIssuingExecution(
+        snapshot,
+        { ...instruction, issuer: instruction.initiator, targets: [instruction.target] },
+        signal,
+        this.#issuingAgent,
+      );
       return {
         executor: instruction.executor,
         authority: evidence.executor,
@@ -528,6 +534,7 @@ export class Engine {
       targets.some((target) => !includesTarget(bound.record.targets, target))
     )
       forbidden();
+    await requireLiveIssuingAgent(bound.record.evidence, signal, this.#issuingAgent);
     return bound;
   }
 
@@ -552,7 +559,12 @@ export class Engine {
     if (evidence?.executionId !== grant.issuerExecution.id) forbidden();
     const now = this.#now();
     const bound = await this.#bound(snapshot, scope, evidence, now, signal);
-    await requireIssuingExecution(snapshot, { ...grant, issuer: grant.grantor });
+    await requireIssuingExecution(
+      snapshot,
+      { ...grant, issuer: grant.grantor },
+      signal,
+      this.#issuingAgent,
+    );
     const deadline = Math.min(bound.record.expiresAt, lineageDeadline(bound.resolved.chain));
     this.#deadline(now, deadline);
     return () => this.#checkLiveDeadline(deadline);

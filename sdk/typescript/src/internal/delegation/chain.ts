@@ -2,6 +2,8 @@ import { checkCancellation } from "../errors.js";
 import type {
   ActorRef,
   AuthorityCheck,
+  EngineOptions,
+  ExecutionEvidence,
   GrantRecord,
   LiveAuthority,
   Participant,
@@ -65,6 +67,7 @@ export async function activeChain(
   maxDepth: number,
   now: number,
   signal: AbortSignal,
+  issuingAgent: EngineOptions["issuingAgent"],
 ): Promise<GrantRecord[]> {
   const chain: GrantRecord[] = [];
   const participants = new Set<string>();
@@ -99,10 +102,12 @@ export async function activeChain(
     if (participants.has(grantor)) forbidden();
     participants.add(grantor);
     await recheckParticipant(scope, live, grant.grantor, signal);
-    await requireIssuingExecution(snapshot, {
-      ...grant,
-      issuer: grant.grantor,
-    });
+    await requireIssuingExecution(
+      snapshot,
+      { ...grant, issuer: grant.grantor },
+      signal,
+      issuingAgent,
+    );
     chain.push(grant);
     id = grant.parent?.id;
   }
@@ -174,6 +179,8 @@ interface IssuedAuthority {
 export async function requireIssuingExecution(
   snapshot: Snapshot,
   grant: IssuedAuthority,
+  signal: AbortSignal,
+  issuingAgent: EngineOptions["issuingAgent"],
 ): Promise<void> {
   const { issuerExecution, issuer, parent } = grant;
   if (issuerExecution === undefined) {
@@ -204,4 +211,19 @@ export async function requireIssuingExecution(
   ) {
     forbidden();
   }
+  await requireLiveIssuingAgent(source.evidence, signal, issuingAgent);
+}
+
+export async function requireLiveIssuingAgent(
+  source: ExecutionEvidence,
+  signal: AbortSignal,
+  issuingAgent: EngineOptions["issuingAgent"],
+): Promise<void> {
+  if (source.executor.kind !== "agent") return;
+  checkCancellation(signal);
+  if (issuingAgent === undefined) unavailable();
+  const active = await issuingAgent(source, signal);
+  checkCancellation(signal);
+  if (active === false) forbidden();
+  if (active !== true) unavailable();
 }

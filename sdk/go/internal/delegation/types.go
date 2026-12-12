@@ -52,8 +52,9 @@ type Limits struct {
 }
 
 type EngineOptions struct {
-	Delegation *Limits
-	Now        func() int64
+	Delegation   *Limits
+	Now          func() int64
+	IssuingAgent func(context.Context, ExecutionEvidence) (bool, error)
 }
 
 type AuthorityCheck struct {

@@ -602,6 +602,38 @@
           "wantLineage": ["leaf", "child", "root"]
         },
         {
+          "op": "issuingAgent",
+          "id": "task-a",
+          "allowed": false
+        },
+        {
+          "op": "check",
+          "id": "task-c",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "issuingAgent",
+          "id": "task-a",
+          "allowed": true
+        },
+        {
+          "op": "issuingAgent",
+          "id": "task-b",
+          "allowed": false
+        },
+        {
+          "op": "check",
+          "id": "task-c",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "issuingAgent",
+          "id": "task-b",
+          "allowed": true
+        },
+        {
           "op": "restrict",
           "id": "root",
           "actor": "humanA",
@@ -1245,6 +1277,42 @@
           "wantAuthority": "agentA"
         },
         {
+          "op": "issuingAgentVerifier",
+          "available": false
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readA",
+          "expected": "unavailable"
+        },
+        {
+          "op": "issuingAgentVerifier",
+          "available": true
+        },
+        {
+          "op": "issuingAgent",
+          "id": "issuing",
+          "allowed": false
+        },
+        {
+          "op": "check",
+          "id": "recipient",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "other",
+          "target": "readA",
+          "wantActor": "agentA"
+        },
+        {
+          "op": "issuingAgent",
+          "id": "issuing",
+          "allowed": true
+        },
+        {
           "op": "restrict",
           "id": "root",
           "actor": "agentA",
@@ -1305,6 +1373,13 @@
           "revision": 2,
           "parentTask": "other",
           "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "delegate",
+          "allowed": false,
+          "subject": "agentA",
+          "client": "executor"
         },
         {
           "op": "revoke",
@@ -1417,6 +1492,31 @@
           "wantAuthority": "agentB",
           "wantActor": "agentB",
           "wantInitiator": "agentA"
+        },
+        {
+          "op": "issuingAgent",
+          "id": "issuing",
+          "allowed": false
+        },
+        {
+          "op": "verify",
+          "id": "instructed",
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "late",
+          "mode": "instructed",
+          "actor": "agentB",
+          "reference": "request",
+          "targets": ["readA"],
+          "expiresAt": 4800,
+          "expected": "forbidden"
+        },
+        {
+          "op": "issuingAgent",
+          "id": "issuing",
+          "allowed": true
         },
         {
           "op": "instruct",
