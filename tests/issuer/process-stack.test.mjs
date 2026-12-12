@@ -88,7 +88,7 @@ test("qualification runs all three private probes in order and stops on failure"
     identityProof: {
       pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
       profiles: ["browser", "native", "cli"],
-      checks: 950,
+      checks: 1000,
     },
   });
   const printProof = `console.log(${JSON.stringify(proof)});`;
@@ -115,6 +115,19 @@ test("qualification runs all three private probes in order and stops on failure"
     return true;
   });
 
+  await writeFile(
+    issuer,
+    check +
+      'console.error("Issuer qualification failed at machine private diagnostic");' +
+      'console.error("Issuer qualification failed at projection"); process.exitCode = 1;',
+  );
+  await assert.rejects(execute(), (failure) => {
+    assert.equal(failure.code, 1);
+    assert.equal(failure.stdout, "");
+    assert.equal(failure.stderr, "Issuer qualification failed at projection\n");
+    return true;
+  });
+
   await writeFile(issuer, check + 'console.log("issuer");');
   await writeFile(
     binding,
@@ -136,7 +149,7 @@ test("qualification runs all three private probes in order and stops on failure"
     ["extra output", printProof + 'console.log("private diagnostic");', genericFailure],
     [
       "insufficient checks",
-      `console.log(${JSON.stringify(proof.replace('"checks":950', '"checks":949'))});`,
+      `console.log(${JSON.stringify(proof.replace('"checks":1000', '"checks":999'))});`,
       genericFailure,
     ],
     [
@@ -146,7 +159,7 @@ test("qualification runs all three private probes in order and stops on failure"
     ],
     [
       "extra proof fields",
-      `console.log(${JSON.stringify(proof.replace('"checks":950', '"checks":950,"details":"private diagnostic"'))});`,
+      `console.log(${JSON.stringify(proof.replace('"checks":1000', '"checks":1000,"details":"private diagnostic"'))});`,
       genericFailure,
     ],
     [

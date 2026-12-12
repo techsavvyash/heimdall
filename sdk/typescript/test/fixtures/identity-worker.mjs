@@ -92,7 +92,10 @@ function makeOptions(s, legacy) {
       permission: "members.manage",
       activeKeyId: "member",
       keys: { member: Buffer.from(s.cursorKey, "base64") },
-      humanOnly: true,
+      resolveKind: async ({ issuer, subject }) => {
+        if (issuer !== s.config.issuer) fail();
+        return subject === s.directoryAgent ? "agent" : "human";
+      },
       zitadel: {
         displayNamePermission: "members.manage",
         token: async () => {

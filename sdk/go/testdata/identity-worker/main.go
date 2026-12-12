@@ -23,6 +23,7 @@ type options struct {
 	Clients                                                                                               []h.SignInClient
 	ClientSecret, OpenFGAKey, LoginToken, AdminToken, ZitadelAPIAudience, Operator, FederationCallbackURI string
 	Key, CursorKey                                                                                        []byte
+	DirectoryAgent                                                                                        string
 	IdentityFreshnessMS                                                                                   int64
 	FlowLifetimeMS                                                                                        int64
 	Registration                                                                                          *h.SignInRegistration
@@ -102,7 +103,16 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 		AuthorizeWorkspaceCreation: func(_ context.Context, actor *h.Principal, _ string) (bool, error) {
 			return actor.Identity().Subject == s.Operator, nil
 		},
-		MembershipDirectory: &h.MembershipDirectoryOptions{Permission: "members.manage", HumanOnly: true, ActiveKeyID: "member", Keys: map[string][]byte{"member": s.CursorKey},
+		MembershipDirectory: &h.MembershipDirectoryOptions{Permission: "members.manage", ActiveKeyID: "member", Keys: map[string][]byte{"member": s.CursorKey},
+			ResolveKind: func(_ context.Context, id h.Identity) (string, error) {
+				if id.Issuer != w.issuer {
+					return "", h.ErrUnavailable
+				}
+				if id.Subject == s.DirectoryAgent {
+					return "agent", nil
+				}
+				return "human", nil
+			},
 			Zitadel: &h.ZitadelMemberDirectoryOptions{DisplayNamePermission: "members.manage", Token: func(ctx context.Context, _ h.MembershipDirectoryScope) (string, error) {
 				if settings(ctx).EnrichmentDown {
 					return "", h.ErrUnavailable

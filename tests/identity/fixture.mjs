@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createFixture } from "../issuer/provider.mjs";
 import { getLoopbackPort } from "../issuer/stack.mjs";
 
@@ -66,6 +66,9 @@ export async function identityFixture(stack, graph) {
     adminToken: stack.adminToken,
     zitadelAPIAudience: extra[0],
     operator: users.operator.id,
+    // This registry entry is a logical member reference. No machine sign-in
+    // or grant is inferred from its presence.
+    directoryAgent: "agent-" + randomUUID(),
     key: randomBytes(32).toString("base64"),
     cursorKey: randomBytes(32).toString("base64"),
   };

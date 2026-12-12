@@ -68,12 +68,14 @@ COPY <<'NODE' /app/qualification.mjs
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
+const issuerDiagnostic =
+  /^Issuer qualification failed at (?:startup|provisioning|human|machine|projection|cleanup|restart|deadline)(?![\s\S])/;
 const bindingDiagnostic =
-  /^Binding qualification failed (?:runtime error|Binding worker failed to exit cleanly|(?:ts|go) (?:worker ended or timed out at )?(?:begin|issue|verify|reserve|finish|bind|rotate|revoke)(?: result category)?)$/;
+  /^Binding qualification failed (?:runtime error|Binding worker failed to exit cleanly|Unexpected issuer key search result|Projected fixture key belongs to a different registration|Created fixture key was never visible|Issuer fixture machine grant failed|(?:ts|go) (?:worker ended or timed out at )?(?:begin|issue|verify|reserve|finish|bind|rotate|revoke)(?: result category)?)$/;
 const identityDiagnostic =
   /^Identity qualification failed at (?:setup|graph|issuer|cutover|identity|admissions|timeouts|cutoffs|audit|cleanup)(?![\s\S])/;
 const stages = [
-  { label: "issuer", script: "tests/issuer/probe.mjs" },
+  { label: "issuer", script: "tests/issuer/probe.mjs", diagnostic: issuerDiagnostic },
   { label: "cross-SDK binding", script: "tests/bindings/probe.mjs", diagnostic: bindingDiagnostic },
   { label: "public identity", script: "tests/identity/probe.mjs", diagnostic: identityDiagnostic, identity: true },
 ];
@@ -83,7 +85,7 @@ function identityEvidence(output) {
   if (line.includes("\n") || line.includes("\r")) return;
   try {
     const checks = JSON.parse(line)?.identityProof?.checks;
-    if (!Number.isSafeInteger(checks) || checks < 950) return;
+    if (!Number.isSafeInteger(checks) || checks < 1000) return;
     const expected = JSON.stringify({
       identityProof: {
         pairs: ["ts-ts", "ts-go", "go-ts", "go-go"],
