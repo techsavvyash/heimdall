@@ -221,6 +221,11 @@ async function command(q, call) {
   }
   const workspace = await run(app.tenant(q.workspace));
   switch (q.op) {
+    case "require":
+      await run(workspace.require(actor, q.permission, call));
+      return {};
+    case "timing":
+      return { validatedAt: actor.identityValidatedAt, expiresAt: actor.expiresAt };
     case "can":
       return { allowed: await run(workspace.can(actor, q.permission, call)) };
     case "roles":

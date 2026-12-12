@@ -105,6 +105,8 @@ jobs:
         run: pnpm run test:authority:storage
       - name: Verify machine credentials, delegation, instructions and durable decisions
         run: pnpm run test:authority
+      - name: Run isolated consumers offline and compare helpers with both real SDKs
+        run: pnpm run test:helpers
 
   policy:
     runs-on: ubuntu-24.04
