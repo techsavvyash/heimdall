@@ -1,10 +1,8 @@
 package contract
 
 import (
-	"bytes"
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -284,15 +282,11 @@ func v06RecordTarget(body map[string]any, kind string, scope V06Scope) V06Record
 // ParseV06Record verifies shape, selection and revision. It establishes no
 // identity, grant or current storage state. Selection is trusted context.
 func ParseV06Record(raw []byte, expected V06Selection) (V06Record, error) {
-	if len(raw) > 256*1024 || !ValidJSONUnicode(raw) || !json.Valid(raw) ||
-		expected.Revision < 1 || expected.Revision > v06SafeInteger {
+	if expected.Revision < 1 || expected.Revision > v06SafeInteger {
 		return nil, ErrInvalidArgument
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	decoded, err := readV06JSON(decoder, 0)
-	body, ok := decoded.(map[string]any)
-	if err != nil || !ok || body["formatVersion"] != int64(1) {
+	body, err := DecodeObjectJSON(raw)
+	if err != nil || body["formatVersion"] != int64(1) {
 		return nil, ErrInvalidArgument
 	}
 	kind, revision := v06String(body["kind"]), body["revision"]
@@ -319,50 +313,4 @@ func ParseV06Record(raw []byte, expected V06Selection) (V06Record, error) {
 		return nil, ErrConflict
 	}
 	return record, nil
-}
-
-// The token stream retains exact numeric spellings and detects duplicate keys
-// before ordinary JSON struct decoding can collapse or round them.
-func readV06JSON(decoder *json.Decoder, depth int) (any, error) {
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, ErrInvalidArgument
-	}
-	switch token {
-	case json.Delim('{'):
-		if depth >= 32 {
-			return nil, ErrInvalidArgument
-		}
-		obj := make(map[string]any)
-		for decoder.More() {
-			key, err := decoder.Token()
-			if err != nil {
-				return nil, ErrInvalidArgument
-			}
-			name, ok := key.(string)
-			if _, exists := obj[name]; !ok || exists {
-				return nil, ErrInvalidArgument
-			}
-			value, err := readV06JSON(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			obj[name] = value
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, ErrInvalidArgument
-		}
-		return obj, nil
-	case json.Delim('['):
-		// No v0.6 record field uses arrays.
-		return nil, ErrInvalidArgument
-	}
-	if number, ok := token.(json.Number); ok {
-		value, err := number.Int64()
-		if err != nil || value < -v06SafeInteger || value > v06SafeInteger || strconv.FormatInt(value, 10) != number.String() {
-			return nil, ErrInvalidArgument
-		}
-		return value, nil
-	}
-	return token, nil
 }

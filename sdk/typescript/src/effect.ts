@@ -1,3 +1,4 @@
+import type { PermissionDecision } from "./internal/permission-snapshot.js";
 import type { Agents } from "./internal/execution/administration.js";
 import type { Handoffs } from "./internal/execution/handoff.js";
 import type { Executions } from "./internal/execution/types.js";
@@ -94,6 +95,11 @@ export interface EffectResource {
 }
 
 export interface EffectTenant extends EffectResource {
+  permissions(actor: DecisionActor): Effect.Effect<string[], HeimdallError>;
+  checkPermissions(
+    actor: DecisionActor,
+    permissions: readonly string[],
+  ): Effect.Effect<PermissionDecision[], HeimdallError>;
   roles(actor: Principal): Effect.Effect<string[], HeimdallError>;
   resource(type: string, id: string): EffectResource;
   createResourceDiscovery(
@@ -374,6 +380,10 @@ export function makeHeimdall(
                 }
               : {}),
             ...access(tenant),
+            permissions: (actor: DecisionActor) =>
+              run((signal) => tenant.permissions(actor, signal)),
+            checkPermissions: (actor: DecisionActor, actions: readonly string[]) =>
+              run((signal) => tenant.checkPermissions(actor, actions, signal)),
             roles: (actor: Principal) => run((signal) => tenant.roles(actor, signal)),
             resource: (type: string, resourceId: string) =>
               access(tenant.resource(type, resourceId)),

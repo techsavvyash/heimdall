@@ -55,6 +55,8 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
+	// PermissionBatchSize is the per-request OpenFGA limit. Zero selects 50.
+	PermissionBatchSize          int
 	Authority                    *AuthorityOptions
 	Identity                     *IdentityOptions
 	ResourceAccess               ResourceAccess
@@ -100,6 +102,7 @@ type Sessions interface {
 }
 
 type Client struct {
+	snapshot            *auditflow.SnapshotSource
 	authority           *authorityRuntime
 	bound               *boundIdentity
 	managedExport       *managedExportRuntime
@@ -162,6 +165,13 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		return nil, err
 	}
 	cfg := deployment.Config()
+	batchSize := options.PermissionBatchSize
+	if batchSize == 0 {
+		batchSize = 50
+	}
+	if batchSize < 1 || batchSize > 50 {
+		return nil, ErrInvalidArgument
+	}
 	storage := options.Storage
 	// A bound store must never construct a legacy reader.
 	if (storage.BoundSessions != nil) != (options.Identity != nil) || (options.Identity != nil && (storage.Browser != nil || options.SessionStorage != nil)) {
@@ -319,6 +329,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if (options.AuthorizeWorkspaceLifecycle != nil || directory != nil) && client.membership == nil {
 		return nil, ErrInvalidArgument
 	}
+	client.snapshot = &auditflow.SnapshotSource{Model: cfg.OpenFGA.ModelID, Version: cfg.ManifestVersion, BatchSize: batchSize, Actions: slices.Clone(deployment.Manifest().Permissions), State: snapshotState(managed), Batch: model.CheckBatch}
 	client.tenantCheck = func(ctx context.Context, tenant string, actor *Principal, permission string) (bool, error) {
 		if _, err := verified.Permission(permission); err != nil {
 			return false, err
