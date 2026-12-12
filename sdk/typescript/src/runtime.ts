@@ -68,6 +68,7 @@ import {
   captureResourceAccess,
   createResourceAccess,
   type ResourceConditions,
+  type ResourceConditionsSource,
 } from "./internal/managed-resource-access.js";
 import type {
   createResourceAdministration,
@@ -202,6 +203,12 @@ export type ResourceDiscoveryOptions = Omit<DiscoveryOptions, "source"> & {
   source: ResourceSource;
   /** Bind to the product's stable candidate source and filter revision. */
   queryKey: string;
+  /** Load trusted facts for this exact current incarnation in a managed resource check. */
+  conditions?(
+    record: ResourceRef & Readonly<{ incarnation: string }>,
+    actor: Principal,
+    signal: AbortSignal,
+  ): Promise<ResourceConditions>;
 };
 export type ResourceDiscovery = {
   list(
@@ -881,6 +888,7 @@ export function initializeRuntime(
         signal: AbortSignal,
         parent?: string,
         conditions: ResourceConditions = {},
+        loadConditions?: ResourceConditionsSource,
       ) => {
         if (
           (!records && !resourceAccess) ||
@@ -893,10 +901,22 @@ export function initializeRuntime(
         if (records)
           return domainPromise(
             async () =>
-              (await records.check(actor, ref, permission, conditions, signal, parent)).allowed,
+              (
+                await records.check(
+                  actor,
+                  ref,
+                  permission,
+                  conditions,
+                  signal,
+                  parent,
+                  false,
+                  loadConditions,
+                )
+              ).allowed,
           );
         if (
           !resourceAccess ||
+          loadConditions !== undefined ||
           conditions.attributes !== undefined ||
           conditions.incarnation !== undefined
         )
@@ -1150,15 +1170,18 @@ export function initializeRuntime(
           options: ResourceDiscoveryOptions,
         ) {
           const query = options?.queryKey;
+          const conditions = options?.conditions;
           if (
             (!records && !resourceAccess) ||
             !knownResource(type, permission) ||
             typeof options?.source?.scan !== "function" ||
+            (conditions !== undefined && (!records || typeof conditions !== "function")) ||
             typeof query !== "string" ||
             !/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(query)
           )
             throw new HeimdallError("invalid_argument");
           const scan = options.source.scan.bind(options.source);
+          const loadConditions = conditions?.bind(options);
           return workspaceDiscovery(
             {
               ...options,
@@ -1194,7 +1217,18 @@ export function initializeRuntime(
                 model.checkMembership(user, id, signal),
               check: (actor, resourceId, signal, parent) =>
                 Effect.runPromise(
-                  checkResource(actor, type, resourceId, permission, signal, parent),
+                  checkResource(
+                    actor,
+                    type,
+                    resourceId,
+                    permission,
+                    signal,
+                    parent,
+                    undefined,
+                    loadConditions
+                      ? (record, operation) => loadConditions(record, actor, operation)
+                      : undefined,
+                  ),
                 ),
             },
           );

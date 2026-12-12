@@ -245,6 +245,21 @@ export class AuditedAuthentication {
       ...(authenticatedAt ? { authenticatedAt } : {}),
     };
   }
+  allowsTarget(principal: Principal, target: Pick<BusinessTarget, "permission" | "resourceType">) {
+    if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
+    const task = this.tasks.get(principal);
+    return (
+      !!target.permission &&
+      (!this.clients ||
+        (!!principal.clientId &&
+          !!this.clients.rule(
+            principal.clientId,
+            target.permission,
+            target.resourceType,
+            task ? undefined : principal.grantedScopes,
+          )))
+    );
+  }
   // A guard prerequisite is an internal part of the one verified instruction.
   // It is always checked against the executor's own rights and client limit.
   async admitTarget(
@@ -253,19 +268,8 @@ export class AuditedAuthentication {
     signal: AbortSignal,
     guardPrerequisite = false,
   ) {
-    if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
+    if (!this.allowsTarget(principal, target)) return false;
     const task = this.tasks.get(principal);
-    if (
-      this.clients &&
-      (!principal.clientId ||
-        !this.clients.rule(
-          principal.clientId,
-          target.permission,
-          target.resourceType,
-          task ? undefined : principal.grantedScopes,
-        ))
-    )
-      return false;
     if (!task || (guardPrerequisite && task.audit.mode === "instructed")) return true;
     return bounded((s) => task.allows(target, s), signal);
   }

@@ -1070,6 +1070,12 @@ test("typed resource checks bind scope and durably audit the resource", async ()
       },
     },
   };
+  expect(() =>
+    runtime.tenant("acme").createResourceDiscovery("invoice", "approve", {
+      ...options,
+      conditions: async () => ({ attributes: { "resource.amount": 5000 } }),
+    }),
+  ).toThrow("invalid_argument");
   const discover = runtime.tenant("acme").createResourceDiscovery("invoice", "approve", options);
   const first = await discover.list(actor, { signal });
   expect(first.items).toEqual([]);

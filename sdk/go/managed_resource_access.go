@@ -116,6 +116,16 @@ func resourceSubjects(who outbound.Identity) managedPolicySubjects {
 	return subjects
 }
 func (r *recordAccess) check(ctx context.Context, ref ResourceRef, actor *Principal, permission, parent, expected string, attributes Attributes, prerequisite bool) (outbound.CheckDecision, error) {
+	return r.checkWithConditions(ctx, ref, actor, permission, parent, ResourceConditions{Attributes: attributes, Incarnation: expected}, prerequisite, nil)
+}
+
+type resourceConditionsSource func(context.Context, ResourceDiscoveryRecord, *Principal) (ResourceConditions, error)
+
+func (r *recordAccess) checkWithConditions(
+	ctx context.Context, ref ResourceRef, actor *Principal, permission, parent string,
+	conditions ResourceConditions, prerequisite bool, load resourceConditionsSource,
+) (outbound.CheckDecision, error) {
+	expected := conditions.Incarnation
 	if r == nil || ctx == nil || !tenantID.MatchString(ref.WorkspaceID) || !tenantID.MatchString(ref.ID) || (expected != "" && !tenantID.MatchString(expected)) {
 		return outbound.CheckDecision{}, ErrInvalidArgument
 	}
@@ -124,7 +134,7 @@ func (r *recordAccess) check(ctx context.Context, ref ResourceRef, actor *Princi
 		return outbound.CheckDecision{}, ErrInvalidArgument
 	}
 	cfg := r.port.cfg
-	facts := managedPolicyAttributes(attributes)
+	facts := managedPolicyAttributes(conditions.Attributes)
 	var binding string
 	allowed, err := r.port.auth.CheckComposite(ctx, actor, ref.WorkspaceID, ref.Type+"."+permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, parent, "resource_"+ref.Type, ref.ID+"."+expected+"."+digest, func(ctx context.Context, _ string) (bool, error) {
 		if ok, err := r.managed.Allows(ctx, ref.WorkspaceID); err != nil || !ok {
@@ -132,6 +142,9 @@ func (r *recordAccess) check(ctx context.Context, ref ResourceRef, actor *Princi
 		}
 		who, _, err := verifiedGuardActor(actor)
 		if err != nil {
+			return false, err
+		}
+		if ok, err := r.port.auth.AllowsTarget(actor, ref.WorkspaceID, permission, ref.Type); err != nil || !ok {
 			return false, err
 		}
 		incarnation, err := r.activation.management.lookup(ctx, ref)
@@ -151,7 +164,24 @@ func (r *recordAccess) check(ctx context.Context, ref ResourceRef, actor *Princi
 		if ok, err := r.port.auth.AdmitTarget(ctx, actor, ref.WorkspaceID, target, prerequisite); err != nil || !ok {
 			return false, err
 		}
-		decision, err := r.evaluator.evaluate(ctx, ref.WorkspaceID, ref.Type, managedPolicyTarget{ID: ref.ID, Incarnation: incarnation}, permission, resourceSubjects(who), facts)
+		itemFacts := facts
+		if load != nil {
+			if cancel := contract.CheckCancellation(ctx); cancel != nil {
+				return false, cancel
+			}
+			supplied, err := load(ctx, ResourceDiscoveryRecord{ResourceRef: ref, Incarnation: incarnation}, actor)
+			if cancel := contract.CheckCancellation(ctx); cancel != nil {
+				return false, cancel
+			}
+			if err != nil || supplied.Incarnation != "" && !tenantID.MatchString(supplied.Incarnation) {
+				return false, ErrUnavailable
+			}
+			if supplied.Incarnation != "" && supplied.Incarnation != incarnation {
+				return false, nil
+			}
+			itemFacts = managedPolicyAttributes(supplied.Attributes)
+		}
+		decision, err := r.evaluator.evaluate(ctx, ref.WorkspaceID, ref.Type, managedPolicyTarget{ID: ref.ID, Incarnation: incarnation}, permission, resourceSubjects(who), itemFacts)
 		if err != nil || !decision.Allowed || decision.Incarnation != incarnation {
 			return false, err
 		}

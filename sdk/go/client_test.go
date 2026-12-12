@@ -543,6 +543,13 @@ func TestRuntimeResourceCheck(t *testing.T) {
 		Source: resourceTestSource{}, QueryKey: "open", ScanBudget: 1,
 		ActiveKeyID: "cursor", Keys: map[string][]byte{"cursor": bytes.Repeat([]byte{5}, 32)},
 	}
+	unsupported := options
+	unsupported.Conditions = func(context.Context, heimdall.ResourceDiscoveryRecord, *heimdall.Principal) (heimdall.ResourceConditions, error) {
+		return heimdall.ResourceConditions{}, nil
+	}
+	if _, err := client.Tenant("acme").NewResourceDiscovery("invoice", "approve", unsupported); !errors.Is(err, heimdall.ErrInvalidArgument) {
+		t.Fatalf("legacy resource discovery accepted managed conditions: %v", err)
+	}
 	discover, err := client.Tenant("acme").NewResourceDiscovery("invoice", "approve", options)
 	if err != nil {
 		t.Fatal(err)
