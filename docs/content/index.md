@@ -6,7 +6,7 @@ Heimdall adds authentication and workspace authorization to a product backend th
 
 ## Review v0.6.0
 
-**[[review/index|Start the consolidated design review →]]** One planned release for both SDKs. Track [[review/delivery/plan|implementation and verification]] by phase.
+**[[review/index|Start the design review →]]** The TypeScript and Go candidate passed [[evidence/v06-release|948 required checks]]. Publication is pending approval. Track [[review/delivery/plan|implementation and verification]] by phase.
 
 | I want to review | Read |
 | --- | --- |

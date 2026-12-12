@@ -2,9 +2,13 @@
 title: Review gates and delivery phases
 ---
 
-[[review/index|Design review]] · **Current state** Implementation authorized on December 12, 2026. Follow [the issue tracker](https://github.com/techsavvyash/heimdall/issues/70). The [[evidence/v06-setup|validation and engineering setup]] passed. [[evidence/v06-foundation|Phase 1]] validated the Effect migration, shared records and revocation proof. [[evidence/v06-identity|Phase 2]] verified human identity, session policy, directory access and enterprise lifecycle. [[evidence/v06-authority|Phase 3]] verified machine credentials, restricted execution, delegation and instructions. [[evidence/v06-policy|Phase 4]] verified permission snapshots, policies, resource grants, workspace roles and outbound operations. [[evidence/v06-operations|Phase 5]] verified audit delivery, recovery, local test helpers and both developer deployments. Phase 6 covers the release rehearsal and complete candidate matrix. These are internal phases for one v0.6.0 release.
+[[review/index|Design review]] · [Implementation tracker](https://github.com/techsavvyash/heimdall/issues/70)
 
-## Before implementation
+**The v0.6.0 candidate passed all 948 required checks.** See the [[evidence/v06-release|release rehearsal]] for the exact SDK archives, migration and rollback results. [Issue 91](https://github.com/techsavvyash/heimdall/issues/91) stays open for approval, publication and public installation checks.
+
+Implementation began on December 12, 2026 after the [[evidence/v06-setup|validation and engineering setup]]. Each phase below links to its own evidence for the single paired release.
+
+## Design and engineering prerequisites
 
 | Gate | Discussion and setup required | Exit evidence |
 | --- | --- | --- |
@@ -19,12 +23,12 @@ The [[evidence/v06-setup|setup evidence]] records the provider trials, a failing
 
 | Phase | Deliverable | Exit evidence |
 | --- | --- | --- |
-| 1 | Capability proofs, shared schemas and the TypeScript Effect migration | Resolve provider blockers, identity binding, portability and migration strategy. Pause for a provider decision if a required flow cannot be proven |
-| 2 | Identity and lifecycle | Custom screens, enrollment, strict SSO, SCIM, session policy, directory and revocation. Prove I1–I8 and P5 |
-| 3 | Agent authority | Machine authentication, client attribution, independent execution, delegation, instruction and restricted tasks. Prove A1–A7 |
-| 4 | Policy and resource access | Builders, typed facts, role controls, graph writes, snapshots and guarded outbound actions. Prove P1–P4 and P6–P10 |
-| 5 | Operational qualification | Complete recovery and SIEM failure drills, test utilities, Compose, Helm and integration guides. Prove O1–O2 and O4–O5 |
-| 6 | Release qualification | Rehearse migration and rollback, verify installed TS and Go consumers and npm access, then publish paired artifacts and changelog only after approval. Prove O3 and rerun the entire matrix |
+| 1 | [Capability proofs, shared schemas and the TypeScript Effect migration](evidence/v06-foundation) | Resolve provider blockers, identity binding, portability and migration strategy. Pause for a provider decision if a required flow cannot be proven |
+| 2 | [Identity and lifecycle](evidence/v06-identity) | Custom screens, enrollment, strict SSO, SCIM, session policy, directory and revocation. Prove I1–I8 and P5 |
+| 3 | [Agent authority](evidence/v06-authority) | Machine authentication, client attribution, independent execution, delegation, instruction and restricted tasks. Prove A1–A7 |
+| 4 | [Policy and resource access](evidence/v06-policy) | Builders, typed facts, role controls, graph writes, snapshots and guarded outbound actions. Prove P1–P4 and P6–P10 |
+| 5 | [Operational qualification](evidence/v06-operations) | Complete recovery and SIEM failure drills, test utilities, Compose, Helm and integration guides. Prove O1–O2 and O4–O5 |
+| 6 | [Release qualification](evidence/v06-release) | Rehearse migration and rollback, verify installed TS and Go consumers and npm access, then publish paired artifacts and changelog only after approval. Prove O3 and rerun the entire matrix |
 
 Every phase carries both SDKs, scoped audit, security checks and regression tests. Apply the existing [[implementation-phases|sequential delivery rules]] to each phase. Capture the tested commit, full checks, CI and applicable Railway runtime verification before advancing. A docs deployment cannot substantiate a runtime guarantee. Kubernetes and local checks require their own evidence too.
 

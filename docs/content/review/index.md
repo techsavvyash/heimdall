@@ -4,7 +4,9 @@ aliases:
   - design/explorations/v06/index
 ---
 
-**v0.6.0 · One coordinated TypeScript and Go release.** D1–D6 are recorded in the implementation contract. The published baseline is v0.5.0. The new contracts are design targets. ZITADEL is the sole identity platform. Phone-only OTP is deferred. The [[review/contracts/provider-trial|local provider results]] guide session and credential revocation tests. The [[evidence/v06-setup|verification setup]] records the baseline and its limits. Follow [[review/delivery/plan|phase progress]] for SDK work.
+**v0.6.0 · One coordinated TypeScript and Go release.** The [[evidence/v06-release|candidate passed prepublication checks]]. The published baseline remains v0.5.0 until approval and publication.
+
+ZITADEL is the sole identity platform. Phone-only OTP is deferred. The [[review/contracts/provider-trial|local provider results]] guide session and credential revocation tests. The [[evidence/v06-setup|verification setup]] records the baseline and its limits. Follow [[review/delivery/plan|phase progress]] for SDK work.
 
 ## Reading order
 
@@ -15,9 +17,9 @@ aliases:
 | [3. Contracts](review/contracts/index) | TS and Go surface, graph model, storage and provider gaps |
 | [4. Delivery](review/delivery/index) | Integration, failure scenarios, acceptance criteria and phases |
 
-Start with [[review/scope|the decision register]] for exclusions and the six decisions. Read [[review/delivery/validation|how we test the integration]], then use [[review/delivery/plan|the pre-implementation gates]] for the two discussions that follow this review.
+Start with [[review/scope|the decision register]] for exclusions and the six decisions. Use the [[review/delivery/validation|validation map]] to find the tests, then compare [[review/delivery/plan|each phase with its results]].
 
-## The integration we want
+## How products integrate
 
 A developer integrates a product once. A single-workspace deployment picks a fixed workspace on the server. A multi-tenant deployment resolves the requested workspace on each request. Both make the same authorization call. Adding a limited client changes configuration and verified context, without adding branches to every handler.
 

@@ -4,7 +4,7 @@ title: Migrate from Heimdall v0.5.0 to v0.6.0
 
 Upgrade the product's TypeScript and Go backends as one release. Both run inside the product process and share the approved ZITADEL project, OpenFGA model and PostgreSQL state for that product and environment. Separate products or environments have their own audiences, stores and session key rings.
 
-This guide describes the v0.6.0 candidate and the checks for adoption. Publication and production cutover require separate approval. See the [[guides/v06-changelog|paired changelog]] and the [[review/contracts/sdk|SDK compatibility contract]].
+This guide describes the v0.6.0 candidate and the checks for adoption. Publication and production cutover require separate approval. The [[evidence/v06-release|qualification report]] lists the candidate hashes, installation checks and restoration results. See the [[guides/v06-changelog|paired changelog]] and the [[review/contracts/sdk|SDK compatibility contract]].
 
 ## Plan for immediate revocation
 
