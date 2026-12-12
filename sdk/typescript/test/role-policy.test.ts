@@ -10,6 +10,7 @@ import {
   type WorkspaceRolePolicyOptions,
 } from "../src/internal/role-policy.js";
 import type { Principal } from "../src/runtime.js";
+import { createRolePolicyRuntime } from "../src/internal/role-policy-runtime.js";
 import { postgresRolePolicyStore } from "../src/internal/rolepolicy/postgres.js";
 import { createRolePolicy } from "../src/internal/rolepolicy/service.js";
 import { membershipTuple, sameBinding } from "../src/internal/rolepolicy/tuples.js";
@@ -511,4 +512,57 @@ it("verifies the client actor and requires both product and current permission t
     revision: 2,
   });
   expect(seen).toEqual(["maintenance-initialize", "set", "set", "set"]);
+});
+
+it("validates runtime options before storage access and captures the selected callbacks", async () => {
+  const compiled = definition(true, true);
+  let dbCalls = 0;
+  let actorVerified = false;
+  const original = async () => true;
+  const pool = {
+    connect: async () => {
+      dbCalls++;
+      throw new Error("not reached");
+    },
+  } as unknown as Pool;
+  const options = {
+    authorize: original,
+    authorizeMaintenance: original,
+    authorizeGrant: original,
+    verifyQuiescence: original,
+  };
+  const input = {
+    ...scope,
+    definition: compiled.definition,
+    pool,
+    options,
+    graph: {
+      checkMembership: async () => true,
+      checkRole: async () => true,
+      hasTuple: async () => false,
+      writeTuples: async () => undefined,
+    },
+    verifyActor: async () => {
+      actorVerified = true;
+      return actor;
+    },
+    hasPermission: async () => false,
+    audit: async () => undefined,
+  };
+  expect(() =>
+    createRolePolicyRuntime({
+      ...input,
+      options: { ...options, authorize: undefined as unknown as typeof original },
+    }),
+  ).toThrow("invalid_argument");
+  expect(dbCalls).toBe(0);
+  const active = createRolePolicyRuntime(input)!;
+  options.authorizeMaintenance = undefined as unknown as typeof original;
+  await expect(
+    active
+      .tenant(scope.workspaceId)
+      .initialize({} as Principal, { idempotencyKey: "init" }, { signal }),
+  ).rejects.toThrow("unavailable");
+  expect(dbCalls).toBe(1);
+  expect(actorVerified).toBe(true);
 });

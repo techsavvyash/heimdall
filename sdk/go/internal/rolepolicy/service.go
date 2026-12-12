@@ -25,6 +25,14 @@ type Service struct {
 	allowed    []string
 }
 
+func ValidateDefinition(scope Scope, definition Definition) error {
+	if !validScope(scope) || !validBinding(definition.Binding) || definition.Mapping.Adjustments == nil ||
+		definition.Mapping.CustomPermissions == nil {
+		return contract.ErrInvalidArgument
+	}
+	return nil
+}
+
 func New(definition Definition, ports Ports) (*Service, error) {
 	if !validBinding(definition.Binding) || definition.Mapping.Adjustments == nil || definition.Mapping.CustomPermissions == nil ||
 		ports.Store == nil || ports.Authorize == nil || ports.Generation == nil || ports.HasRole == nil || ports.CanGrant == nil ||

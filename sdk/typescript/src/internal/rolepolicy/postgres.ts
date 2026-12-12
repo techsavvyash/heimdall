@@ -223,3 +223,14 @@ export function postgresRolePolicyStore(pool: Pool): Store {
     },
   };
 }
+
+export async function checkRolePolicyReadiness(pool: Pool, signal: AbortSignal): Promise<void> {
+  const rows = await query<{ ready: boolean }>(
+    pool,
+    `SELECT ${readiness} AS ready`,
+    [],
+    false,
+    signal,
+  );
+  if (rows.length !== 1 || rows[0]?.ready !== true) unavailable();
+}
