@@ -1,0 +1,1126 @@
+{
+  "formatVersion": 1,
+  "now": 1000,
+  "actors": {
+    "humanA": {
+      "kind": "human",
+      "issuer": "https://issuer.example",
+      "subject": "humanA"
+    },
+    "humanB": {
+      "kind": "human",
+      "issuer": "https://issuer.example",
+      "subject": "humanB"
+    },
+    "humanC": {
+      "kind": "human",
+      "issuer": "https://issuer.example",
+      "subject": "humanC"
+    },
+    "agentA": {
+      "kind": "agent",
+      "issuer": "https://issuer.example",
+      "subject": "agentA"
+    },
+    "agentB": {
+      "kind": "agent",
+      "issuer": "https://issuer.example",
+      "subject": "agentB"
+    },
+    "agentC": {
+      "kind": "agent",
+      "issuer": "https://issuer.example",
+      "subject": "agentC"
+    }
+  },
+  "targets": {
+    "readA": {
+      "permission": "read",
+      "resourceType": "document",
+      "resourceId": "a"
+    },
+    "readB": {
+      "permission": "read",
+      "resourceType": "document",
+      "resourceId": "b"
+    },
+    "deleteA": {
+      "permission": "delete",
+      "resourceType": "document",
+      "resourceId": "a"
+    },
+    "workspaceRead": {
+      "permission": "read"
+    },
+    "manage": {
+      "permission": "workspace.manage"
+    }
+  },
+  "invalidLimits": [
+    {},
+    {
+      "maxDepth": 1
+    },
+    {
+      "maxLifetimeMs": 1000
+    },
+    {
+      "maxDepth": 0,
+      "maxLifetimeMs": 0
+    },
+    {
+      "maxDepth": 33,
+      "maxLifetimeMs": 1000
+    },
+    {
+      "maxDepth": 1,
+      "maxLifetimeMs": 9007199254740992
+    }
+  ],
+  "cases": [
+    {
+      "name": "human-to-human",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "generation",
+          "actor": "humanB",
+          "generation": 0
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "humanA",
+          "recipient": "humanB",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false,
+          "expected": "forbidden"
+        },
+        {
+          "op": "generation",
+          "actor": "humanB",
+          "generation": 1
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "humanA",
+          "recipient": "humanB",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "humanB",
+          "reference": "grant",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantActor": "humanB",
+          "wantAuthority": "humanA",
+          "wantLineage": ["grant"]
+        }
+      ]
+    },
+    {
+      "name": "human-to-agent",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "generation",
+          "actor": "agentA",
+          "generation": 0
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false,
+          "expected": "forbidden"
+        },
+        {
+          "op": "generation",
+          "actor": "agentA",
+          "generation": 1
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "grant",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantActor": "agentA",
+          "wantAuthority": "humanA",
+          "wantLineage": ["grant"]
+        }
+      ]
+    },
+    {
+      "name": "agent-to-agent",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "generation",
+          "actor": "agentB",
+          "generation": 0
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false,
+          "expected": "forbidden"
+        },
+        {
+          "op": "generation",
+          "actor": "agentB",
+          "generation": 1
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "agentB",
+          "reference": "grant",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantActor": "agentB",
+          "wantAuthority": "agentA",
+          "wantLineage": ["grant"]
+        }
+      ]
+    },
+    {
+      "name": "agent-to-human",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "generation",
+          "actor": "humanA",
+          "generation": 0
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "agentA",
+          "recipient": "humanA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false,
+          "expected": "forbidden"
+        },
+        {
+          "op": "generation",
+          "actor": "humanA",
+          "generation": 1
+        },
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "agentA",
+          "recipient": "humanA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "humanA",
+          "reference": "grant",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantActor": "humanA",
+          "wantAuthority": "agentA",
+          "wantLineage": ["grant"]
+        }
+      ]
+    },
+    {
+      "name": "task-isolation-and-no-fallback",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "grant",
+          "id": "read",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA", "workspaceRead"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "reader",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "read",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "bind",
+          "id": "deleter",
+          "mode": "independent",
+          "actor": "agentA",
+          "targets": ["deleteA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readA",
+          "wantActor": "agentA",
+          "wantAuthority": "humanA"
+        },
+        {
+          "op": "check",
+          "id": "deleter",
+          "target": "deleteA",
+          "wantActor": "agentA",
+          "wantAuthority": "agentA"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "deleteA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "workspaceRead",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readB",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readA",
+          "proofFrom": "deleter",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readA",
+          "mode": "independent",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readA",
+          "workspace": "south",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readA",
+          "client": "other",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "reader",
+          "target": "readA",
+          "audience": "other",
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "widened",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "read",
+          "targets": ["readB"],
+          "expiresAt": 6000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "wrong-actor",
+          "mode": "delegated",
+          "actor": "agentB",
+          "reference": "read",
+          "targets": ["readA"],
+          "expiresAt": 6000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "wrong-audience",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "read",
+          "targets": ["readA"],
+          "expiresAt": 6000,
+          "audience": "other",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "independent",
+          "allowed": false,
+          "subject": "agentA"
+        },
+        {
+          "op": "check",
+          "id": "deleter",
+          "target": "deleteA",
+          "expected": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "depth-cycle-ancestor-narrowing-and-revocation",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA", "readB"],
+          "expiresAt": 7000,
+          "redelegate": true,
+          "key": "root-op"
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readB", "readA"],
+          "expiresAt": 7000,
+          "redelegate": true,
+          "key": "root-op",
+          "wantRevision": 1
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": true,
+          "key": "root-op",
+          "expected": "conflict"
+        },
+        {
+          "op": "bind",
+          "id": "task-a",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "root",
+          "targets": ["readA", "readB"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "cycle",
+          "actor": "agentA",
+          "recipient": "humanA",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task-a",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "expansion",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["deleteA"],
+          "expiresAt": 5000,
+          "redelegate": false,
+          "parentTask": "task-a",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "extend",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["readA"],
+          "expiresAt": 6001,
+          "redelegate": false,
+          "parentTask": "task-a",
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "child",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["readA", "readB"],
+          "expiresAt": 5000,
+          "redelegate": true,
+          "parentTask": "task-a"
+        },
+        {
+          "op": "bind",
+          "id": "task-b",
+          "mode": "delegated",
+          "actor": "agentB",
+          "reference": "child",
+          "targets": ["readA", "readB"],
+          "expiresAt": 4900
+        },
+        {
+          "op": "grant",
+          "id": "leaf",
+          "actor": "agentB",
+          "recipient": "agentC",
+          "targets": ["readA"],
+          "expiresAt": 4800,
+          "redelegate": true,
+          "parentTask": "task-b"
+        },
+        {
+          "op": "bind",
+          "id": "task-c",
+          "mode": "delegated",
+          "actor": "agentC",
+          "reference": "leaf",
+          "targets": ["readA"],
+          "expiresAt": 4700
+        },
+        {
+          "op": "grant",
+          "id": "too-deep",
+          "actor": "agentC",
+          "recipient": "humanC",
+          "targets": ["readA"],
+          "expiresAt": 4600,
+          "redelegate": false,
+          "parentTask": "task-c",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "task-c",
+          "target": "readA",
+          "wantActor": "agentC",
+          "wantAuthority": "humanA",
+          "wantLineage": ["leaf", "child", "root"]
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 1,
+          "targets": ["readA"],
+          "expiresAt": 4000,
+          "redelegate": true,
+          "wantRevision": 2
+        },
+        {
+          "op": "check",
+          "id": "task-b",
+          "target": "readA",
+          "wantDeadline": 4000,
+          "wantLineage": ["child", "root"]
+        },
+        {
+          "op": "check",
+          "id": "task-b",
+          "target": "readB",
+          "expected": "forbidden"
+        },
+        {
+          "op": "revoke",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 1,
+          "expected": "conflict"
+        },
+        {
+          "op": "revoke",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 2,
+          "key": "revoke-op",
+          "wantRevision": 3
+        },
+        {
+          "op": "revoke",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 2,
+          "key": "revoke-op",
+          "wantRevision": 3
+        },
+        {
+          "op": "check",
+          "id": "task-a",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "task-b",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "task-c",
+          "target": "readA",
+          "expected": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "narrowing-cannot-widen-or-enable-redelegation",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "root",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "grant",
+          "id": "child",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["readA"],
+          "expiresAt": 5500,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 1,
+          "targets": ["readA"],
+          "expiresAt": 7001,
+          "expected": "forbidden"
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 1,
+          "targets": ["readA", "readB"],
+          "expiresAt": 5000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "humanA",
+          "revision": 1,
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": true,
+          "expected": "forbidden"
+        },
+        {
+          "op": "restrict",
+          "id": "root",
+          "actor": "humanB",
+          "revision": 1,
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantDeadline": 6000
+        }
+      ]
+    },
+    {
+      "name": "depth-one-and-deadline",
+      "limits": {
+        "maxDepth": 1,
+        "maxLifetimeMs": 4000
+      },
+      "steps": [
+        {
+          "op": "grant",
+          "id": "out-of-window",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 5001,
+          "redelegate": false,
+          "expected": "forbidden"
+        },
+        {
+          "op": "grant",
+          "id": "root",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 5000,
+          "redelegate": true
+        },
+        {
+          "op": "bind",
+          "id": "long",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "root",
+          "targets": ["readA"],
+          "expiresAt": 5001,
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "root",
+          "targets": ["readA"],
+          "expiresAt": 3000
+        },
+        {
+          "op": "grant",
+          "id": "child",
+          "actor": "agentA",
+          "recipient": "agentB",
+          "targets": ["readA"],
+          "expiresAt": 2000,
+          "redelegate": false,
+          "parentTask": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "time",
+          "now": 2999
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantDeadline": 3000
+        },
+        {
+          "op": "time",
+          "now": 3000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "expected": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "live-authority-client-and-generation",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["workspaceRead"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "grant",
+          "targets": ["workspaceRead"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "workspaceRead"
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": false,
+          "subject": "humanA",
+          "client": "operator"
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "workspaceRead",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": true,
+          "subject": "humanA",
+          "client": "operator"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": false,
+          "subject": "humanA",
+          "actor": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "workspaceRead",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": true,
+          "subject": "humanA",
+          "actor": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "rule",
+          "purpose": "delegate",
+          "allowed": false,
+          "subject": "humanA",
+          "client": "operator"
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "workspaceRead",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "delegate",
+          "allowed": true,
+          "subject": "humanA",
+          "client": "operator"
+        },
+        {
+          "op": "generation",
+          "actor": "humanA",
+          "generation": 0
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "workspaceRead",
+          "expected": "forbidden"
+        },
+        {
+          "op": "generation",
+          "actor": "humanA",
+          "generation": 2
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "workspaceRead",
+          "expected": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "queued-instruction-independent-authority",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "rule",
+          "purpose": "request",
+          "allowed": false,
+          "subject": "humanA",
+          "recipient": "agentA"
+        },
+        {
+          "op": "instruct",
+          "id": "declined",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "target": "readA",
+          "expiresAt": 7000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "request",
+          "allowed": true,
+          "subject": "humanA",
+          "recipient": "agentA"
+        },
+        {
+          "op": "instruct",
+          "id": "exact",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "target": "readA",
+          "expiresAt": 7000
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": false,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "bind",
+          "id": "declined",
+          "mode": "instructed",
+          "actor": "agentA",
+          "reference": "exact",
+          "targets": ["readA"],
+          "expiresAt": 6000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "exercise",
+          "allowed": true,
+          "subject": "agentA",
+          "client": "executor"
+        },
+        {
+          "op": "bind",
+          "id": "wrong",
+          "mode": "instructed",
+          "actor": "agentA",
+          "reference": "exact",
+          "targets": ["readB"],
+          "expiresAt": 6000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "instructed",
+          "actor": "agentA",
+          "reference": "exact",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantAuthority": "agentA",
+          "wantActor": "agentA",
+          "wantInitiator": "humanA"
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "deleteA",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "request",
+          "allowed": false,
+          "subject": "humanA",
+          "recipient": "agentA"
+        },
+        {
+          "op": "verify",
+          "id": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "rule",
+          "purpose": "request",
+          "allowed": true,
+          "subject": "humanA",
+          "recipient": "agentA"
+        },
+        {
+          "op": "generation",
+          "actor": "humanA",
+          "generation": 0
+        },
+        {
+          "op": "bind",
+          "id": "after-removal",
+          "mode": "instructed",
+          "actor": "agentA",
+          "reference": "exact",
+          "targets": ["readA"],
+          "expiresAt": 6000,
+          "expected": "forbidden"
+        },
+        {
+          "op": "verify",
+          "id": "task",
+          "expected": "forbidden"
+        },
+        {
+          "op": "generation",
+          "actor": "humanA",
+          "generation": 2
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "expected": "forbidden"
+        }
+      ]
+    },
+    {
+      "name": "incomplete-evaluation-stays-unavailable",
+      "limits": {
+        "maxDepth": 3,
+        "maxLifetimeMs": 9000
+      },
+      "steps": [
+        {
+          "op": "grant",
+          "id": "grant",
+          "actor": "humanA",
+          "recipient": "agentA",
+          "targets": ["readA"],
+          "expiresAt": 7000,
+          "redelegate": false
+        },
+        {
+          "op": "bind",
+          "id": "task",
+          "mode": "delegated",
+          "actor": "agentA",
+          "reference": "grant",
+          "targets": ["readA"],
+          "expiresAt": 6000
+        },
+        {
+          "op": "dependency",
+          "available": false
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "expected": "unavailable"
+        },
+        {
+          "op": "dependency",
+          "available": true
+        },
+        {
+          "op": "check",
+          "id": "task",
+          "target": "readA",
+          "wantAuthority": "humanA"
+        }
+      ]
+    }
+  ]
+}
