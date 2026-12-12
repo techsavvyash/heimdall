@@ -4,6 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { expect, test, vi } from "vitest";
 import { createBrowserOIDC, createTokenEndpoint } from "../src/internal/browser-oidc.js";
 import { HeimdallError } from "../src/internal/errors.js";
+import { TokenVerifier } from "../src/internal/token-verifier.js";
 
 const fixture = (name: string) =>
   JSON.parse(
@@ -19,6 +20,7 @@ const {
   verifier,
   cases,
   federationCases,
+  registeredAudienceCases,
   federatedSession,
 } = fixture("browser-oidc");
 const { issuer, metadata } = fixture("oidc-discovery");
@@ -27,6 +29,13 @@ const redirectUri = "https://ledger.example.test/auth/callback";
 test("browser OIDC code exchange follows the shared response and claim matrix", async () => {
   const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...(await exportJWK(publicKey)), kid: "test" };
+  const sign = (claims: Record<string, unknown>) =>
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "RS256", kid: "test" })
+      .setIssuer(issuer)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(privateKey);
   let mode = "";
   let posts = 0;
   const requests = async (input: string, init?: RequestInit) => {
@@ -54,13 +63,6 @@ test("browser OIDC code exchange follows the shared response and claim matrix", 
       });
     if (mode === "oversize") return new Response(" ".repeat(65537));
     if (mode === "invalid grant") return Response.json({ error: "invalid_grant" }, { status: 400 });
-    const sign = (claims: Record<string, unknown>) =>
-      new SignJWT(claims)
-        .setProtectedHeader({ alg: "RS256", kid: "test" })
-        .setIssuer(issuer)
-        .setIssuedAt()
-        .setExpirationTime("5m")
-        .sign(privateKey);
     const accessToken = await sign({
       sub: mode === "wrong access subject" ? "other" : subject,
       aud: mode === "wrong access audience" ? clientId : audience,
@@ -153,6 +155,46 @@ test("browser OIDC code exchange follows the shared response and claim matrix", 
         mode,
         posts: mode === "claim uncertain" ? 0 : 1,
       });
+    }
+    const signed = new TokenVerifier({
+      issuer,
+      audience,
+      profile: "production",
+      jwksUri: metadata.jwks_uri,
+    });
+    for (const scenario of registeredAudienceCases as {
+      name: string;
+      claims: string[];
+      registrations: string[];
+      authorizedParty: string;
+      error: string;
+    }[]) {
+      const token = await sign({
+        sub: subject,
+        aud: scenario.claims,
+        azp: scenario.authorizedParty,
+        nonce,
+      });
+      const result = await signed
+        .verifyIDToken(
+          token,
+          clientId,
+          nonce,
+          "access",
+          undefined,
+          "zitadel-api",
+          undefined,
+          scenario.registrations,
+        )
+        .then(
+          (value) => ({ subject: value.subject }),
+          (error: Error) => ({ error: error.message }),
+        );
+      expect({ name: scenario.name, ...result }).toEqual(
+        scenario.error
+          ? { name: scenario.name, error: scenario.error }
+          : { name: scenario.name, subject },
+      );
     }
   } finally {
     vi.unstubAllGlobals();

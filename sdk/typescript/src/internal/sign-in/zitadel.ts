@@ -141,6 +141,9 @@ export async function createZitadelSignInProvider(
     }),
   );
   if (endpoints.size !== clients.length) throw invalid();
+  // ZITADEL adds all applications in this project's audience. Only exact
+  // deployment-owned registrations may appear alongside the authorized party.
+  const registeredAudiences = [...endpoints.keys(), config.introspection.clientId];
   const introspection =
     "Basic " +
     Buffer.from(
@@ -445,6 +448,7 @@ export async function createZitadelSignInProvider(
         signal,
         zitadelAPIAudience,
         session,
+        registeredAudiences,
       );
       if (!timestamp(identity.authenticatedAt)) throw refused();
       const { authenticatedAt } = identity;
