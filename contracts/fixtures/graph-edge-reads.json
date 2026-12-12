@@ -1,0 +1,59 @@
+{
+  "tuple": {
+    "user": "user:one",
+    "object": "workspace:north",
+    "relation": "member"
+  },
+  "cases": [
+    {
+      "name": "stored",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"member\",\"condition\":null}}],\"continuation_token\":\"\"}",
+      "allowed": true
+    },
+    {
+      "name": "absent",
+      "raw": "{\"tuples\":[],\"continuation_token\":\"\"}",
+      "allowed": false
+    },
+    {
+      "name": "missing list",
+      "raw": "{\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "different subject",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:two\",\"object\":\"workspace:north\",\"relation\":\"member\"}}],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "other tenant",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:south\",\"relation\":\"member\"}}],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "different relation",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"writer\"}}],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "conditional",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"member\",\"condition\":{\"name\":\"unknown\"}}}],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "paginated",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"member\"}}],\"continuation_token\":\"more\"}"
+    },
+    {
+      "name": "ambiguous",
+      "raw": "{\"tuples\":[{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"member\"}},{\"key\":{\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"member\"}}],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "duplicate field",
+      "raw": "{\"tuples\":[{\"key\":{\"\\u0075ser\":\"user:other\",\"user\":\"user:one\",\"object\":\"workspace:north\",\"relation\":\"member\"}}],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "invalid row",
+      "raw": "{\"tuples\":[null],\"continuation_token\":\"\"}"
+    },
+    {
+      "name": "missing cursor",
+      "raw": "{\"tuples\":[]}"
+    }
+  ]
+}

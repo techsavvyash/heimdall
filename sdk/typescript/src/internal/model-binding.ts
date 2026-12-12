@@ -103,7 +103,82 @@ function freeze<T>(value: T): T {
   return value;
 }
 // Internal boundary: manifest and binding must have passed structural schema validation.
+type Tuple = Readonly<{ user: string; relation: string; object: string }>;
+type MembershipContext = (
+  user: string,
+  workspace: string,
+  signal: AbortSignal,
+) => Promise<Tuple | undefined | null>;
+
+export function exactTuple(page: Record<string, unknown>, tuple: Tuple): boolean {
+  if (!Array.isArray(page.tuples) || page.tuples.length > 1 || page.continuation_token !== "")
+    throw new HeimdallError("unavailable");
+  if (!page.tuples.length) return false;
+  const key = page.tuples[0]?.key as Record<string, unknown> | undefined;
+  if (
+    !key ||
+    key.user !== tuple.user ||
+    key.relation !== tuple.relation ||
+    key.object !== tuple.object ||
+    (key.condition !== undefined && key.condition !== null)
+  )
+    throw new HeimdallError("unavailable");
+  return true;
+}
+
 export class PinnedModel {
+  private membershipContext?: MembershipContext;
+  bindMembership(fn: MembershipContext) {
+    if (this.membershipContext || typeof fn !== "function" || !this.compiled.rolePolicy)
+      throw new HeimdallError("invalid_argument");
+    this.membershipContext = fn;
+  }
+  private async membership(user: string, workspace: string, signal: AbortSignal) {
+    if (
+      !this.compiled.rolePolicy ||
+      !Object.keys(this.compiled.rolePolicy.customPermissions).length
+    )
+      return;
+    if (!this.membershipContext) throw new HeimdallError("unavailable");
+    const extra = await this.membershipContext(user, workspace, signal);
+    if (
+      extra &&
+      (extra.user !== user ||
+        extra.relation !== "identity" ||
+        !extra.object.startsWith("role_membership:v1."))
+    )
+      throw new HeimdallError("unavailable");
+    return extra ?? undefined;
+  }
+  async hasTuple(tuple: Tuple, signal: AbortSignal) {
+    const page = await this.request(
+      "/read",
+      signal,
+      { tuple_key: tuple, page_size: 2, consistency: "HIGHER_CONSISTENCY" },
+      65536,
+      true,
+    );
+    return exactTuple(page, tuple);
+  }
+  checkTuple(tuple: Tuple, signal: AbortSignal) {
+    return this.checkObject(tuple.user, tuple.object, tuple.relation, signal);
+  }
+  async writeTuples(writes: readonly Tuple[], deletes: readonly Tuple[], signal: AbortSignal) {
+    if ((!writes.length && !deletes.length) || writes.length + deletes.length > 100)
+      throw new HeimdallError("invalid_argument");
+    const reply = await this.request(
+      "/write",
+      signal,
+      {
+        authorization_model_id: this.config.modelId,
+        ...(writes.length ? { writes: { tuple_keys: writes } } : {}),
+        ...(deletes.length ? { deletes: { tuple_keys: deletes } } : {}),
+      },
+      65536,
+      true,
+    );
+    if (Object.keys(reply).length) throw new HeimdallError("unavailable");
+  }
   private readonly config: Config;
   private readonly compiled: Compiled;
   constructor(
@@ -160,7 +235,14 @@ export class PinnedModel {
   async check(user: string, workspace: string, permission: string, signal: AbortSignal) {
     if (!Object.hasOwn(this.compiled.permissions, permission))
       throw new HeimdallError("invalid_argument");
-    return this.checkRelation(user, workspace, this.compiled.permissions[permission]!, signal);
+    return this.checkObject(
+      user,
+      "workspace:" + workspace,
+      this.compiled.permissions[permission]!,
+      signal,
+      undefined,
+      workspace,
+    );
   }
   async checkBatch(
     user: string,
@@ -176,6 +258,7 @@ export class PinnedModel {
       this.config.modelId,
       (body) => this.request("/batch-check", signal, body),
       signal,
+      await this.membership(user, workspace, signal),
     );
   }
   checkMembership(user: string, workspace: string, signal: AbortSignal) {
@@ -382,7 +465,14 @@ export class PinnedModel {
     if (!mapping || !Object.hasOwn(mapping.permissions, permission))
       throw new HeimdallError("invalid_argument");
     const object = `${mapping.type}:${createHash("sha256").update(`${workspace}:${id}`).digest("hex")}`;
-    return this.checkObject(user, object, mapping.permissions[permission]!, signal, workspace);
+    return this.checkObject(
+      user,
+      object,
+      mapping.permissions[permission]!,
+      signal,
+      workspace,
+      workspace,
+    );
   }
 
   private checkRelation(user: string, workspace: string, relation: string, signal: AbortSignal) {
@@ -395,18 +485,20 @@ export class PinnedModel {
     relation: string,
     signal: AbortSignal,
     parent?: string,
+    workspace?: string,
   ) {
+    const tuples: Tuple[] = parent
+      ? [{ user: "workspace:" + parent, object, relation: "parent" }]
+      : [];
+    if (workspace) {
+      const extra = await this.membership(user, workspace, signal);
+      if (extra) tuples.push(extra);
+    }
     const result = await this.request("/check", signal, {
       authorization_model_id: this.config.modelId,
       tuple_key: { user, object, relation },
       consistency: "HIGHER_CONSISTENCY",
-      ...(parent
-        ? {
-            contextual_tuples: {
-              tuple_keys: [{ user: "workspace:" + parent, object, relation: "parent" }],
-            },
-          }
-        : {}),
+      ...(tuples.length ? { contextual_tuples: { tuple_keys: tuples } } : {}),
     });
     if (typeof result.allowed !== "boolean") throw new HeimdallError("unavailable");
     return result.allowed;
@@ -417,6 +509,7 @@ export class PinnedModel {
     signal: AbortSignal,
     body?: Record<string, unknown>,
     maxBytes = body ? 65536 : 1048576,
+    strictCollection = false,
   ) {
     try {
       const key = await bounded(this.credential, signal);
@@ -457,7 +550,11 @@ export class PinnedModel {
         Buffer.concat(parts),
       );
       return object(
-        path === "/batch-check" || path === "/check" ? readObjectJSON(raw) : JSON.parse(raw),
+        strictCollection
+          ? readObjectJSON(raw, true)
+          : path === "/batch-check" || path === "/check"
+            ? readObjectJSON(raw)
+            : JSON.parse(raw),
       );
     } catch (error) {
       checkCancellation(signal);

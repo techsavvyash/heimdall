@@ -4,10 +4,10 @@ function invalid(): never {
   throw new HeimdallError("invalid_argument");
 }
 
-// For scalars and nested objects only. Arrays require a separate decoder.
+// Arrays are disabled unless the specific contract accepts collections.
 // JSON.parse establishes grammar. Scan the original lexemes before accepting
 // a decoded number or member name, so rounding and duplicate keys fail closed.
-export function readObjectJSON(source: string): unknown {
+export function readObjectJSON(source: string, allowArrays = false): unknown {
   if (Buffer.byteLength(source) > 256 * 1024 || !source.isWellFormed()) return invalid();
   let value: unknown;
   try {
@@ -24,11 +24,14 @@ export function readObjectJSON(source: string): unknown {
         if (keys.length >= 32) return invalid();
         keys.push(new Set());
         break;
+      case "]":
       case "}":
         keys.pop();
         break;
       case "[":
-        return invalid();
+        if (!allowArrays || keys.length >= 32) return invalid();
+        keys.push(new Set());
+        break;
       case ":": {
         const names = keys.at(-1)!;
         if (names.has(lastString)) return invalid();

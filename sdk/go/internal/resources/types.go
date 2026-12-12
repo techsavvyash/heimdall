@@ -3,6 +3,7 @@ package resources
 
 import (
 	"context"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"time"
 )
 
@@ -23,7 +24,7 @@ type Incarnation struct {
 	Incarnation string `json:"incarnation"`
 }
 
-type Tuple struct{ User, Relation, Object string }
+type Tuple = contract.GraphTuple
 
 type Graph struct {
 	Has   func(context.Context, Tuple) (bool, error)
