@@ -142,6 +142,8 @@ func (p *Postgres) Find(ctx context.Context, scope Scope, id string) (*JournalEn
 	var operation Operation
 	if json.Unmarshal(bodyJSON, &operation) != nil || operation.ID != id || !digestPattern.MatchString(operation.Digest) ||
 		!digestPattern.MatchString(operation.ActorHash) || !validBinding(operation.Binding) || !validState(&operation.Next) ||
+		(operation.Action == Migrate && (operation.PreviousBinding == nil || !validBinding(*operation.PreviousBinding))) ||
+		(operation.Action != Migrate && operation.PreviousBinding != nil) ||
 		operation.BaseRevision != operation.Next.Revision-1 || operation.Changes == nil || len(operation.Changes) > 100 {
 		return nil, contract.ErrUnavailable
 	}
@@ -206,7 +208,7 @@ func (p *Postgres) Begin(ctx context.Context, scope Scope, workspaceRevision str
 	}
 	keys := scopeArgs(scope)
 	bodyJSON, _ := json.Marshal(operation)
-	bindingJSON, _ := json.Marshal(operation.Binding)
+	bindingJSON, _ := json.Marshal(operation.originalBinding())
 	return p.transaction(ctx, operation.ID, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx,
 			`UPDATE heimdall_managed.workspaces SET mutation_blocked=true
@@ -268,12 +270,13 @@ func (p *Postgres) Finish(ctx context.Context, scope Scope, operation Operation,
 		if status == "confirmed" {
 			bindingJSON, _ := json.Marshal(operation.Binding)
 			stateJSON, _ := json.Marshal(operation.Next)
+			originalJSON, _ := json.Marshal(operation.originalBinding())
 			result, err := tx.ExecContext(ctx,
 				`INSERT INTO heimdall_rolepolicy.policies (product_id,environment,workspace_id,binding,revision,body)
 				 VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb)
-				 ON CONFLICT (product_id,environment,workspace_id) DO UPDATE SET revision=EXCLUDED.revision,body=EXCLUDED.body
-				 WHERE policies.revision=$7 AND policies.binding=EXCLUDED.binding`,
-				append(keys, string(bindingJSON), operation.Next.Revision, string(stateJSON), operation.BaseRevision)...)
+				 ON CONFLICT (product_id,environment,workspace_id) DO UPDATE SET binding=EXCLUDED.binding,revision=EXCLUDED.revision,body=EXCLUDED.body
+				 WHERE policies.revision=$7 AND policies.binding=$8::jsonb`,
+				append(keys, string(bindingJSON), operation.Next.Revision, string(stateJSON), operation.BaseRevision, string(originalJSON))...)
 			if err := single(result, err, contract.ErrUnavailable); err != nil {
 				return err
 			}

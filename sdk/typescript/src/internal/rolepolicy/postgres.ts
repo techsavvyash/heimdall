@@ -42,6 +42,9 @@ function decodeJournal(
     !hexDigest(operation.digest) ||
     !hexDigest(operation.actorHash) ||
     !validBinding(operation.binding) ||
+    (operation.action === "migrate"
+      ? !operation.previousBinding || !validBinding(operation.previousBinding)
+      : operation.previousBinding !== undefined) ||
     !validState(operation.next) ||
     operation.baseRevision !== operation.next.revision - 1 ||
     !Array.isArray(operation.changes) ||
@@ -141,7 +144,7 @@ export function postgresRolePolicyStore(pool: Pool): Store {
                 operation.id,
                 JSON.stringify(operation),
                 operation.baseRevision,
-                JSON.stringify(operation.binding),
+                JSON.stringify(operation.previousBinding ?? operation.binding),
               ],
             );
             if (inserted.rowCount !== 1) throw new HeimdallError("conflict");
@@ -187,14 +190,15 @@ export function postgresRolePolicyStore(pool: Pool): Store {
               const policy = await tx.query(
                 `INSERT INTO heimdall_rolepolicy.policies (product_id,environment,workspace_id,binding,revision,body)
                VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb)
-               ON CONFLICT (product_id,environment,workspace_id) DO UPDATE SET revision=EXCLUDED.revision,body=EXCLUDED.body
-               WHERE policies.revision=$7 AND policies.binding=EXCLUDED.binding`,
+               ON CONFLICT (product_id,environment,workspace_id) DO UPDATE SET binding=EXCLUDED.binding,revision=EXCLUDED.revision,body=EXCLUDED.body
+               WHERE policies.revision=$7 AND policies.binding=$8::jsonb`,
                 [
                   ...keys,
                   JSON.stringify(operation.binding),
                   operation.next.revision,
                   JSON.stringify(operation.next),
                   operation.baseRevision,
+                  JSON.stringify(operation.previousBinding ?? operation.binding),
                 ],
               );
               if (policy.rowCount !== 1) return unavailable();

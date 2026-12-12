@@ -55,6 +55,10 @@ type Assignment struct {
 	Retirement
 	Target string
 }
+type Migration struct {
+	Request
+	Proof string
+}
 type Initialization struct {
 	IdempotencyKey string
 }
@@ -72,6 +76,7 @@ type State struct {
 	Revision int64                      `json:"revision"`
 	Switches map[string]map[string]bool `json:"switches"`
 	Defaults map[string]map[string]bool `json:"defaults"`
+	Mapping  contract.RolePolicyMapping `json:"mapping"`
 	Roles    []roleRecord               `json:"roles"`
 }
 
@@ -89,15 +94,16 @@ type Receipt struct {
 	RoleID      string `json:"roleId,omitempty"`
 }
 type Operation struct {
-	ID           string   `json:"id"`
-	Digest       string   `json:"digest"`
-	Binding      Binding  `json:"binding"`
-	Action       Action   `json:"action"`
-	ActorHash    string   `json:"actorHash"`
-	BaseRevision int64    `json:"baseRevision"`
-	Next         State    `json:"next"`
-	Changes      []Change `json:"changes"`
-	RoleID       string   `json:"roleId,omitempty"`
+	ID              string   `json:"id"`
+	Digest          string   `json:"digest"`
+	Binding         Binding  `json:"binding"`
+	PreviousBinding *Binding `json:"previousBinding,omitempty"`
+	Action          Action   `json:"action"`
+	ActorHash       string   `json:"actorHash"`
+	BaseRevision    int64    `json:"baseRevision"`
+	Next            State    `json:"next"`
+	Changes         []Change `json:"changes"`
+	RoleID          string   `json:"roleId,omitempty"`
 }
 
 type JournalEntry struct {
@@ -118,6 +124,7 @@ const (
 	Unassign   Action = "unassign"
 	Recover    Action = "recover"
 	Preview    Action = "preview"
+	Migrate    Action = "migrate"
 )
 
 type Authorization struct {

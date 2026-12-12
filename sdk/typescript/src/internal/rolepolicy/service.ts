@@ -23,6 +23,7 @@ import type {
   CustomRole,
   Definition,
   Initialization,
+  Migration,
   MigrationPreview,
   Operation,
   Ports,
@@ -32,6 +33,7 @@ import type {
   Retirement,
   RoleUpdate,
   Scope,
+  Tuple,
   Snapshot,
   State,
 } from "./types.js";
@@ -90,6 +92,10 @@ export function validState(state: State): boolean {
     !state.switches ||
     typeof state.switches !== "object" ||
     !state.defaults ||
+    !state.mapping ||
+    !state.mapping.adjustments ||
+    !state.mapping.customPermissions ||
+    !Array.isArray(state.mapping.assignmentRoles) ||
     typeof state.defaults !== "object" ||
     !Array.isArray(state.roles) ||
     state.roles.length > maxCustomRoles
@@ -265,13 +271,14 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
   async function execute(
     scope: Scope,
     auth: Authorization,
-    request: Initialization & Partial<Request>,
+    request: Initialization & Partial<Request> & { proof?: string },
     payload: unknown[],
     signal: AbortSignal,
     plan: Plan,
   ): Promise<Receipt> {
     check(scope, auth.actor, signal);
     const initial = auth.action === "initialize";
+    const migrating = auth.action === "migrate";
     const key = request.idempotencyKey;
     if (!token(key, 128) || (!initial && !positive(request.expectedRevision))) return invalid();
     const id = digest("heimdall.role.operation.v1|" + scopeKey(scope) + "|" + key);
@@ -295,15 +302,28 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
     try {
       snap = await store.load(scope, signal);
       if (snap.blocked) return unavailable();
-      if (initial ? snap.state !== null : !sameBinding(snap.binding, binding) || !snap.state)
-        return initial ? conflict() : unavailable();
+      if (initial && snap.state !== null) return conflict();
+      if (!initial && (!snap.state || !snap.binding)) return unavailable();
+      if (migrating) {
+        if (
+          snap.binding?.storeId !== binding.storeId ||
+          snap.binding.manifestVersion >= binding.manifestVersion
+        )
+          return conflict();
+      } else if (!initial && !sameBinding(snap.binding, binding)) return unavailable();
       const previous = snap.state?.revision ?? 0;
       if (!initial && request.expectedRevision !== previous) return conflict();
       if (previous >= Number.MAX_SAFE_INTEGER) return conflict();
-      await authorize(scope, auth, signal, initial);
+      await authorize(scope, auth, signal, initial || migrating);
+      if (
+        migrating &&
+        (!request.proof ||
+          !(await ports.verifyQuiescence(scope, snap.binding!, id, request.proof, signal)))
+      )
+        return unavailable();
       const next = snap.state
         ? structuredClone(snap.state)
-        : { revision: 0, switches: {}, defaults, roles: [] };
+        : { revision: 0, switches: {}, defaults, mapping, roles: [] };
       next.revision = previous + 1;
       const changes: Change[] = [];
       const selected = await plan(next, changes, id);
@@ -313,6 +333,7 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
         digest: fingerprint,
         binding,
         actorHash,
+        ...(migrating ? { previousBinding: snap.binding! } : {}),
         action: auth.action,
         baseRevision: previous,
         next,
@@ -333,7 +354,12 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
     }
     try {
       const writes = operation.changes.filter((change) => change.before !== change.present);
-      if (writes.length) await ports.apply(scope, binding, writes, signal);
+      if (operation.previousBinding) {
+        const deletes = writes.filter((change) => !change.present);
+        if (deletes.length) await ports.apply(scope, operation.previousBinding, deletes, signal);
+        const adds = writes.filter((change) => change.present);
+        if (adds.length) await ports.apply(scope, binding, adds, signal);
+      } else if (writes.length) await ports.apply(scope, binding, writes, signal);
       if (
         operation.changes.length &&
         !(await ports.matches(scope, binding, operation.changes, signal))
@@ -610,13 +636,90 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
       !(await ports.verifyQuiescence(scope, operation.binding, id, proof, signal))
     )
       return unavailable();
+    if (
+      operation.previousBinding &&
+      !(await ports.verifyQuiescence(scope, operation.previousBinding, id, proof, signal))
+    )
+      return unavailable();
     const matched = await ports.matches(scope, operation.binding, operation.changes, signal);
     const original = operation.changes.map((change) => ({ ...change, present: change.before }));
-    if (!matched && !(await ports.matches(scope, operation.binding, original, signal)))
+    if (
+      !matched &&
+      !(await ports.matches(
+        scope,
+        operation.previousBinding ?? operation.binding,
+        original,
+        signal,
+      ))
+    )
       return unavailable();
     const status = matched ? "confirmed" : "failed";
     await audit(scope, { ...auth, phase: status, operationId: id, recovery: true }, signal);
     return store.finish(scope, operation, status, signal);
+  }
+
+  function activeEdges(scope: Scope, state: State): Map<string, Tuple> {
+    const edges = new Map<string, Tuple>();
+    const add = (tuple: Tuple) =>
+      edges.set([tuple.object, tuple.relation, tuple.user].join("|"), tuple);
+    for (const [role, pairs] of Object.entries(state.mapping.adjustments)) {
+      for (const [permission, adjustment] of Object.entries(pairs)) {
+        if (switchValue(state, role, permission) ?? adjustment.default)
+          add(adjustEdge(scope, adjustment, true, true).tuple);
+      }
+    }
+    for (const role of state.roles) {
+      for (const permission of role.permissions) {
+        const relation = own(state.mapping.customPermissions, permission);
+        if (!relation) unavailable();
+        add({
+          object: workspace(scope),
+          relation: relation!,
+          user: customRole(scope, role.id) + "#member",
+        });
+      }
+    }
+    return edges;
+  }
+
+  async function migrate(scope: Scope, actor: string, request: Migration, signal: AbortSignal) {
+    if (!token(request.proof, 128)) return invalid();
+    return execute(
+      scope,
+      { action: "migrate", actor },
+      request,
+      [binding.storeId, binding.modelId, binding.modelHash, binding.manifestVersion],
+      signal,
+      async (state, changes) => {
+        if (
+          state.roles.some(
+            (role) =>
+              !allowed.length ||
+              role.permissions.some((permission) => !allowed.includes(permission)),
+          )
+        )
+          return conflict();
+        const previous = activeEdges(scope, state);
+        const retained: State["switches"] = {};
+        for (const [role, pairs] of Object.entries(state.switches)) {
+          for (const [permission, enabled] of Object.entries(pairs)) {
+            if (!own(own(adjustments, role), permission)) continue;
+            retained[role] = { ...own(retained, role), [permission]: enabled };
+          }
+        }
+        state.switches = retained;
+        state.defaults = defaults;
+        state.mapping = mapping;
+        const desired = activeEdges(scope, state);
+        for (const key of [...new Set([...previous.keys(), ...desired.keys()])].sort()) {
+          const before = previous.has(key);
+          const present = desired.has(key);
+          if (before !== present)
+            changes.push({ tuple: (desired.get(key) ?? previous.get(key))!, before, present });
+        }
+        return undefined;
+      },
+    );
   }
 
   async function preview(
@@ -681,5 +784,6 @@ export function createRolePolicy(definition: Definition, ports: Ports) {
       assignChange(scope, actor, request, signal, "unassign"),
     recover,
     preview,
+    migrate,
   };
 }

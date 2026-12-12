@@ -64,6 +64,10 @@ type WorkspaceRoleAssignment struct {
 }
 type RolePolicyInitialization struct{ IdempotencyKey string }
 type RolePolicyRecoveryInput struct{ OperationID, Proof string }
+type RolePolicyMigration struct {
+	ExpectedRevision      int64
+	IdempotencyKey, Proof string
+}
 
 type RolePolicySnapshot = rolepolicy.ReadResult
 type RolePolicyStatus = rolepolicy.Receipt
@@ -122,7 +126,7 @@ func (p *RolePolicy) scoped(ctx context.Context, actor *Principal, action rolepo
 				body.Target = &Identity{Issuer: identity.Issuer, Subject: identity.Subject}
 			}
 			switch action {
-			case rolepolicy.Initialize, rolepolicy.Preview, rolepolicy.Recover:
+			case rolepolicy.Initialize, rolepolicy.Preview, rolepolicy.Recover, rolepolicy.Migrate:
 				return options.AuthorizeMaintenance(ctx, actor, body)
 			default:
 				return options.Authorize(ctx, actor, body)
@@ -243,4 +247,15 @@ func (p *RolePolicy) Recover(ctx context.Context, actor *Principal, input RolePo
 		return RolePolicyStatus{}, err
 	}
 	return service.Recover(ctx, p.scope, user, input.OperationID, input.Proof)
+}
+
+func (p *RolePolicy) Migrate(ctx context.Context, actor *Principal, input RolePolicyMigration) (RolePolicyStatus, error) {
+	service, user, err := p.scoped(ctx, actor, rolepolicy.Migrate)
+	if err != nil {
+		return RolePolicyStatus{}, err
+	}
+	return service.Migrate(ctx, p.scope, user, rolepolicy.Migration{
+		Request: rolepolicy.Request{ExpectedRevision: input.ExpectedRevision, IdempotencyKey: input.IdempotencyKey},
+		Proof:   input.Proof,
+	})
 }
