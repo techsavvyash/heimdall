@@ -35,6 +35,10 @@ The 0.2.0 TypeScript and Go SDKs add scoped permission checks and discovery for 
 
 This release exposes read operations. Manage graph relationships through a trusted operator workflow. Use inherited permissions where the operators cannot guarantee that retired direct grants are cleared before membership reactivation.
 
+## v0.6.0 candidate
+
+The [migration guide](docs/content/guides/v06-migration.md) covers coordinated adoption from v0.5.0, including the immediate revocation cutover and recovery. The [paired changelog](docs/content/guides/v06-changelog.md) records the TypeScript and Go changes.
+
 ## Layout
 
 ```text
