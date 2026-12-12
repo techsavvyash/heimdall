@@ -46,3 +46,20 @@ The standalone probe verifies the provider's intent-to-session evidence and exer
 The standalone provider probe ran on Node 24.13.1, OpenJDK 21.0.2 and Docker Engine 24.0.2 with the repository's pinned ZITADEL and PostgreSQL images. Both realms reached ZITADEL sessions with a verified intent. The SCIM writers for both organizations refused cross-directory reads. The read-only SCIM credentials could read their own directory and could not disable a user. The create, update, disable, reactivate, historical activation replay and delete observations passed for both protocols. The process and Docker network policies are checked by `node --test tests/identity/enterprise/enterprise-network.test.mjs tests/issuer/process-stack.test.mjs`.
 
 This provider probe establishes the inputs and controls for SDK verification. The `--process` runtime, the mixed-SDK product transitions and Railway deployment need their own run evidence.
+
+## Managed public SDK proof
+
+Run the managed product lab locally after the frozen install and SDK build. Keycloak is only required in this local test. The Docker issuer trusts a generated root certificate for the trial. The public SDK still requires HTTPS for the upstream redirect. The fixture browser trusts that root on its scoped HTTPS client, and the unit test checks that ambient trust and other destinations are unaffected.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+GOMAXPROCS=4 HEIMDALL_TEST_KEYCLOAK_HOME="$enterprise_work/keycloak-26.8.2" \
+  node tests/identity/enterprise/managed.mjs
+```
+
+The runner exercises TS→TS, TS→Go, Go→TS and Go→Go with independent processes. The second TypeScript process uses Effect. Each pair creates real managed workspaces and separate subjects with the same email. It checks strict target SSO against a pre-existing cross-workspace grant so missing membership cannot explain the refusal. It verifies SCIM-only enrollment through the approved activation event, direct OpenFGA membership and the persisted authorization receipt. It also checks an unmapped but valid federation account and strict SSO refusal for password, invitation enrollment and recovery.
+
+The runner authenticates the same durable handle at the start of every protected or management request. For the SSO revocation controls, a peer's first authentication and refresh attempts start after a committed family revocation without a delay. The unaffected directory has its own credential and remains usable. The fixture also exercises a database privilege cut on the disposable revocation store, then restores the privilege. SCIM disable and deletion controls query the current authoritative directory state and replay a historical activation observation only as evidence to reevaluate that state. The scope still contains the disabled member’s OpenFGA grant. The probe verifies that this stale tuple cannot grant access while cleanup is outside this fixture. The historical event only identifies which authoritative state to reread. In this pin, interrupting the upstream code exchange and the first provider refresh after SCIM disable or removal produce `unavailable`. A committed local session revocation instead refuses peer authentication and refresh as `unauthenticated`.
+
+Pass `--pair=ts-go` to reproduce one pair. On Linux CI, use `--process` in the isolated issuer lab with pinned PostgreSQL, ZITADEL and OpenFGA, the installed TypeScript SDK worker, `/app/identity-go`, Java 21, OpenSSL and the verified Keycloak archive. The Java provider listens on its dedicated loopback address, and CI does not change the tenant deployment or production image. The managed runner checks the result of the public SDK operations. This local run is separate from live Railway qualification.

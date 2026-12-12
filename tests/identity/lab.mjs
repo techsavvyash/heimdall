@@ -22,7 +22,7 @@ export async function withIdentityLab(
   processMode,
   report,
   run,
-  { enterpriseDirectory = false, enterpriseCertificate } = {},
+  { enterpriseDirectory = false, enterpriseCertificate, signal } = {},
 ) {
   const temp = await mkdtemp(join(tmpdir(), "heimdall-identity-"));
   try {
@@ -81,7 +81,7 @@ export async function withIdentityLab(
             }
           }
         }),
-      { enterpriseDirectory, enterpriseCertificate, databaseAdmin: processMode },
+      { enterpriseDirectory, enterpriseCertificate, databaseAdmin: processMode, signal },
     );
   } finally {
     await rm(temp, { recursive: true, force: true });

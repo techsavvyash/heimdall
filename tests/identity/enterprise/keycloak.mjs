@@ -117,31 +117,46 @@ export async function withKeycloak(callback, { home, network = "process", signal
       signal,
     );
 
-    const tokenResponse = await fetchFixture(
-      origin + "/realms/master/protocol/openid-connect/token",
-      {
-        method: "POST",
-        body: new URLSearchParams({
-          grant_type: "password",
-          client_id: "admin-cli",
-          username: administrator,
-          password: secret,
-        }),
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-      },
-    );
-    assert.equal(tokenResponse.status, 200, "Keycloak administrator login failed");
-    const { access_token: token } = await tokenResponse.json();
-    assert(
-      typeof token === "string" && token.length > 0,
-      "Keycloak administrator did not authenticate",
-    );
+    let adminToken;
+    let adminTokenUntil = 0;
+    async function adminCredential() {
+      if (adminToken && Date.now() < adminTokenUntil) return adminToken;
+      const requestedAt = Date.now();
+      const tokenResponse = await fetchFixture(
+        origin + "/realms/master/protocol/openid-connect/token",
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_type: "password",
+            client_id: "admin-cli",
+            username: administrator,
+            password: secret,
+          }),
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      assert.equal(tokenResponse.status, 200, "Keycloak administrator login failed");
+      const { access_token: token, expires_in: expiresIn } = await tokenResponse.json();
+      assert(
+        typeof token === "string" && token.length > 0,
+        "Keycloak administrator did not authenticate",
+      );
+      const lifetime = Number(expiresIn);
+      assert(
+        Number.isFinite(lifetime) && lifetime > 0,
+        "Keycloak administrator token expiry unavailable",
+      );
+      adminToken = token;
+      adminTokenUntil = requestedAt + Math.max(0, lifetime * 1000 - 5000);
+      return adminToken;
+    }
+    await adminCredential();
     async function api(method, path, body) {
       const response = await fetchFixture(origin + path, {
         method,
         headers: {
-          authorization: "Bearer " + token,
+          authorization: "Bearer " + (await adminCredential()),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
