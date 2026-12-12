@@ -1,4 +1,8 @@
-import { validExecutionActor, type ExecutionAudit } from "./execution-audit.js";
+import {
+  validExecutionActor,
+  type AssignmentAudit,
+  type ExecutionAudit,
+} from "./execution-audit.js";
 import { HeimdallError } from "./errors.js";
 
 export const auditTypes: Readonly<Record<string, readonly string[]>> = {
@@ -35,9 +39,11 @@ type AuditEvent = {
   recordedAt: number;
   actor: {
     kind: "user" | "agent" | "unknown" | "system";
+    issuer?: string;
     subject?: string;
     clientId?: string;
     execution?: ExecutionAudit;
+    assignment?: AssignmentAudit;
   };
   tenantId: string | null;
   action?: string;

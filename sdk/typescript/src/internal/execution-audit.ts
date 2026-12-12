@@ -13,6 +13,15 @@ export type ExecutionAudit = Readonly<{
   instructionDigest?: string;
 }>;
 
+export type AssignmentAudit = Readonly<
+  Pick<
+    ExecutionAudit,
+    "mode" | "workspaceId" | "clientId" | "executionDigest" | "workloadDigest" | "credentialDigest"
+  > & {
+    authorityReferenceDigest?: string;
+  }
+>;
+
 const digest = (v: unknown): v is string =>
   typeof v === "string" && /^[a-f0-9]{64}(?![\s\S])/.test(v);
 function subject(value: unknown): value is Subject {
@@ -61,6 +70,31 @@ export function executionShape(value: unknown): value is ExecutionAudit {
     Array.from(e.lineage).every(digest)
   );
 }
+const assignmentRequired = ["mode", "workspaceId", "clientId", "executionDigest", "workloadDigest"];
+const assignmentOptional = ["credentialDigest", "authorityReferenceDigest"];
+
+export function assignmentShape(value: unknown, kind: unknown): value is AssignmentAudit {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const a = value as AssignmentAudit;
+  const hasCredential = Object.hasOwn(a, "credentialDigest");
+  const hasAuthority = Object.hasOwn(a, "authorityReferenceDigest");
+  return (
+    (kind === "user" || kind === "agent") &&
+    assignmentRequired.every((k) => Object.hasOwn(a, k)) &&
+    Object.keys(a).every((k) => assignmentRequired.includes(k) || assignmentOptional.includes(k)) &&
+    ["independent", "delegated", "instructed"].includes(a.mode) &&
+    typeof a.workspaceId === "string" &&
+    /^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(a.workspaceId) &&
+    validClientId(a.clientId) &&
+    digest(a.executionDigest) &&
+    digest(a.workloadDigest) &&
+    hasCredential === (kind === "agent") &&
+    (!hasCredential || digest(a.credentialDigest)) &&
+    hasAuthority === (a.mode !== "independent") &&
+    (!hasAuthority || digest(a.authorityReferenceDigest))
+  );
+}
+
 function matchesKind(ref: Subject) {
   return ref.subject.startsWith("heimdall_agent_") === (ref.kind === "agent");
 }
@@ -68,8 +102,18 @@ function matchesKind(ref: Subject) {
 // must remain auditable even when the requested workspace is different.
 export function validExecutionActor(
   event: {
-    actor: { kind: string; subject?: string; clientId?: string; execution?: ExecutionAudit };
+    actor: {
+      kind: string;
+      issuer?: string;
+      subject?: string;
+      clientId?: string;
+      execution?: ExecutionAudit;
+      assignment?: AssignmentAudit;
+    };
     action?: string;
+    permission?: string;
+    operationId?: string;
+    target?: { type: string; id?: string };
     source: string;
     eventType: string;
     tenantId: string | null;
@@ -78,6 +122,29 @@ export function validExecutionActor(
   origin: string,
 ) {
   const { actor } = event;
+  if (Object.hasOwn(actor, "assignment")) {
+    const assignment = actor.assignment;
+    return (
+      origin === "sdk" &&
+      event.source === "sdk" &&
+      (event.eventType === "heimdall.authorization.requested" ||
+        event.eventType === "heimdall.authorization.completed") &&
+      event.action === "executions.bind" &&
+      event.permission === "executions.bind" &&
+      typeof event.operationId === "string" &&
+      /^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(event.operationId) &&
+      Object.keys(actor).length === 4 &&
+      ["kind", "issuer", "subject", "assignment"].every((key) => Object.hasOwn(actor, key)) &&
+      typeof actor.issuer === "string" &&
+      !!actor.issuer &&
+      !!actor.subject &&
+      matchesKind({ kind: actor.kind === "agent" ? "agent" : "human", subject: actor.subject }) &&
+      assignmentShape(assignment, actor.kind) &&
+      event.tenantId === assignment.workspaceId &&
+      event.target?.type === "execution" &&
+      event.target.id === assignment.executionDigest
+    );
+  }
   if (
     Object.hasOwn(actor, "clientId") &&
     (origin !== "sdk" ||

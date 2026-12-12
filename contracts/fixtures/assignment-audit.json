@@ -1,0 +1,255 @@
+{
+  "event": {
+    "schemaVersion": 1,
+    "eventId": "event-1",
+    "eventType": "heimdall.authorization.completed",
+    "eventVersion": 1,
+    "occurredAt": 1000,
+    "recordedAt": 1001,
+    "productId": "ledger",
+    "environment": "production",
+    "tenantId": "north",
+    "target": {
+      "type": "execution",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "action": "executions.bind",
+    "outcome": "allow",
+    "requestId": "request-1",
+    "source": "sdk",
+    "sdkVersion": "0.0.0",
+    "attributes": {},
+    "decisionId": "decision-1",
+    "permission": "executions.bind",
+    "modelId": "model-1",
+    "manifestVersion": 1,
+    "operationId": "operation-1",
+    "policyVersion": "policy-1"
+  },
+  "human": {
+    "kind": "user",
+    "issuer": "https://id.example.com",
+    "subject": "maya",
+    "assignment": {
+      "mode": "independent",
+      "workspaceId": "north",
+      "clientId": "tool@product",
+      "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "agent": {
+    "kind": "agent",
+    "issuer": "https://id.example.com",
+    "subject": "heimdall_agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "assignment": {
+      "mode": "delegated",
+      "workspaceId": "north",
+      "clientId": "tool@product",
+      "executionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "workloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "authorityReferenceDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  },
+  "cases": [
+    {
+      "name": "human independent request",
+      "shape": true,
+      "valid": true,
+      "actor": "human",
+      "event": {
+        "eventType": "heimdall.authorization.requested",
+        "outcome": "requested"
+      }
+    },
+    {
+      "name": "human instructed terminal",
+      "shape": true,
+      "valid": true,
+      "actor": "human",
+      "assignment": {
+        "mode": "instructed",
+        "authorityReferenceDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "name": "agent delegated terminal",
+      "shape": true,
+      "valid": true
+    },
+    {
+      "name": "agent delegated refusal with matching assignment",
+      "shape": true,
+      "valid": true,
+      "event": {
+        "outcome": "deny"
+      }
+    },
+    {
+      "name": "agent independent terminal",
+      "shape": true,
+      "valid": true,
+      "assignment": {
+        "mode": "independent"
+      },
+      "omitAssignment": ["authorityReferenceDigest"]
+    },
+    {
+      "name": "agent lacks its credential digest",
+      "shape": false,
+      "valid": false,
+      "omitAssignment": ["credentialDigest"]
+    },
+    {
+      "name": "human carries a credential digest",
+      "shape": false,
+      "valid": false,
+      "actor": "human",
+      "assignment": {
+        "credentialDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "dependent assignment lacks its authority reference",
+      "shape": false,
+      "valid": false,
+      "omitAssignment": ["authorityReferenceDigest"]
+    },
+    {
+      "name": "independent assignment carries an authority reference",
+      "shape": false,
+      "valid": false,
+      "actor": "human",
+      "assignment": {
+        "authorityReferenceDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "name": "invalid execution digest",
+      "shape": false,
+      "valid": false,
+      "assignment": {
+        "executionDigest": "raw-execution-reference"
+      }
+    },
+    {
+      "name": "invalid client identifier",
+      "shape": false,
+      "valid": false,
+      "assignment": {
+        "clientId": "tool\ninvalid"
+      }
+    },
+    {
+      "name": "assignment also carries resolved execution",
+      "shape": false,
+      "valid": false,
+      "actorFields": {
+        "execution": null
+      }
+    },
+    {
+      "name": "assignment also carries a top-level client",
+      "shape": false,
+      "valid": false,
+      "actor": "human",
+      "actorFields": {
+        "clientId": "tool@product"
+      }
+    },
+    {
+      "name": "agent actor uses human subject",
+      "shape": true,
+      "valid": false,
+      "actorFields": {
+        "subject": "maya"
+      }
+    },
+    {
+      "name": "human actor uses agent subject",
+      "shape": true,
+      "valid": false,
+      "actor": "human",
+      "actorFields": {
+        "subject": "heimdall_agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "terminal lacks an operation ID",
+      "shape": true,
+      "valid": false,
+      "omitEvent": ["operationId"]
+    },
+    {
+      "name": "refusal from another workspace",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "tenantId": "south",
+        "outcome": "deny"
+      }
+    },
+    {
+      "name": "target is another execution",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "target": {
+          "type": "execution",
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      }
+    },
+    {
+      "name": "target is not execution",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "target": {
+          "type": "workspace",
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "another permission",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "permission": "executions.view"
+      }
+    },
+    {
+      "name": "another action",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "action": "executions.view"
+      }
+    },
+    {
+      "name": "product origin",
+      "shape": true,
+      "valid": false,
+      "origin": "product"
+    },
+    {
+      "name": "operator source",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "source": "operator"
+      }
+    },
+    {
+      "name": "authentication success requires resolved execution",
+      "shape": true,
+      "valid": false,
+      "event": {
+        "eventType": "heimdall.authentication.completed",
+        "outcome": "succeeded"
+      }
+    }
+  ]
+}
