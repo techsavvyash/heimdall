@@ -2,9 +2,9 @@ import type { ClientRegistry } from "./execution/client-policy.js";
 import type { ExecutionAudit } from "./execution-audit.js";
 import type { Person } from "./execution/proof.js";
 import { encodeIdentity } from "./identity-encoding.js";
+import { snapshotActions } from "./permission-actions.js";
 import {
   auditedSnapshot,
-  snapshotActions,
   type PermissionDecision,
   type SnapshotSource,
 } from "./permission-snapshot.js";
@@ -356,7 +356,7 @@ export class AuditedAuthentication {
     signal: AbortSignal,
   ) {
     return Effect.gen({ self: this }, function* () {
-      const actions = yield* domainSync(() => snapshotActions(source, requested));
+      const actions = yield* domainSync(() => snapshotActions(source.permissions, requested));
       let decisions: PermissionDecision[] | undefined;
       const allowed = yield* this.checkPermissionEffect(
         principal,

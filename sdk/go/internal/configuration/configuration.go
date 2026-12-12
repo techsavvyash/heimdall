@@ -323,26 +323,40 @@ func (d *Deployment) Artifact() contract.TenantModel {
 	_ = json.Unmarshal(raw, &result)
 	return result
 }
-func Parse(configJSON, manifestJSON []byte) (*Deployment, error) {
-	if len(configJSON) > 1048576 || len(manifestJSON) > 1048576 || !contract.ValidJSONUnicode(configJSON) || !contract.ValidJSONUnicode(manifestJSON) {
-		return nil, contract.ErrInvalidArgument
-	}
-	var c, m any
-	if json.Unmarshal(configJSON, &c) != nil || json.Unmarshal(manifestJSON, &m) != nil || ValidateDeploymentShape(c) != nil || ValidateManifestShape(m) != nil {
-		return nil, contract.ErrInvalidArgument
-	}
-	// Canonicalize numeric JSON values before decoding integer Go fields (1e0 is integer 1).
-	configJSON, _ = json.Marshal(c)
-	manifestJSON, _ = json.Marshal(m)
-	var config Config
+func ParseManifest(raw []byte) (contract.Manifest, error) {
 	var manifest contract.Manifest
-	if json.Unmarshal(configJSON, &config) != nil || json.Unmarshal(manifestJSON, &manifest) != nil {
-		return nil, contract.ErrInvalidArgument
+	if err := parseJSON(raw, ValidateManifestShape, &manifest); err != nil {
+		return contract.Manifest{}, err
+	}
+	return manifest, nil
+}
+
+func parseJSON(raw []byte, validate func(any) error, target any) error {
+	var decoded any
+	if len(raw) > 1048576 || !contract.ValidJSONUnicode(raw) || json.Unmarshal(raw, &decoded) != nil || validate(decoded) != nil {
+		return contract.ErrInvalidArgument
+	}
+	// Normalize numeric JSON values before decoding integer fields (1e0 is integer 1).
+	canonical, _ := json.Marshal(decoded)
+	if json.Unmarshal(canonical, target) != nil {
+		return contract.ErrInvalidArgument
+	}
+	return nil
+}
+
+func Parse(configJSON, manifestJSON []byte) (*Deployment, error) {
+	var config Config
+	if err := parseJSON(configJSON, ValidateDeploymentShape, &config); err != nil {
+		return nil, err
+	}
+	manifest, err := ParseManifest(manifestJSON)
+	if err != nil {
+		return nil, err
 	}
 	binding := contract.Binding{ProductID: config.ProductID, ManifestVersion: config.ManifestVersion, ClientKey: config.ClientKey, TransportProfile: config.TransportProfile}
-	artifact, e := contract.CompileTenantModel(manifest, binding)
-	if e != nil {
-		return nil, e
+	artifact, err := contract.CompileTenantModel(manifest, binding)
+	if err != nil {
+		return nil, err
 	}
 	return &Deployment{config, manifest, artifact}, nil
 }
