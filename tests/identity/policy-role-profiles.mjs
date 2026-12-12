@@ -60,19 +60,20 @@ async function roleControls(ctx, results, profile) {
   if (profile.mayCreate) await role(a, "create", op(1, custom), "forbidden", "reader");
 
   const beforeWrites = lab.graph.writes.length;
+  const proposals = [op(1, edit), op(1, edit)];
   const edits = await Promise.all(
-    [a, b].map((worker) =>
+    [a, b].map((worker, index) =>
       role(
         worker,
         "set",
-        op(1, edit),
+        proposals[index],
         profile.mayAdjust ? [undefined, "conflict", "unavailable"] : ["invalid_argument"],
       ),
     ),
   );
   const receiptIds = [];
   let revision = 1;
-  let editOperation = roleInitializations[0];
+  let editOperation = proposals[0].idempotencyKey;
   if (profile.mayAdjust) {
     assert.equal(edits.filter(({ status }) => status === "confirmed").length, 1);
     assert.equal(edits.filter(({ refused }) => refused).length, 1);
@@ -97,10 +98,12 @@ async function roleControls(ctx, results, profile) {
   ]);
 
   const input = op(revision, custom);
+  let availableOperation = profile.mayAdjust ? editOperation : roleInitializations[0];
   if (profile.mayCreate) {
     const created = await role(b, "create", input);
     assert.equal(created.status, "confirmed");
     assert.equal(created.revision, ++revision);
+    availableOperation = created.operationId;
     assert.deepEqual(await role(a, "create", input), created);
     receiptIds.push(
       ...(await operationReceipts(lab, workspace, created.operationId, [
@@ -126,7 +129,7 @@ async function roleControls(ctx, results, profile) {
   observe(
     "P3",
     "independent-role-controls",
-    editOperation,
+    availableOperation,
     "enforced",
     ["product-bounds", "tenant-isolation", "durable-receipt"],
     receiptIds,

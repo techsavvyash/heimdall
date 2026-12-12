@@ -4,6 +4,7 @@ import { captureDecision } from "./policy-evidence.mjs";
 function perItem({ decision, events }, expected) {
   assert.equal(decision.outcome, "allow");
   const children = events.filter((event) => event.parentDecisionId === decision.decisionId);
+  assert.equal(children.length, expected.length * 2);
   const finished = children.filter(
     (event) => event.eventType === "heimdall.authorization.completed",
   );

@@ -31,7 +31,7 @@ export async function operationReceipts(lab, workspace, operationId, stages) {
         event.outcome === "succeeded" &&
         event.modelId === lab.graph.openfga.modelId,
     );
-    assert.equal(matches.length, 1, "Missing or duplicate policy operation receipt");
+    assert.equal(matches.length, 1, "Missing audit decision " + action);
     return matches[0].eventId;
   });
 }
