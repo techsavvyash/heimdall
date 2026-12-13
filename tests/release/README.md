@@ -2,6 +2,8 @@
 
 [Issue 91](https://github.com/techsavvyash/heimdall/issues/91) tracks one release of both SDKs. See the [inventory](../acceptance/README.md), [migration guide](../../docs/content/guides/operations/upgrade.md) and [changelog](../../docs/content/guides/operations/releases.md).
 
+For a new release, review `pnpm changeset:status` and run `pnpm changeset:version` on a clean release branch. Review and commit the [paired changelog and version updates](../../.changeset/README.md#prepare-a-release) before building a candidate. When repeating a rehearsal, use the original commit.
+
 ## Run a rehearsal locally
 
 Use a clean checkout, Node 24, pnpm 12.10.1, Go 1.26.11, Docker with Compose, Helm and Python 3. Install the GitHub CLI to retrieve the previous public artifact. Use a fresh directory outside this repository. The preparation step records the Git commit, model and schema revisions, service pins, selected profiles and archive digests before any results are collected.

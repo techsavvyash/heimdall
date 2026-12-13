@@ -21,6 +21,7 @@ function changedFiles() {
 
 const siteFiles = new Set([
   "README.md",
+  "sdk/typescript/CHANGELOG.md",
   "vercel.json",
   "scripts/check-homepage-install.mjs",
   "scripts/check-docs-navigation.mjs",
@@ -30,7 +31,10 @@ const siteOnly =
   files.length > 0 &&
   files.every(
     (file) =>
-      siteFiles.has(file) || file.startsWith("docs/") || file.startsWith("packages/homepage/"),
+      siteFiles.has(file) ||
+      /^\.changeset\/[^/]+\.md$/.test(file) ||
+      file.startsWith("docs/") ||
+      file.startsWith("packages/homepage/"),
   );
 const sdkGuide = files.includes("docs/content/guides/sdk/effect.md");
 

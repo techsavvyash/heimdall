@@ -16,7 +16,7 @@ const scenarioIds = [...matrix.matchAll(/^\| ([IAPO][1-9]\d*) \|/gm)].map((match
 
 function demo(features = { sms: false, spiffe: false }) {
   const candidate = {
-    version: "0.6.0",
+    version: inventory.version,
     kind: "synthetic",
     runId: "qualification-test",
     commit: "1".repeat(40),
@@ -67,6 +67,10 @@ function demo(features = { sms: false, spiffe: false }) {
 test("reviewed scenarios have an inventory, with valid phases and unique case names", () => {
   assert.equal(scenarioIds.length, 30);
   assert.doesNotThrow(() => validateInventory(inventory, scenarioIds));
+  assert.throws(
+    () => validateInventory({ ...inventory, version: inventory.version + "1" }, scenarioIds),
+    /Expected inventory/,
+  );
   const missing = structuredClone(inventory);
   missing.scenarios.pop();
   assert.throws(() => validateInventory(missing, scenarioIds), /Missing scenarios O5/);
