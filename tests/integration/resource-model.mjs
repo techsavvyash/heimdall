@@ -31,6 +31,29 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
 
 const results = await Promise.allSettled(
   fixtures.map(async (fixture) => {
+    const resources = fixture.expected.resources;
+    const names = Object.keys(resources);
+    assert.equal(
+      names.length,
+      1,
+      `${fixture.name}: expected one resource, found ${names.join(", ")}`,
+    );
+    const [resource] = names;
+    assert(
+      resource === "invoice" || resource === "ticket",
+      `${fixture.name}: unsupported resource ${resource}`,
+    );
+    const isInvoice = resource === "invoice";
+    const model = resources[resource];
+    const grant = model.relations[isInvoice ? "reviewer" : "collaborator"];
+    const userset = model.relations.workspace_viewers;
+    const permission = model.permissions[isInvoice ? "review" : "read"];
+    assert(
+      grant?.assignment && grant.manage && permission,
+      `${fixture.name}: missing grant or permission`,
+    );
+    if (isInvoice) assert(userset?.assignment, `${fixture.name}: missing workspace viewers`);
+
     const store = await api("/stores", { name: `heimdall-${fixture.name}-${randomUUID()}` });
     const path = `/stores/${store.id}`;
     try {
@@ -66,6 +89,7 @@ const results = await Promise.allSettled(
         );
       }
 
+      // The public SDK runtime tests compile the ledger-resources manifest.
       if (fixture.name === "ledger-resources") {
         const remote = {
           url,
@@ -105,8 +129,6 @@ const results = await Promise.allSettled(
         console.log("Paired public SDK resource checks and discovery verified against OpenFGA");
       }
 
-      const isInvoice = fixture.name === "ledger-resources";
-      const model = fixture.expected.resources[isInvoice ? "invoice" : "ticket"];
       const object = model.type + ":" + createHash("sha256").update("a:one").digest("hex");
       const workspace = "workspace:a";
       const membership = (name, parent = workspace) => ({
@@ -118,8 +140,6 @@ const results = await Promise.allSettled(
         ...membership(name),
         relation: fixture.expected.roles[role].assignment,
       });
-      const grant = model.relations[isInvoice ? "reviewer" : "collaborator"];
-      const userset = model.relations.workspace_viewers;
       const writes = [
         membership("manager"),
         membership("recipient"),
@@ -154,7 +174,6 @@ const results = await Promise.allSettled(
         });
         assert.equal(result.allowed, allowed, `${fixture.name} ${name} ${relation}`);
       };
-      const permission = model.permissions[isInvoice ? "review" : "read"];
       await check("recipient", permission, true);
       const sameIdOtherWorkspace =
         model.type + ":" + createHash("sha256").update("b:one").digest("hex");
