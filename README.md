@@ -1,29 +1,74 @@
-# Heimdall
+# <img src="packages/homepage/src/helm.svg" width="36" height="36" alt="" /> Heimdall
 
-Heimdall embeds authentication and authorization in TypeScript and Go product backends. ZITADEL verifies identities. OpenFGA holds authoritative workspace membership and relationships. PostgreSQL stores bound sessions, revocations, the managed write journal and durable audit records. Products own their screens, business data and integration endpoints.
+**Authentication and authorization for humans and AI agents in TypeScript and Go.** Heimdall runs inside your backend. You build the sign-in screens, define permissions and own the business data. The SDK verifies identities, enforces access in the selected workspace and records each decision.
 
-## [Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)
+[Homepage](https://heimdall-rust.vercel.app/) · [Documentation](https://heimdall-rust.vercel.app/documentation) · [Run the demo](https://heimdall-rust.vercel.app/demo) · [v0.6.0 release](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)
 
-Run the command for your backend in your application directory. The [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) requires Node 24 or newer. The Go module requires Go 1.24 or newer.
+## Install v0.6.0
+
+### TypeScript
+
+Use Node.js 24 or newer. The [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) exposes a Promise API and an [Effect entry point](https://heimdall-rust.vercel.app/sdk/effect).
 
 ```sh
 npm install @techsavvyash/heimdall-sdk@0.6.0
+```
+
+For a file-based install, [download and verify the GitHub tarball](https://heimdall-rust.vercel.app/operations/upgrade#typescript).
+
+### Go
+
+Run this in your application module with Go 1.24 or newer.
+
+```sh
 go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
 ```
 
-For a file-based TypeScript install, [download and verify the GitHub tarball](docs/content/guides/v06-migration.md#typescript). It contains the same bytes as the npm package.
+**Upgrading from v0.5.0?** Read the [migration and rollback guide](https://heimdall-rust.vercel.app/operations/upgrade) before changing your database. Version 0.6.0 requires immediate revocation for every enabled profile. Coordinate the cutover across all backend processes because v0.5.0 cannot use the database once protocol 6 is active.
 
-Start with [local deployment using Compose or Helm](docs/content/guides/v06-deployment.md), then [configure sign-in](docs/content/guides/v06-identity.md) and [enforce permissions](docs/content/guides/v06-decisions.md). TypeScript offers Promise and Effect entry points. The [in-memory test helpers](docs/content/guides/v06-testing.md) support product tests in both languages.
+## Try a workspace permission check
 
-- [Workspaces and roles](docs/content/guides/v06-roles.md) and [resource grants](docs/content/guides/v06-resources.md)
-- [Agent credentials](docs/content/guides/v06-agents.md), [delegation and instructions](docs/content/guides/v06-delegation.md) and [outbound calls](docs/content/guides/v06-outbound.md)
-- [Migrate from v0.5.0](docs/content/guides/v06-migration.md), [paired changelog](docs/content/guides/v06-changelog.md) and [release rehearsal](tests/release/README.md)
+A user can publish documents in one workspace and only read them in another. After [authenticating the request](https://heimdall-rust.vercel.app/identity/browser), pass the SDK-issued `actor` to the check. Use the same workspace ID for the check and your product's `publish` operation.
 
-Heimdall v0.6.0 requires immediate revocation for every enabled profile. Review the migration guide before upgrading clients that previously supplied a bearer token directly. See the [verification report](docs/content/evidence/v06-release.md) for the release checks and scope.
+**TypeScript**
 
-## Start working
+```ts
+await auth.tenant(workspaceId).require(actor, "document.publish", { signal });
+await publish(workspaceId);
+```
 
-Development requires Node 24, pnpm 12.10.1 and Go 1.24 or newer.
+**Go**
+
+```go
+if err := auth.Tenant(workspaceID).Require(ctx, actor, "document.publish"); err != nil {
+    return err
+}
+return publish(ctx, workspaceID)
+```
+
+If the check denies access or cannot complete, the write never runs. See the [complete handlers](https://heimdall-rust.vercel.app/access/permissions#use-the-same-check-from-every-route) for TypeScript, Effect and Go.
+
+To see both outcomes, [run the Documents demo with Compose or Helm](https://heimdall-rust.vercel.app/demo). Sign in as a reader and try **Publish document**, then repeat as a publisher. You can switch between the [TypeScript](examples/ledger/documents/server.mjs) and [Go](examples/support/cmd/documents/main.go) backends while keeping the same session. For unit tests, use the [in-memory helpers](https://heimdall-rust.vercel.app/sdk/testing).
+
+## How it fits together
+
+Multiple products can share one deployment. Give each product and environment its own ZITADEL project, OpenFGA store and application storage scope. A workspace is a tenant inside a product. The [two-product walkthrough](https://heimdall-rust.vercel.app/access/tenancy) follows setup, sign-in and enforcement.
+
+| Component    | Responsibility                                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| ZITADEL      | Human and machine identities, sign-in and enterprise federation                                 |
+| OpenFGA      | Authoritative workspace membership and resource relationships                                   |
+| PostgreSQL   | Bound sessions, revocation state, managed writes and durable audit records                      |
+| Heimdall SDK | Verify the caller and client, check current permissions and record decisions                    |
+| Your product | Render screens, define roles and permissions, scope data access and execute business operations |
+
+- [SAML and OIDC](https://heimdall-rust.vercel.app/identity/sso) · [Enrollment](https://heimdall-rust.vercel.app/identity/enrollment) · [SCIM](https://heimdall-rust.vercel.app/identity/scim) · [Audit and SIEM](https://heimdall-rust.vercel.app/operations/audit)
+- [Manage workspace roles](https://heimdall-rust.vercel.app/access/roles) · [Grant access to resources](https://heimdall-rust.vercel.app/resources/grants)
+- [Authenticate agents](https://heimdall-rust.vercel.app/agents/) · [Delegate authority or issue instructions](https://heimdall-rust.vercel.app/agents/delegation) · [Guard outbound calls](https://heimdall-rust.vercel.app/agents/outbound)
+
+## Develop Heimdall
+
+Use Node.js 24, pnpm 12.10.1 and Go 1.24 or newer. From the repository root, run
 
 ```sh
 nvm use
@@ -31,59 +76,15 @@ pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-`pnpm install --frozen-lockfile` installs the local pre-commit and pre-push hooks. Hook checks require Node 24 and Go on your shell's PATH. Use `nvm use` before committing or pushing.
+The install sets up the tracked Git hooks. The pnpm workspace shares one frozen lockfile and enforces a 30-day minimum dependency release age.
 
-## Commands
+| Command                                       | Purpose                                                                                   |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `pnpm run check:fast`                         | Run the pre-commit checks for formatting, lint, types, boundaries, unused code and Go vet |
+| `pnpm test` · `pnpm run test:watch`           | Run the TypeScript and homepage tests or watch the TypeScript suite                       |
+| `pnpm run test:go`                            | Run uncached Go tests with the race detector                                              |
+| `pnpm run build` · `pnpm run check:package`   | Bundle the TypeScript SDK and verify it in isolated consumers                             |
+| `pnpm run check`                              | Run the full pre-push checks, including the documentation build                           |
+| `pnpm run homepage:dev` · `pnpm run docs:dev` | Preview the homepage and docs in separate terminals                                       |
 
-| Command               | Purpose                                                     |
-| --------------------- | ----------------------------------------------------------- |
-| `pnpm run check:fast` | Formatting, lint, types, unused code, Go formatting and vet |
-| `pnpm test`           | TypeScript tests with Vitest                                |
-| `pnpm run test:watch` | Vitest watch mode                                           |
-| `pnpm run test:go`    | Go tests with race detection                                |
-| `pnpm run build`      | Rolldown bundle and TypeScript declarations                 |
-| `pnpm run check`      | Full local, pre-push and CI gate, including Quartz build    |
-| `pnpm run format`     | Format owned workspace files with Oxfmt                     |
-| `pnpm run docs:dev`   | Preview Quartz at localhost:8080                            |
-
-## Layout
-
-```text
-contracts/fixtures/       Shared language-independent behavior fixtures
-policies/tenant-rbac/     Authorization model and assertions
-sdk/typescript/          Rolldown, Oxlint, Oxfmt, Vitest and strict TypeScript
-sdk/go/                  Go module, gofmt, go vet and race-enabled tests
-examples/ledger/          TypeScript Ledger product integration
-examples/support/         Go Support product integration
-tests/integration/       Cross-service scenarios
-tests/release/           Installed consumers, recovery rehearsal and proof collection
-deploy/local/            Local Compose and Kind deployment
-deploy/helm/             Helm chart for the backing services
-scripts/                 Workspace checks and hook installation
-.githooks/               Fast pre-commit and full pre-push checks
-packages/homepage/       Vite and React homepage
-docs/                    Quartz site in the pnpm workspace
-```
-
-See [the documentation index](docs/content/documentation.md), [shared SDK contract](docs/content/design/shared-sdk-contract.md), and [task list](docs/content/design/task-list.md). See the [adapter design](docs/content/design/built-in-adapters.md) for PostgreSQL integration boundaries. Read [AGENTS.md](AGENTS.md) for the agent feedback loop.
-
-## Dependency policy
-
-`pnpm-workspace.yaml` includes the TypeScript SDK, reference product, React homepage and Quartz. `minimumReleaseAge: 43200` requires releases to be at least 30 days old, including transitive dependencies. Strict mode rejects versions that cannot satisfy the age limit. All packages share one frozen lockfile.
-
-Visit the [homepage](https://heimdall-rust.vercel.app/) or [read the documentation](https://heimdall-rust.vercel.app/documentation) for design decisions, integration guides and deployment evidence.
-
-## Homepage and Vercel
-
-Run `pnpm run homepage:dev` for the React homepage. Start `pnpm run docs:dev` in a second terminal for the quickstart and documentation links on port 8080. The default artwork is the portal.
-Set `VITE_HERO=portrait` in `packages/homepage/.env.local` and restart Vite to select the portrait.
-Use `VITE_HERO=portal` to switch back. Each production build bundles only the selected image.
-
-Run `pnpm run homepage:build` for the standalone app or `pnpm run docs:build` for the full site.
-The full build generates Quartz first, then adds the homepage at `/` in `docs/public`.
-The documentation entry point is `/documentation`. For docs-only development, run
-`pnpm run docs:dev` and open `http://localhost:8080/documentation`.
-
-Import the repository root into Vercel and choose Node.js 24. The root `vercel.json` configures
-the frozen install, full build, output directory and clean URLs. Set `VITE_HERO` in the Vercel
-project environment and redeploy to change the artwork.
+[Development workflow](AGENTS.md) · [Website and Vercel](docs/README.md) · [Release verification](docs/content/evidence/v06-release.md) · [Reproduce the release checks](tests/release/README.md)

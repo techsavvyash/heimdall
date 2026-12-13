@@ -63,7 +63,7 @@ export function installPrevious(dir, archive) {
 // Compile the actual request examples delivered to adopters in the two
 // clean consumer projects. A stale public name must break qualification.
 function guide(language) {
-  const source = readFileSync("docs/content/guides/v06-migration.md", "utf8");
+  const source = readFileSync("docs/content/guides/operations/upgrade.md", "utf8");
   const blocks = [...source.matchAll(/^```(go|typescript)\n([\s\S]*?)\n```$/gm)].filter(
     (match) => match[1] === language,
   );

@@ -99,13 +99,20 @@ body {
   // The drawer spans the viewport independently of the sidebar gutter.
   .sidebar.left .explorer > .explorer-content {
     position: fixed;
+    padding-inline: 1rem;
     inset-inline: 0;
     width: auto;
+  }
+
+  // Quartz sets the mobile state after inserting the tree. Avoid a flash of
+  // the whole drawer as it collapses on the initial paint and on navigation.
+  .sidebar.left .explorer.collapsed > .explorer-content {
+    transition: none;
   }
 }
 
 @media (max-width: 380px) {
-  // Keep the labeled search control and both theme buttons within the viewport.
+  // Keep the search and theme controls within the viewport.
   .sidebar.left .search > .search-button {
     width: 2.25rem;
     padding-inline: 0;
@@ -113,5 +120,133 @@ body {
 
     svg { margin: 0; }
     p { display: none; }
+  }
+}
+
+// The guide tree has short labels. Keep the complete last row visible even
+// when Quartz sets its overflow mask before a folder finishes expanding.
+#quartz-body {
+  .explorer-ul {
+    mask-image: none;
+    font-size: 0.94rem;
+
+    .nav-file-title, .folder-button {
+      display: block;
+      padding: 0.35rem 0.6rem;
+      border-radius: 5px;
+      line-height: 1.45;
+    }
+
+    .folder-container {
+      gap: 0.35rem;
+      margin-block: 0.12rem;
+
+      & > div { flex: 1; }
+    }
+
+    .folder-icon {
+      order: 1;
+      padding: 0.5rem;
+      cursor: pointer;
+    }
+
+    .folder-outer > ul {
+      margin-left: 1rem;
+      padding-left: 0.5rem;
+    }
+
+    .nav-file-title:hover, .folder-button:hover {
+      background: var(--panel);
+      color: var(--dark);
+    }
+
+    @mixin current-guide {
+      color: var(--tertiary);
+      background: var(--highlight);
+      box-shadow: inset 3px 0 var(--tertiary);
+    }
+
+    .nav-file-title.active { @include current-guide; }
+
+    @each $section in sdk, identity, access, resources, agents, operations {
+      body[data-slug="#{$section}/index"] & .folder-container[data-folderpath="#{$section}/index"] .folder-button {
+        @include current-guide;
+      }
+    }
+  }
+
+  .toc-content a {
+    opacity: 1;
+    font-size: 0.93rem;
+    font-weight: 450;
+    line-height: 1.5;
+    color: var(--darkgray);
+    &.in-view, &:hover { color: var(--tertiary); }
+  }
+
+  article {
+    :is(h2, h3, h4) { scroll-margin-top: 1rem; }
+    li + li { margin-top: 0.4rem; }
+    td, th { line-height: 1.55; vertical-align: top; }
+
+    // The terminal commands stay copyable as a single line even when wrapped.
+    pre[data-language="sh"] {
+      code {
+        display: block;
+        padding: 0.8rem 2.75rem 0.8rem 0.85rem;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      [data-line] { padding: 0; border: none; }
+      [data-line]::before { display: none; }
+      .clipboard-button {
+        top: 0.52rem;
+        right: 0.45rem;
+        opacity: 1;
+        color: var(--darkgray);
+        background: var(--panel);
+        &:hover { color: var(--tertiary); }
+      }
+    }
+  }
+
+  .docs-home .markdown-rendered {
+    & > p:first-child { font-size: 1.1rem; }
+
+    & > ul:first-of-type {
+      display: flex;
+      gap: 0.7rem;
+      flex-wrap: wrap;
+      list-style: none;
+      padding: 0;
+      margin: 1.35rem 0 2rem;
+      li { margin: 0; }
+      a {
+        display: block;
+        padding: 0.52rem 0.9rem;
+        border: 1px solid var(--lightgray);
+        border-radius: 6px;
+        color: var(--dark);
+        text-decoration: none;
+        font-size: 0.94rem;
+        font-weight: 650;
+      }
+      li:first-child a {
+        background: #ffd470;
+        border-color: #edb754;
+        color: #241534;
+      }
+      a:hover { box-shadow: 0 0 0 2px var(--tertiary); }
+    }
+    h3 { margin-bottom: 0; }
+    h3 + p { margin: 0.35rem 0; }
+  }
+
+  @media all and ($mobile) {
+    .explorer-ul .nav-file-title, .explorer-ul .folder-button {
+      padding-block: 0.68rem;
+    }
+    article td, article th { padding: 0.6rem; }
+    .docs-home .markdown-rendered > ul:first-of-type a { padding-inline: 0.65rem; }
   }
 }

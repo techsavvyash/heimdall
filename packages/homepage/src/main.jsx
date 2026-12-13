@@ -5,6 +5,7 @@ import title from "./title.svg";
 import "./style.css";
 
 const sdkVersion = "0.6.0";
+const npmPackage = "@techsavvyash/heimdall-sdk";
 const repository = "github.com/techsavvyash/heimdall";
 const repositoryUrl = `https://${repository}`;
 const releaseTag = `sdk/go/v${sdkVersion}`;
@@ -15,7 +16,9 @@ function InstallPanel() {
   const [status, setStatus] = useState("");
   const code = useRef(null);
   const timer = useRef(null);
-  const command = go ? `go get ${repository}/sdk/go@v${sdkVersion}` : `npm install ./${tarball}`;
+  const command = go
+    ? `go get ${repository}/sdk/go@v${sdkVersion}`
+    : `npm install ${npmPackage}@${sdkVersion}`;
 
   useEffect(() => {
     setStatus("");
@@ -69,10 +72,11 @@ function InstallPanel() {
         </button>
       </div>
       <div className="hint" hidden={go}>
+        <a href={`https://www.npmjs.com/package/${npmPackage}/v/${sdkVersion}`}>View on npm ↗</a>
+        {" · "}
         <a download href={`${repositoryUrl}/releases/download/${releaseTag}/${tarball}`}>
-          ↓ Download the tarball
-        </a>{" "}
-        first, then run in the same directory.
+          Download tarball
+        </a>
       </div>
       <output aria-live="polite">{status}</output>
     </div>
@@ -93,7 +97,7 @@ function Homepage() {
           </a>
           <a href="#features">Features</a>
           <a href={docsBase + "documentation"}>Docs</a>
-          <a className="agents-link" href={docsBase + "guides/v06-agents"}>
+          <a className="agents-link" href={docsBase + "agents/"}>
             Agents
           </a>
           <a className="github" href={repositoryUrl}>
@@ -107,7 +111,7 @@ function Homepage() {
       <main>
         <section className="hero" aria-labelledby="title">
           <div className="wrap">
-            <a className="release-badge" href={docsBase + "guides/v06-changelog"}>
+            <a className="release-badge" href={docsBase + "operations/releases"}>
               <i aria-hidden="true" /> v{sdkVersion} <span>What’s new</span> →
             </a>
             <h1 id="title">
@@ -123,7 +127,7 @@ function Homepage() {
               AI agents access scoped to the task.
             </p>
             <div className="actions">
-              <a className="primary" href={docsBase + "guides/v06-deployment"}>
+              <a className="primary" href={docsBase + "demo"}>
                 Get started{" "}
                 <svg
                   width="18"
@@ -154,7 +158,7 @@ function Homepage() {
           </div>
         </section>
         <section id="features" className="wrap" aria-label="Features">
-          <a href={docsBase + "design/enterprise-contract"}>
+          <a href={docsBase + "identity/sso"}>
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path
                 fill="#9065e5"
@@ -168,7 +172,7 @@ function Homepage() {
               Connect each workspace to its own SAML or OIDC provider and provision users with SCIM.
             </p>
           </a>
-          <a href={docsBase + "guides/v06-delegation"}>
+          <a href={docsBase + "agents/delegation"}>
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path fill="#69e9ec" d="M9 1h2v4h5v2h2v3h2v4h-2v2h-2v2H4v-2H2v-2H0v-4h2V7h2V5h5z" />
               <path fill="#197f9a" d="M4 16h12v2H4zm0-8h12v6H4z" />
@@ -180,7 +184,7 @@ function Homepage() {
               descendants.
             </p>
           </a>
-          <a href={docsBase + "design/audit-contract"}>
+          <a href={docsBase + "operations/audit"}>
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path fill="#ed9644" d="M1 1h16v2h2v3h-3v11h-2v2H2v-2H0v-3h3V5H1z" />
               <path fill="#ffe291" d="M3 1h13v2h-2v12h-2v2H3v-2h2V3H3z" />

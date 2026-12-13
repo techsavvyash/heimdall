@@ -2,7 +2,7 @@
 title: TypeScript and Go API contract
 ---
 
-[[review/contracts/index|Contracts]] · **v0.6.0 design contract**. Use the [[guides/v06-migration|migration guide]] for the tested entry points and the [[evidence/v06-release|release rehearsal]] for version and installation checks. The examples below describe the design and omit imports and unrelated error handling.
+[[review/contracts/index|Contracts]] · **v0.6.0 design contract**. Use the [[guides/operations/upgrade|migration guide]] for the tested entry points and the [[evidence/v06-release|release rehearsal]] for version and installation checks. The examples below describe the design and omit imports and unrelated error handling.
 
 ## Baseline to preserve
 
@@ -22,7 +22,7 @@ Preserve optional feature gates, separately authorized operator imports, managed
 
 ## v0.6.0 additions
 
-Names are relative to the specified receiver. The TypeScript SDK uses [[review/contracts/effect|Effect for runtime composition]]. Expose lazy operations with typed domain failures and structured cancellation through a dedicated entry point. Keep the compatible Promise interface and translate failures at that boundary. A defect must never become a policy denial. Interruption after dispatch must preserve the journal and unknown-outcome semantics.
+Names are relative to the specified receiver. The TypeScript SDK uses [[guides/sdk/effect|Effect for runtime composition]]. Expose lazy operations with typed domain failures and structured cancellation through a dedicated entry point. Keep the compatible Promise interface and translate failures at that boundary. A defect must never become a policy denial. Interruption after dispatch must preserve the journal and unknown-outcome semantics.
 
 The Promise interface accepts an AbortSignal. Go takes context.Context first and returns an error alongside values. Domain failures must have the same observable category in both languages.
 

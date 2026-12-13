@@ -3,7 +3,7 @@ title: Phase 1 · Effect, schema safety and revocation
 date: 2026-12-12
 ---
 
-[[review/delivery/plan|Delivery plan]] · [[evidence/v06-contract-migration|Upgrade rehearsal]] · [[review/contracts/effect|Effect example]] · [Integration PR](https://github.com/techsavvyash/heimdall/pull/92)
+[[review/delivery/plan|Delivery plan]] · [[evidence/v06-contract-migration|Upgrade rehearsal]] · [[guides/sdk/effect|Effect example]] · [Integration PR](https://github.com/techsavvyash/heimdall/pull/92)
 
 The [tested source](https://github.com/techsavvyash/heimdall/commit/f23bd237d12b2c2b157497c14b5fca3a999cd754) joins [#75](https://github.com/techsavvyash/heimdall/issues/75), [#76](https://github.com/techsavvyash/heimdall/issues/76) and [#77](https://github.com/techsavvyash/heimdall/issues/77). This phase establishes the shared implementation and the live provider proof. The public session and execution paths still have to enforce the binding on every request in the identity and agent phases.
 
@@ -32,7 +32,7 @@ sequenceDiagram
 
 ## What changed for TypeScript consumers
 
-Consumers can use `@techsavvyash/heimdall-sdk/effect` for a scoped layer and typed operations. They can keep the existing Promise imports while migrating. Both use the same identity checks, permission resolution and durable audit. The [[review/contracts/effect|example]] compiles in a clean consumer.
+Consumers can use `@techsavvyash/heimdall-sdk/effect` for a scoped layer and typed operations. They can keep the existing Promise imports while migrating. Both use the same identity checks, permission resolution and durable audit. The [[guides/sdk/effect|example]] compiles in a clean consumer.
 
 Review reproduced a storage read that ignored its abort signal and kept a fiber waiting. A second reproduction showed that the original error object from an identity adapter could carry diagnostic text to the caller. After the fixes an interrupted scope closed before the held read was released. Both APIs returned a fresh error with the expected category and safe operation reference. A stalled session write returned an unknown outcome. A managed graph mutation retained its journal identifier after dispatch. Reconciliation did not dispatch a second write.
 

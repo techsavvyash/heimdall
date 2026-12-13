@@ -3,7 +3,7 @@ title: Phase 6 · Paired SDK release and verification
 date: 2026-12-13
 ---
 
-[[review/delivery/plan|Delivery plan]] · [[guides/v06-migration|Migration and recovery]] · [[guides/v06-changelog|Changes in v0.6.0]]
+[[review/delivery/plan|Delivery plan]] · [[guides/operations/upgrade|Migration and recovery]] · [[guides/operations/releases|Changes in v0.6.0]]
 
 **[Heimdall SDKs v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)** pairs the TypeScript tarball with the Go module. The [qualification run](https://github.com/techsavvyash/heimdall/actions/runs/49034126951) passed on [4221f8a](https://github.com/techsavvyash/heimdall/commit/4221f8aa502ac80dd53bfaaf80d75afdd6d2888a). [PR 92](https://github.com/techsavvyash/heimdall/pull/92) merged that revision and the subsequent documentation updates. The annotated tag `sdk/go/v0.6.0` points to the tested SDK revision.
 

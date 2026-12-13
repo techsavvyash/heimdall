@@ -1,0 +1,99 @@
+{
+  "guides/index": { "": "/documentation" },
+  "guides/v06-identity": {
+    "": "/identity/",
+    "prepare-one-product-and-environment": "/sdk/",
+    "typescript-promise-api": "/sdk/typescript",
+    "typescript-effect-api": "/sdk/effect",
+    "go-api": "/sdk/go",
+    "attach-the-browser-to-your-product": "/identity/browser",
+    "sign-in-from-native-apps-and-clis": "/identity/devices",
+    "choose-an-enrollment-policy": "/identity/enrollment",
+    "configure-strict-tenant-sso": "/identity/sso",
+    "finish-directory-cleanup-before-reactivation": "/identity/scim#reactivate-safely",
+    "authorize-every-request-and-manage-sessions": "/identity/sessions",
+    "confirm-the-local-cutoff-and-reconcile-issuer-cleanup": "/identity/sessions#verify-the-cutoff",
+    "supported-human-sign-in-methods": "/identity/#choose-a-client",
+    "run-the-local-browser-proof": "/demo#sign-in-and-publish"
+  },
+  "guides/v06-decisions": {
+    "": "/access/permissions",
+    "set-a-ceiling-for-each-verified-client": "/access/clients",
+    "require-granted-scope-evidence-where-available": "/access/clients#require-a-granted-scope",
+    "size-the-managed-audit-budget": "/operations/audit#budget-for-batches"
+  },
+  "guides/v06-roles": {
+    "": "/access/roles",
+    "declare-the-bounds-and-eligible-administrators": "/access/roles#allow-changes-within-limits",
+    "initialize-a-workspace-and-apply-a-change": "/access/roles#apply-a-role-change"
+  },
+  "guides/v06-resources": {
+    "": "/resources/",
+    "prepare-the-product-backend": "/resources/#configure-managed-resources",
+    "declare-the-graph-and-choose-a-policy": "/resources/policies",
+    "author-a-typed-policy": "/resources/policies#typescript",
+    "check-the-current-expense": "/resources/checks",
+    "typescript-promise": "/resources/checks#typescript",
+    "typescript-effect": "/resources/checks#effect",
+    "go": "/resources/checks#go",
+    "discover-readable-or-actionable-records": "/resources/discovery",
+    "manage-relationships-and-recover-safely": "/resources/grants"
+  },
+  "guides/v06-agents": {
+    "": "/agents/",
+    "prepare-the-deployment": "/agents/setup",
+    "typescript-configuration": "/agents/setup#typescript",
+    "go-configuration": "/agents/setup#go",
+    "prove-the-workload-from-the-host": "/agents/setup#prove-the-workload-from-the-host",
+    "register-identity-and-attach-a-credential": "/agents/credentials",
+    "issue-and-bind-one-execution": "/agents/execution",
+    "typescript-promise-api": "/agents/execution#typescript",
+    "go-api": "/agents/execution#go",
+    "rotate-or-cut-off-access": "/agents/credentials#rotate-or-revoke-a-credential",
+    "optional-spiffe-host-proof": "/agents/setup#optional-spiffe-host-proof"
+  },
+  "guides/v06-delegation": {
+    "": "/agents/delegation",
+    "wire-the-product-backend": "/agents/delegation#configure-task-permissions",
+    "typescript-promise-api": "/agents/delegation#typescript",
+    "typescript-effect-api": "/agents/delegation#effect",
+    "go-api": "/agents/delegation#go"
+  },
+  "guides/v06-outbound": {
+    "": "/agents/outbound",
+    "typescript-promise-api": "/agents/outbound#typescript",
+    "typescript-effect-api": "/agents/outbound#effect",
+    "go-api": "/agents/outbound#go"
+  },
+  "guides/v06-testing": {
+    "": "/sdk/testing",
+    "test-the-same-service-used-in-production": "/sdk/testing#test-a-protected-write"
+  },
+  "guides/v06-deployment": {
+    "": "/demo",
+    "run-the-documents-demo": "/demo",
+    "helm-in-a-disposable-kind-cluster": "/demo#helm-with-kind",
+    "sign-in-read-and-publish": "/demo#sign-in-and-publish",
+    "restart-stop-and-troubleshoot": "/demo#stop-or-restart",
+    "kubernetes-with-helm": "/operations/helm",
+    "upgrades-and-recovery": "/operations/helm#upgrades-and-recovery"
+  },
+  "guides/v06-migration": { "": "/operations/upgrade" },
+  "guides/v06-changelog": {
+    "": "/operations/releases",
+    "scope-limits-and-qualification": "/operations/releases#supported-versions-and-limits"
+  },
+  "reference-quickstart": {
+    "": "/access/tenancy",
+    "prepare-the-product": "/sdk/",
+    "initialize-managed-storage": "/operations/#prepare-the-application-database",
+    "run-from-a-clean-checkout": "/demo",
+    "verify-package-integration": "/sdk/testing",
+    "rehearse-the-operator-handoff": "/operations/",
+    "use-an-existing-workspace-catalog": "/access/workspaces"
+  },
+  "review/contracts/effect": { "": "/sdk/effect" },
+  "design/two-product-walkthrough": { "": "/access/tenancy" },
+  "design/enterprise-contract": { "": "/identity/sso" },
+  "design/audit-contract": { "": "/operations/audit" }
+}

@@ -14,7 +14,7 @@ Configure absolute and idle limits for each browser, native or CLI registration 
 
 Set `identity.clients[].limits` in TypeScript or `SignInClient.Limits` in Go. Browser defaults are eight hours absolute and thirty minutes idle. The device profiles require explicit limits. Configure `identity.workspace` or `IdentityOptions.Workspace` to read current workspace rules, and set the permitted authentication age and idle ranges in milliseconds.
 
-The SDK supplies the verified client and trusted product, environment and workspace scope. The resolver returns a versioned rule, explicit absence or an error. Return a new revision when retiring a prior override. Keep policy changes and authorization for settings edits in your product's workflow. [[guides/v06-identity#authorize-every-request-and-manage-sessions|Identity integration guide]]
+The SDK supplies the verified client and trusted product, environment and workspace scope. The resolver returns a versioned rule, explicit absence or an error. Return a new revision when retiring a prior override. Keep policy changes and authorization for settings edits in your product's workflow. [[guides/identity/sessions|Identity integration guide]]
 
 | Control | Who decides | What expires |
 | --- | --- | --- |
@@ -146,7 +146,7 @@ sequenceDiagram
 
 A refresh can be in flight when revocation commits. The worker records any received successor in encrypted storage against that exact reservation before completing the rotation. The cutoff prevents a late result from reopening the family. A successful response for an old token cannot prove the successor was retired. A retry uses the original operation's scope and revision so it preserves logins created after the cutoff. Client maintenance requires separate authorization and durable audit.
 
-See [[guides/v06-identity|the integration guide]] for the three cleanup outcomes and examples in all SDK entry points.
+See [[guides/identity/sessions|the session guide]] for the three cleanup outcomes and examples in all SDK entry points.
 
 ## Member directory
 

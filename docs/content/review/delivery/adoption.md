@@ -8,10 +8,10 @@ aliases:
 
 ## One workspace, minimal wiring
 
-Start with [[guides/v06-deployment|the Documents example]] to run the same product with either SDK. A product with one workspace can keep that ID in backend configuration. No picker or discovery call is necessary.
+Start with [[guides/demo|the Documents example]] to run the same product with either SDK. A product with one workspace can keep that ID in backend configuration. No picker or discovery call is necessary.
 
 1. An operator registers the client, provisions its audience and OpenFGA store, and creates the workspace. Keep bootstrap credentials out of the web server.
-2. The application configures [[guides/v06-identity|bound sign-in and session storage]] for its client. It holds the session handle in an HTTP-only cookie, checks the request origin for form writes and rejects attempts to change the fixed workspace.
+2. The application configures [[guides/identity/index|bound sign-in and session storage]] for its client. It holds the session handle in an HTTP-only cookie, checks the request origin for form writes and rejects attempts to change the fixed workspace.
 3. A handler authenticates the handle against the registered client and requires the action. Only then does it query the product database with the same workspace ID.
 
 ```typescript
@@ -56,7 +56,7 @@ flowchart LR
 
 ## Docker Compose and Helm
 
-See [[guides/v06-deployment|Deploy Heimdall and run Documents]] for commands, secrets, upgrades and restoration. Both deployments run ZITADEL, Login and OpenFGA. The SDK runs inside the product. Adding a workspace requires no new Helm release.
+See [[guides/demo|Deploy Heimdall and run Documents]] for commands, secrets, upgrades and restoration. Both deployments run ZITADEL, Login and OpenFGA. The SDK runs inside the product. Adding a workspace requires no new Helm release.
 
 | Choice | Suitable for | Operator responsibilities |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ into the same application service used by the production handler. Shared
 behavioral cases cover authentication, role visibility, permission checks,
 snapshots, time boundaries and dependency failures.
 
-See [[guides/v06-testing|Test a protected application service in memory]] for
+See [[guides/sdk/testing|Test a protected application service in memory]] for
 both package entry points, runnable test patterns and the supported policy
 profile. Use the real integration profiles for issuer validation, provider
 revocation, graph behavior and durable storage.

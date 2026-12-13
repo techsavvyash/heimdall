@@ -1,5 +1,5 @@
 ---
-title: Test a protected application service in memory
+title: Testing
 ---
 
 Use the TypeScript `@techsavvyash/heimdall-sdk/testing` entry point or the Go
@@ -8,19 +8,21 @@ Each fixture owns its labels, identity provenance, memberships and dependency
 failures. Setup and decisions run in memory without ZITADEL, OpenFGA or
 PostgreSQL.
 
-## Test the same service used in production
+## Test a protected write
 
 Give the service a narrow authorization interface such as `require` or
 `Require`. At production startup inject the real workspace handle. In each test
 inject a fresh fixture workspace. The service continues to use the same
 workspace ID to scope the product repository.
 
-The examples use the product's manifest JSON declaring the `reader` and
-`publisher` roles. Readers have `document.read`. Publishers have
-`document.publish`. The two identities authenticate through a direct human
-web client.
+Save the [Documents manifest](sdk/index#define-the-permissions) as `manifest.json` alongside the test. Both examples sign in a reader and a publisher through the same web client. The reader can open a document. Only the publisher should reach the write.
+
+### TypeScript
+
+Install the [TypeScript SDK](sdk/typescript) and Vitest (`npm install --save-dev vitest`). Save this example as `publish.test.ts` in your project root and run `npx vitest run publish.test.ts`.
 
 ```typescript
+import { readFileSync } from "node:fs";
 import type { Principal, Tenant } from "@techsavvyash/heimdall-sdk";
 import { createTestHeimdall } from "@techsavvyash/heimdall-sdk/testing";
 import { expect, test, vi } from "vitest";
@@ -41,6 +43,7 @@ function documents(
 test("publishes only after authorization succeeds", async () => {
   const now = 1_800_000_000_000;
   const expiresAt = now + 60_000;
+  const manifestJSON = readFileSync("manifest.json", "utf8");
   const fake = createTestHeimdall(manifestJSON, {
     issuer: "https://identity.example.test",
     environment: "test",
@@ -82,10 +85,17 @@ test("publishes only after authorization succeeds", async () => {
 });
 ```
 
+### Go
+
+Install the [Go SDK](sdk/go). Save this example as `publish_test.go` in a package named `documents` and run `go test .` from that directory.
+
 ```go
+package documents_test
+
 import (
     "context"
     "errors"
+    "os"
     "testing"
     "time"
 
@@ -111,6 +121,10 @@ func (d documents) Publish(ctx context.Context, actor *heimdall.Principal, id st
 }
 
 func TestPublish(t *testing.T) {
+    manifestJSON, err := os.ReadFile("manifest.json")
+    if err != nil {
+        t.Fatal(err)
+    }
     now := time.UnixMilli(1_800_000_000_000)
     expiry := now.Add(time.Minute).UnixMilli()
     fake, err := heimdalltest.New(manifestJSON, heimdalltest.Options{
@@ -212,3 +226,5 @@ Production token verification and authorization require principals verified by
 their own runtime. Use real integration tests for token and issuer validation,
 SSO, revocation, OpenFGA behavior, durable audit, SIEM and the unsupported
 policy paths.
+
+[Try the same checks with real services](demo)

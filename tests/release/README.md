@@ -1,6 +1,6 @@
 # Paired release rehearsal
 
-[Issue 91](https://github.com/techsavvyash/heimdall/issues/91) tracks one release of both SDKs. See the [inventory](../acceptance/README.md), [migration guide](../../docs/content/guides/v06-migration.md) and [changelog](../../docs/content/guides/v06-changelog.md).
+[Issue 91](https://github.com/techsavvyash/heimdall/issues/91) tracks one release of both SDKs. See the [inventory](../acceptance/README.md), [migration guide](../../docs/content/guides/operations/upgrade.md) and [changelog](../../docs/content/guides/operations/releases.md).
 
 ## Run a rehearsal locally
 

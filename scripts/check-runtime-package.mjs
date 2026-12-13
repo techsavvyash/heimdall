@@ -222,7 +222,7 @@ void make;
 void Effect.provide(program, Heimdall.layer(config, manifest, options));
 `,
   );
-  const guide = readFileSync(join(root, "docs/content/review/contracts/effect.md"), "utf8");
+  const guide = readFileSync(join(root, "docs/content/guides/sdk/effect.md"), "utf8");
   const examples = Array.from(guide.matchAll(/^```ts\n([\s\S]+?)^```$/gm));
   assert.equal(
     examples.length,

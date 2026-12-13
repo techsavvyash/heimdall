@@ -3,7 +3,7 @@ title: Phase 4 · Policy, resources and outbound authorization
 date: 2026-12-13
 ---
 
-[[review/delivery/plan|Delivery plan]] · [[guides/v06-decisions|Check permissions]] · [[guides/v06-roles|Manage roles]] · [[guides/v06-resources|Grant resources]] · [[guides/v06-outbound|Guard external calls]]
+[[review/delivery/plan|Delivery plan]] · [[guides/access/permissions|Check permissions]] · [[guides/access/roles|Manage roles]] · [[guides/resources/index|Grant resources]] · [[guides/agents/outbound|Guard external calls]]
 
 ## A menu stays open while membership changes
 
@@ -68,7 +68,7 @@ A separate [audit history test](https://github.com/techsavvyash/heimdall/blob/ae
 
 A snapshot initially opened a separate transaction per receipt. A 40-action request could exceed the request deadline under load. The managed PostgreSQL adapters now commit one group of child requests and one group of completions. They verify the individual receipts. The original deadline remains in force.
 
-The initial disposable database also had too little headroom for the largest supported snapshot and for the full history across four pairings. The test now budgets for both, then reduces available capacity in a controlled case. Both SDKs verified rollback, exact retry, a 256-action group and refusal above the limit. See [[guides/v06-decisions#Size the managed audit budget|capacity sizing]].
+The initial disposable database also had too little headroom for the largest supported snapshot and for the full history across four pairings. The test now budgets for both, then reduces available capacity in a controlled case. Both SDKs verified rollback, exact retry, a 256-action group and refusal above the limit. See [[guides/operations/audit#budget-for-batches|capacity sizing]].
 
 An earlier browser and service-fault run caught a compatibility regression. A competing membership change returned `unavailable` during recovery on the older unbound API. That API once again reports `forbidden`. The bound v0.6 profile reports `unavailable` while the workspace state is unsettled. Both refuse the competing change and preserve the original operation for recovery.
 
