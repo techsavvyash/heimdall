@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { HeimdallError } from "../internal/errors.js";
-import { providerId, zitadel } from "./zitadel.js";
+import { providerId, readZitadel, zitadel } from "./zitadel.js";
 import { setupJournal } from "./journal.js";
 
 type Options = {
@@ -32,7 +32,8 @@ export async function provisionProject(pool: Pool, options: Options, signal: Abo
   const projectId = existingProjectId ?? step.dispatchId;
   if (step.state === "confirmed" && step.resourceId !== projectId)
     throw new HeimdallError("conflict");
-  if (step.state === "claimed" && !existingProjectId) {
+  const creating = step.state === "claimed" && !existingProjectId;
+  if (creating) {
     try {
       const created = await call<{ projectId: string }>(service + "CreateProject", {
         projectId,
@@ -45,7 +46,9 @@ export async function provisionProject(pool: Pool, options: Options, signal: Abo
     }
   }
   const observed = (
-    await call<{ project: Record<string, unknown> }>(service + "GetProject", { projectId })
+    await readZitadel(creating, signal, () =>
+      call<{ project: Record<string, unknown> }>(service + "GetProject", { projectId }),
+    )
   )?.project;
   if (!observed) {
     if (step.state !== "confirmed" && !existingProjectId)

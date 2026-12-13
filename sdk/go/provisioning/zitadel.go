@@ -6,12 +6,34 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 )
+
+// Poll only a just-created ID that has not reached the ZITADEL read model.
+// A missing existing ID, a failed read, or a mismatch must retain its meaning.
+func readZitadel(ctx context.Context, created bool, read func() (bool, error)) (bool, error) {
+	found, err := read()
+	if !created {
+		return found, err
+	}
+	for _, ms := range []time.Duration{50, 100, 200, 400, 800} {
+		if err != nil || found {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return false, contract.CheckCancellation(ctx)
+		case <-time.After(ms * time.Millisecond):
+		}
+		found, err = read()
+	}
+	return found, err
+}
 
 func newDispatchID() (string, error) {
 	var random [16]byte

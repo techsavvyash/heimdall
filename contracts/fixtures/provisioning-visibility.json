@@ -1,0 +1,44 @@
+[
+  {
+    "name": "visible immediately",
+    "created": true,
+    "reads": ["found"],
+    "expected": "found",
+    "attempts": 1
+  },
+  {
+    "name": "projected after two misses",
+    "created": true,
+    "reads": ["missing", "missing", "found"],
+    "expected": "found",
+    "attempts": 3
+  },
+  {
+    "name": "still absent after the final poll",
+    "created": true,
+    "reads": ["missing", "missing", "missing", "missing", "missing", "missing", "found"],
+    "expected": "missing",
+    "attempts": 6
+  },
+  {
+    "name": "existing or unresolved ID",
+    "created": false,
+    "reads": ["missing", "found"],
+    "expected": "missing",
+    "attempts": 1
+  },
+  {
+    "name": "provider failure after a miss",
+    "created": true,
+    "reads": ["missing", "unavailable", "found"],
+    "expected": "unavailable",
+    "attempts": 2
+  },
+  {
+    "name": "cancel before the next poll",
+    "created": true,
+    "reads": ["cancelled", "found"],
+    "expected": "cancelled",
+    "attempts": 1
+  }
+]

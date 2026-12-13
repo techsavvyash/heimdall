@@ -55,7 +55,8 @@ func provisionProject(ctx context.Context, db *sql.DB, o projectOptions) (string
 		return "", contract.ErrConflict
 	}
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if step.State == "claimed" && o.existingProjectID == "" {
+	creating := step.State == "claimed" && o.existingProjectID == ""
+	if creating {
 		var result struct{ ProjectID string }
 		found, err := zitadelCall(ctx, client, o.issuer, o.token, projectService+"CreateProject", map[string]string{"projectId": projectID, "organizationId": o.organizationID, "name": o.name}, &result)
 		if err != nil || !found || result.ProjectID != projectID {
@@ -68,7 +69,9 @@ func provisionProject(ctx context.Context, db *sql.DB, o projectOptions) (string
 			ProjectRoleAssertion, AuthorizationRequired, ProjectAccessRequired bool
 		}
 	}
-	found, err := zitadelCall(ctx, client, o.issuer, o.token, projectService+"GetProject", map[string]string{"projectId": projectID}, &result)
+	found, err := readZitadel(ctx, creating, func() (bool, error) {
+		return zitadelCall(ctx, client, o.issuer, o.token, projectService+"GetProject", map[string]string{"projectId": projectID}, &result)
+	})
 	if err != nil {
 		return "", err
 	}
