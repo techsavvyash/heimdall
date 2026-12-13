@@ -1,8 +1,8 @@
 ---
-title: Guard outbound operations
+title: Guard outbound operations in the v0.6 prerelease
 ---
 
-This example posts a specific report revision to a connected channel. Heimdall authorizes the attempt and records the decision. Your product holds the integration credential, sends the request and records what the provider did.
+Use this guide with the v0.6 development branch. The example posts a specific report revision to a connected channel. Heimdall authorizes the attempt and records the decision. Your product holds the integration credential, sends the request and records what the provider did.
 
 ## Prepare the backend
 

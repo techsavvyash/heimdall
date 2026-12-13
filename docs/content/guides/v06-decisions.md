@@ -1,8 +1,8 @@
 ---
-title: Check workspace permissions
+title: Check workspace permissions in the v0.6 prerelease
 ---
 
-Start with
+This guide applies to the v0.6 development branch. Start with
 [[guides/v06-identity|bound identity]] and the permission names declared in your
 product manifest. Use `permissions` to build a menu, `checkPermissions` to
 explain a set of actions, and `require` at the point where your backend

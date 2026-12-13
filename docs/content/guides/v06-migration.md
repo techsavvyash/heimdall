@@ -4,7 +4,7 @@ title: Migrate from Heimdall v0.5.0 to v0.6.0
 
 Upgrade the product's TypeScript and Go backends as one release. Both run inside the product process and share the approved ZITADEL project, OpenFGA model and PostgreSQL state for that product and environment. Separate products or environments have their own audiences, stores and session key rings.
 
-The [v0.6.0 release](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) includes the paired SDKs and operator tools. Plan and approve your production cutover separately. See the [[evidence/v06-release|verification report]], [[guides/v06-changelog|paired changelog]] and [[review/contracts/sdk|SDK compatibility contract]].
+This guide describes the v0.6.0 candidate and the checks for adoption. Publication and production cutover require separate approval. The [[evidence/v06-release|qualification report]] lists the candidate hashes, installation checks and restoration results. See the [[guides/v06-changelog|paired changelog]] and the [[review/contracts/sdk|SDK compatibility contract]].
 
 ## Plan for immediate revocation
 
@@ -23,38 +23,27 @@ After a local revocation commits, the first subsequent protected request or refr
 
 | Component | Target or supported baseline |
 | --- | --- |
-| TypeScript | ESM package `@techsavvyash/heimdall-sdk@0.6.0`, Node 24 or newer. The Promise API and the `/effect` entry point use the same enforcement. The SDK pins Effect 4.1.4. |
+| TypeScript | ESM package `@techsavvyash/heimdall-sdk@0.6.0`, Node 24 or newer. The Promise API and the `/effect` entry point use the same enforcement. The candidate pins Effect 4.1.4. |
 | Go | Module `github.com/techsavvyash/heimdall/sdk/go` at tag `sdk/go/v0.6.0`, Go 1.24 or newer. |
 | Repository tooling | Node 24, pnpm 12.10.1 and Go 1.24 or newer. The recorded local deployment checks used Node 24.13.1 and Go 1.26.11. |
 | Services | PostgreSQL 17.11, OpenFGA 1.22.0, ZITADEL and Login UI 4.19.4. Use the image digests in `deploy/verification/versions.json` and the deployment files. |
 | Deployment | Docker Compose v2 or the Helm chart `heimdall` 0.6.0 on Kubernetes 1.27 or newer. The checks used Compose 2.38.2 and a cluster with Kind 0.31.0, Helm 3.22.1 and Kubernetes 1.35.8. |
 
-### TypeScript
+Before publication, install the candidate tarball in a clean TypeScript project after verifying its SHA-256. Run the separate installation through the read-only private npm mirror for the same archive and its locked dependency set. Verify the Go module in a clean consumer against the exact candidate revision. The repository's `tests/release` tooling prepares and checks the artifacts and plan. Capture both SDK artifact digests, the CLI digest, commit, schema, model and service pins together.
 
-Download the checksummed tarball and install it from your application's directory. Keep the tarball available to other builds that use the resulting local file dependency.
-
-```sh
-curl -fL -o techsavvyash-heimdall-sdk-0.6.0.tgz https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz &&
-echo 'bbb92e0144f3278b2240531b10ad98f4dc338dddefeddc1a8dfcec810eb33937  techsavvyash-heimdall-sdk-0.6.0.tgz' | shasum -a 256 -c - &&
-npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
-```
-
-### Go
-
-Install the SDK in your application module. Install the operator commands separately on the host that performs migrations and key management.
+Use the versioned public installs once the paired release has been approved and published.
 
 ```sh
+pnpm add --save-exact @techsavvyash/heimdall-sdk@0.6.0
 go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
 go install github.com/techsavvyash/heimdall/sdk/go/cmd/heimdall-migrate@v0.6.0
 go install github.com/techsavvyash/heimdall/sdk/go/cmd/heimdall-keys@v0.6.0
 ```
 
-### Check the installed versions
-
-Run each command on the host where you installed it. Each prints `0.6.0` without opening the database or starting provisioning.
+Check the three candidate commands after installing their artifacts. Each prints `0.6.0` without opening the database or starting provisioning.
 
 ```sh
-./node_modules/.bin/heimdall-setup --version
+pnpm exec heimdall-setup --version
 heimdall-migrate --version
 heimdall-keys --version
 ```

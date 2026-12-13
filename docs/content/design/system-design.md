@@ -261,7 +261,7 @@ Restore and model migration are coordinated operations across independent system
 | Dry run | Required result | Contract |
 | --- | --- | --- |
 | Maya joins Acme Ledger, then logs into Support | Login succeeds; no Support membership is implied | [[two-product-walkthrough]], [[tenancy]] |
-| Maya substitutes a Globex invoice ID on Acme route | No cross-tenant read or write | [[flows/authorization]], [scenarios](design/scenarios) |
+| Maya substitutes a Globex invoice ID on Acme route | No cross-tenant read or write | [[flows/authorization]], [[scenarios]] |
 | Concurrent create retries | One stable workspace and owner intent; changed payload conflicts | [[design/built-in-adapters]] |
 | Owner write succeeds but response is lost | Pending/blocked; no blind retry or false activation | [[design/built-in-adapters]] |
 | Workspace discovery encounters stale candidates or service outage | Fresh checks filter candidates; outage is explicit | [[shared-sdk-contract]] |
@@ -274,4 +274,4 @@ Restore and model migration are coordinated operations across independent system
 
 Implementation order is contracts/fixtures, core and persistence, managed workflows and enterprise integrations, then live two-product verification. [[implementation-roadmap]] maps the work to tickets; [[project-structure]] maps it to directories. Every behavioral change updates its owning contract and shared fixture. A service limitation that prevents the selected behavior is a release blocker or an explicit design change.
 
-[decisions](design/decisions) records locked decisions. [[release-contract]], [[audit-contract]], [[enterprise-contract]] and [[design/built-in-adapters]] own their detailed requirements. Earlier examples with looser retry or optional-audit wording are superseded by these contracts. Historical [[explorations/built-in-adapters|alternatives]] remain separate. The site describes the build target; passing live-service and cross-language tests is what establishes that it has been built.
+[[decisions]] records locked decisions. [[release-contract]], [[audit-contract]], [[enterprise-contract]] and [[design/built-in-adapters]] own their detailed requirements. Earlier examples with looser retry or optional-audit wording are superseded by these contracts. Historical [[explorations/built-in-adapters|alternatives]] remain separate. The site describes the build target; passing live-service and cross-language tests is what establishes that it has been built.

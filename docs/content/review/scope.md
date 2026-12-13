@@ -2,7 +2,7 @@
 title: Scope and design decisions
 ---
 
-[[review/index|Design review]] · **v0.6.0** · One coordinated release. The existing [[design/decisions|decision record]] and baseline enterprise, recovery and audit guarantees still apply.
+[[review/index|Design review]] · **v0.6.0 target** · One coordinated release. The existing [[design/decisions|decision record]] and baseline enterprise, recovery and audit guarantees still apply.
 
 ## Accepted scope
 

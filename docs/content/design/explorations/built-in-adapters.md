@@ -235,4 +235,4 @@ Both language adapters need identical schema semantics and version compatibility
 
 Implement a disposable example only after selecting that experiment. Measure integration code, configuration steps and operational obligations for the same Ledger and Support scenarios using each approach. Test callback replay, concurrent refresh, worker crashes, lost OpenFGA responses, membership-index drift, schema upgrades across TS and Go, and cancellation during cleanup.
 
-A decision to adopt this exploration should explicitly update [decisions](design/decisions), [[shared-sdk-contract]], [[project-structure]] and [[task-list]] with the selected scope and migration obligations.
+A decision to adopt this exploration should explicitly update [[decisions]], [[shared-sdk-contract]], [[project-structure]] and [[task-list]] with the selected scope and migration obligations.

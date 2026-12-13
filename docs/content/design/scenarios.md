@@ -51,4 +51,4 @@ sequenceDiagram
 
 ## Checks to add when implementing
 
-Run model assertions for every role and membership intersection, then integration cases for token audiences, resource scoping, retry after lost write responses, concurrency, and model rollout. Resource sharing, service accounts, and company-wide directories require additional cases once their contracts are chosen. See [decisions](design/decisions).
+Run model assertions for every role and membership intersection, then integration cases for token audiences, resource scoping, retry after lost write responses, concurrency, and model rollout. Resource sharing, service accounts, and company-wide directories require additional cases once their contracts are chosen. See [[decisions]].

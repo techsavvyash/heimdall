@@ -105,4 +105,4 @@ Record store IDs, model IDs and manifest versions from diagnostics and verify ea
 
 The required envelope, custom event registration, durable receipt, unresolved-attempt handling, retention and delivery are specified in [[audit-contract]]. Callbacks are optional notifications after persistence, never the durability boundary.
 
-Service identities and delegated background jobs need a separate principal policy. The first model covers human users. See [decisions](design/decisions) for pending service-account semantics.
+Service identities and delegated background jobs need a separate principal policy. The first model covers human users. See [[decisions]] for pending service-account semantics.

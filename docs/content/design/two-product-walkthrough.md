@@ -405,4 +405,4 @@ The required SDK audit adapter durably records and exports product, tenant, acto
 | SIEM | Correlated event schema and delivery policy | Identity event, access decision and business outcome can be traced without cross-tenant disclosure |
 | Enterprise SSO | Organization mapping and enforcement contract | Acme SAML and Globex OIDC work independently, tenant switching respects login policy |
 
-The resulting developer integration consists of a manifest, generated configuration and credentials, auth routes, tenant and membership workflows, and protected operations. Follow [decisions](design/decisions) for defaults awaiting agreement and [scenarios](design/scenarios) for the broader dry-run set.
+The resulting developer integration consists of a manifest, generated configuration and credentials, auth routes, tenant and membership workflows, and protected operations. Follow [[decisions]] for defaults awaiting agreement and [[scenarios]] for the broader dry-run set.

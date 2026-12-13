@@ -1,8 +1,8 @@
 ---
-title: Manage resource relationships and policies
+title: Manage resource relationships and policies in the v0.6 prerelease
 ---
 
-Use managed relationships and typed policies to check access to individual resources. Your product supplies resource identities and current business facts.
+This guide applies to the unreleased v0.6 branch. Use it to rehearse a backend integration with managed resources and typed policies.
 
 ## Prepare the product backend
 

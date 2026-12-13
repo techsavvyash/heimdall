@@ -1,6 +1,10 @@
 ---
-title: Integrate agents
+title: Integrate agents in the v0.6 prerelease
 ---
+
+This guide describes the v0.6 development branch. Use it to prepare and rehearse
+the backend integration. Release publication and production cutover qualification
+are pending.
 
 An agent has a stable Heimdall subject and starts with zero business grants.
 A credential slot identifies one ZITADEL machine account that can be revoked

@@ -4,7 +4,7 @@ title: Review gates and delivery phases
 
 [[review/index|Design review]] · [Implementation tracker](https://github.com/techsavvyash/heimdall/issues/70)
 
-**[Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) passed all 948 required checks.** See the [[evidence/v06-release|release report]] for the exact SDK archives, migration, rollback and public installation results. [Issue 91](https://github.com/techsavvyash/heimdall/issues/91) tracks distribution across all channels.
+**The v0.6.0 candidate passed all 948 required checks.** See the [[evidence/v06-release|release rehearsal]] for the exact SDK archives, migration and rollback results. [Issue 91](https://github.com/techsavvyash/heimdall/issues/91) stays open for approval, publication and public installation checks.
 
 Implementation began on December 12, 2026 after the [[evidence/v06-setup|validation and engineering setup]]. Each phase below links to its own evidence for the single paired release.
 
