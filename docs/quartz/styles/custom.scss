@@ -86,10 +86,20 @@ body {
 
   @media not all and ($mobile) {
     .sidebar, .page-header { padding-top: 0; margin-top: 3rem; }
-    .sidebar { height: calc(100vh - 3rem); top: 3rem; }
+    .sidebar.left { height: calc(100vh - 3rem); top: 3rem; }
+  }
+
+  @media all and ($desktop) {
+    .sidebar.right { height: calc(100vh - 3rem); top: 3rem; }
   }
 
   @media all and ($mobile) {
+    // Below the article, give the graph the full screen width before the backlink list.
+    .sidebar.right {
+      flex-direction: column;
+      & > * { flex: auto; }
+    }
+
     .page-title a { font-size: 1.05rem; gap: 0.35rem; }
     .page-title a::before { width: 1.55rem; height: 1.55rem; }
   }
@@ -128,51 +138,6 @@ body {
 #quartz-body {
   .explorer-ul {
     mask-image: none;
-    font-size: 0.94rem;
-
-    .nav-file-title, .folder-button {
-      display: block;
-      padding: 0.35rem 0.6rem;
-      border-radius: 5px;
-      line-height: 1.45;
-    }
-
-    .folder-container {
-      gap: 0.35rem;
-      margin-block: 0.12rem;
-
-      & > div { flex: 1; }
-    }
-
-    .folder-icon {
-      order: 1;
-      padding: 0.5rem;
-      cursor: pointer;
-    }
-
-    .folder-outer > ul {
-      margin-left: 1rem;
-      padding-left: 0.5rem;
-    }
-
-    .nav-file-title:hover, .folder-button:hover {
-      background: var(--panel);
-      color: var(--dark);
-    }
-
-    @mixin current-guide {
-      color: var(--tertiary);
-      background: var(--highlight);
-      box-shadow: inset 3px 0 var(--tertiary);
-    }
-
-    .nav-file-title.active { @include current-guide; }
-
-    @each $section in sdk, identity, access, resources, agents, operations {
-      body[data-slug="#{$section}/index"] & .folder-container[data-folderpath="#{$section}/index"] .folder-button {
-        @include current-guide;
-      }
-    }
   }
 
   .toc-content a {
@@ -243,9 +208,6 @@ body {
   }
 
   @media all and ($mobile) {
-    .explorer-ul .nav-file-title, .explorer-ul .folder-button {
-      padding-block: 0.68rem;
-    }
     article td, article th { padding: 0.6rem; }
     .docs-home .markdown-rendered > ul:first-of-type a { padding-inline: 0.65rem; }
   }
