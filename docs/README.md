@@ -16,7 +16,9 @@ Open http://localhost:8080/documentation. Start `pnpm run homepage:dev` in a sec
 
 ## Verify a release
 
-With Quartz running, use `pnpm exec playwright install --only-shell chromium` once, then run `node scripts/check-docs-navigation.mjs` from the repository root. This opens fresh desktop and mobile sessions to verify that the sidebar keeps the article title and direct section links in view. Pass the deployed site URL as the first argument to repeat the check after promotion.
+With Quartz running, use `pnpm exec playwright install --only-shell chromium` once, then run `node scripts/check-docs-navigation.mjs` from the repository root. This opens fresh desktop and mobile sessions to verify the article title, section links and favicon on top-level and nested pages. Pass the deployed site URL as the first argument to repeat the check after promotion.
+
+The homepage and repository README use `packages/homepage/src/helm.svg`. Quartz serves the same SVG from `docs/quartz/static/helm.svg`. Its favicon and social preview plugins also need a PNG copy at `docs/quartz/static/icon.png`.
 
 Run `node scripts/check-homepage-install.mjs` against the Vite homepage. Pass the Vite URL if it uses a port other than 5173. The check verifies the npm and tarball links and compares the displayed and copied commands for both SDKs on desktop and mobile. Repeat it with the public URL after promotion.
 
