@@ -36,17 +36,18 @@ type membershipImportFixture struct {
 }
 
 type runtimeHarness struct {
-	checks           atomic.Int64
-	writes           atomic.Int64
-	owners           atomic.Int64
-	providerFault    atomic.Value
-	config, manifest []byte
-	options          heimdall.Options
-	token            string
-	issue            func(string) string
-	importFixture    membershipImportFixture
-	mu               sync.Mutex
-	events           []map[string]any
+	directoryProfiles atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+	checks            atomic.Int64
+	writes            atomic.Int64
+	owners            atomic.Int64
+	providerFault     atomic.Value
+	config, manifest  []byte
+	options           heimdall.Options
+	token             string
+	issue             func(string) string
+	importFixture     membershipImportFixture
+	mu                sync.Mutex
+	events            []map[string]any
 }
 
 func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeHarness {
@@ -61,6 +62,12 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	}
 	if json.Unmarshal(raw, &base) != nil {
 		t.Fatal("fixtures")
+	}
+	if failure == "snapshots" {
+		f := snapshotFixture(t)
+		base.Manifest["permissions"] = f.Permissions
+		base.Manifest["roles"].(map[string]any)["owner"] = f.Permissions
+		base.Manifest["roles"].(map[string]any)["approver"] = f.Allowed
 	}
 	if failure == "resource" {
 		raw, err := os.ReadFile("../../contracts/fixtures/resource-model-v1.json")
@@ -119,6 +126,9 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 	pinnedKey := os.Getenv("HEIMDALL_TEST_PINNED_OPENFGA_KEY")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if serve := h.directoryProfiles.Load(); serve != nil && (*serve)(w, r) {
+			return
+		}
 		if pinned.URL != "" && strings.HasPrefix(r.URL.Path, "/stores/") {
 			fault := h.providerFault.Load()
 			if strings.HasSuffix(r.URL.Path, "/read") && fault == "before_dispatch" {
@@ -188,6 +198,10 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 			}
 			w.WriteHeader(response.StatusCode)
 			_, _ = io.Copy(w, response.Body)
+			return
+		}
+		if failure == "snapshots" && (r.URL.Path == "/stores/store-1/batch-check" || r.URL.Path == "/stores/store-1/check") {
+			snapshotResponse(h, issuer, w, r)
 			return
 		}
 		var body any
@@ -322,7 +336,7 @@ func setupRuntime(t *testing.T, failure string, environment ...string) *runtimeH
 			_ = r.ParseForm()
 			claims := jwt.MapClaims{}
 			if _, _, err := jwt.NewParser().ParseUnverified(r.Form.Get("token"), claims); err == nil {
-				if sub, _ := claims.GetSubject(); sub != "" && (sub == h.importFixture.Target || sub == h.importFixture.Operator) {
+				if sub, _ := claims.GetSubject(); sub != "" && (failure == "membership-directory" || sub == h.importFixture.Target || sub == h.importFixture.Operator) {
 					subject = sub
 				}
 			}
@@ -528,6 +542,13 @@ func TestRuntimeResourceCheck(t *testing.T) {
 	options := heimdall.ResourceDiscoveryOptions{
 		Source: resourceTestSource{}, QueryKey: "open", ScanBudget: 1,
 		ActiveKeyID: "cursor", Keys: map[string][]byte{"cursor": bytes.Repeat([]byte{5}, 32)},
+	}
+	unsupported := options
+	unsupported.Conditions = func(context.Context, heimdall.ResourceDiscoveryRecord, *heimdall.Principal) (heimdall.ResourceConditions, error) {
+		return heimdall.ResourceConditions{}, nil
+	}
+	if _, err := client.Tenant("acme").NewResourceDiscovery("invoice", "approve", unsupported); !errors.Is(err, heimdall.ErrInvalidArgument) {
+		t.Fatalf("legacy resource discovery accepted managed conditions: %v", err)
 	}
 	discover, err := client.Tenant("acme").NewResourceDiscovery("invoice", "approve", options)
 	if err != nil {

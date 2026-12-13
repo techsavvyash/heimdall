@@ -1,6 +1,7 @@
 import { compileTenantModel } from "./tenant-model.js";
 import { validateEndpoint, validateOpenFGAEndpoint, validClientId } from "./endpoints.js";
 import { HeimdallError } from "./errors.js";
+import { maxCustomPermissions } from "./rolepolicy/compile.js";
 
 type Obj = Record<string, unknown>;
 const invalid = (): never => {
@@ -118,7 +119,7 @@ export function validateManifestShape(value: unknown): void {
       "ownerRole",
       "delegation",
     ],
-    ["resources", "multipleOwners"],
+    ["resources", "multipleOwners", "workspaceRoleControls", "rolePolicy"],
   );
   if (
     m.schemaVersion !== 1 ||
@@ -146,6 +147,42 @@ export function validateManifestShape(value: unknown): void {
     list(value, 0, 128, (v) => {
       string(v, 64, role);
     });
+  if (Object.hasOwn(m, "workspaceRoleControls")) {
+    const controls = fields(
+      m.workspaceRoleControls,
+      ["editPredefined"],
+      ["customRoles", "protectedPermissions"],
+    );
+    if (typeof controls.editPredefined !== "boolean") invalid();
+    if (Object.hasOwn(controls, "protectedPermissions"))
+      list(controls.protectedPermissions, 0, 256, checkPermission);
+    if (Object.hasOwn(controls, "customRoles")) {
+      const custom = fields(
+        controls.customRoles,
+        ["enabled"],
+        ["allowedPermissions", "assignmentRoles"],
+      );
+      if (typeof custom.enabled !== "boolean") invalid();
+      if (Object.hasOwn(custom, "allowedPermissions"))
+        list(custom.allowedPermissions, 0, maxCustomPermissions, checkPermission);
+      if (Object.hasOwn(custom, "assignmentRoles"))
+        list(custom.assignmentRoles, 0, 128, (r) => {
+          string(r, 64, role);
+        });
+    }
+  }
+  if (Object.hasOwn(m, "rolePolicy")) {
+    for (const [, raw] of entries(m.rolePolicy, 0, 128, role)) {
+      const policies = Object.entries(object(raw));
+      if (policies.length > 256) invalid();
+      for (const [name, raw] of policies) {
+        checkPermission(name);
+        if (raw === "required" || raw === "forbidden") continue;
+        const rule = fields(raw, ["adjustable", "default"]);
+        if (rule.adjustable !== true || typeof rule.default !== "boolean") invalid();
+      }
+    }
+  }
   if (Object.hasOwn(m, "resources")) {
     for (const [name, value] of entries(m.resources, 1, 16, role)) {
       string(name, 48, role);
@@ -178,26 +215,31 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
-// No file reads or network access: installed SDKs do not depend on checkout paths.
+// Installed SDKs do not depend on checkout paths.
+function parseJSON(value: string): unknown {
+  if (typeof value !== "string" || !value.isWellFormed() || Buffer.byteLength(value) > 1048576)
+    return invalid();
+  try {
+    return JSON.parse(value);
+  } catch {
+    return invalid();
+  }
+}
+
+export function parseManifest(manifestJSON: string) {
+  const manifest = parseJSON(manifestJSON);
+  validateManifestShape(manifest);
+  return manifest as Parameters<typeof compileTenantModel>[0];
+}
+
 export function parseDeployment(configJSON: string, manifestJSON: string) {
   try {
-    if (
-      typeof configJSON !== "string" ||
-      typeof manifestJSON !== "string" ||
-      !configJSON.isWellFormed() ||
-      !manifestJSON.isWellFormed() ||
-      Buffer.byteLength(configJSON) > 1048576 ||
-      Buffer.byteLength(manifestJSON) > 1048576
-    )
-      invalid();
-    const config: unknown = JSON.parse(configJSON);
-    const manifest: unknown = JSON.parse(manifestJSON);
+    const config = parseJSON(configJSON);
     validateDeploymentShape(config);
-    validateManifestShape(manifest);
     const c = config as DeploymentConfig;
-    const m = manifest as Parameters<typeof compileTenantModel>[0];
-    const artifact = compileTenantModel(m, c);
-    return freeze({ config: c, manifest: m, artifact });
+    const manifest = parseManifest(manifestJSON);
+    const artifact = compileTenantModel(manifest, c);
+    return freeze({ config: c, manifest, artifact });
   } catch {
     throw new HeimdallError("invalid_argument");
   }

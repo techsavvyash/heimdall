@@ -74,8 +74,23 @@ func (s *IdentityRecords) CompleteDirectoryCleanup(ctx context.Context, issuer, 
 		return err
 	}
 	_, err = identityTransaction(ctx, s.db, identityLock(s.product, s.environment, binding), true, func(ctx context.Context, tx *sql.Tx) (bool, error) {
-		result, err := tx.ExecContext(ctx, `UPDATE heimdall_directory.deactivations SET completed=true
-WHERE product_id=$1 AND environment=$2 AND issuer=$3 AND organization_id=$4 AND identity_hash=$5 AND subject=$6 AND revision=$7`,
+		// A standalone directory worker has no graph journal. When installed,
+		// the journal must be readable under the same lock as enrollment.
+		var managed bool
+		if err := tx.QueryRowContext(ctx, "SELECT pg_catalog.to_regnamespace('heimdall_managed') IS NOT NULL").Scan(&managed); err != nil {
+			return false, err
+		}
+		guard := ""
+		if managed {
+			guard = ` AND (d.completed OR NOT EXISTS (
+ SELECT 1 FROM heimdall_managed.operations o
+ WHERE o.product_id=$1 AND o.environment=$2 AND o.target_hash=$5
+ AND o.kind IN ('add_member','assign_roles','remove_member')
+ AND o.state NOT IN ('completed','cancelled')
+))`
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE heimdall_directory.deactivations d SET completed=true
+WHERE product_id=$1 AND environment=$2 AND issuer=$3 AND organization_id=$4 AND identity_hash=$5 AND subject=$6 AND revision=$7`+guard,
 			s.product, s.environment, issuer, org, binding, subject, revision)
 		if err != nil {
 			return false, err

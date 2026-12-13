@@ -8,7 +8,7 @@ aliases:
 
 ## Product-owned screens by default
 
-**Decision** Every product controls its first-party sign-in, sign-up, recovery and enrollment screens. No mandatory Heimdall component library or provider-hosted page. The proposed SDK exposes the next permitted step as data. The product controls layout, copy, accessibility and navigation. The provider verifies factors. Heimdall enforces policy, binds the transaction and verifies the resulting identity.
+Every product controls its first-party sign-in, signup, recovery and enrollment screens. The candidate SDK exposes the next permitted step as data. ZITADEL verifies factors. Heimdall enforces policy, binds the transaction and verifies the resulting identity. The [[guides/v06-identity#attach-the-browser-to-your-product|identity integration guide]] shows how to mount these routes.
 
 ### One step at a time
 
@@ -16,16 +16,15 @@ aliases:
 | --- | --- |
 | Sign-in options | Offer only configured and supported methods allowed for this workspace |
 | Identifier, password or verification code form | Bind the challenge to the current flow and forward evidence through a supported provider API |
-| Passkey button | Initiate a bound challenge and verify its result through the provider. The device controls its own prompt |
-| Continue with Google or company SSO | Use a verified redirect and callback. The external provider controls its own credential and consent screens |
+| Company SSO | Use the SDK-managed ZITADEL intent and callback. The organization's SAML or OIDC provider controls its own credential and consent screens |
 | Registration and recovery | Enforce required verification, prevent account disclosure and keep workspace grants separate |
 | Success or retry | Complete only after identity, client and applicable SSO checks. Refuse expired, replayed or skipped steps |
 
-**Dry run** A product offers email and company sign-in. North requires corporate SSO. The SDK returns only the company redirect for North. A direct password submission cannot bypass it. After the provider callback the product renders its own welcome page. The first protected request still requires workspace access.
+**Dry run** A product offers email and company sign-in. North requires corporate SSO. For North, the SDK returns the configured company redirect and refuses direct password submission. After the provider callback the product renders its own welcome page. The first protected request still requires workspace access.
 
-The product backend uses the TS or Go SDK. The browser receives a short-lived opaque flow reference and safe rendering data. Bind each transition to the initiating browser, application, workspace intent and expected challenge. Keep provider session secrets and privileged login credentials server-side. Protect submissions against CSRF, replay and automated attempts. Exclude credentials and codes from logs and analytics. Do not silently fall back to another factor.
+The product backend uses the TS or Go SDK. The browser receives a short-lived opaque flow reference and safe rendering data. The SDK binds each transition to the initiating browser, application, workspace intent and expected challenge. Keep provider session secrets and privileged login credentials server-side. Protect submissions against CSRF, replay and automated attempts. Exclude credentials and codes from logs and analytics. Render a refusal when the configured factor is unavailable.
 
-[ZITADEL’s custom OIDC login model](https://zitadel.com/docs/guides/integrate/login-ui/oidc-standard) creates a provider session and attaches it to the authorization request. Prove per-product routing, login-client privilege isolation and the complete callback flow on the pinned version. Use the product backend for these routes. No shared Heimdall login service is proposed.
+The product backend uses ZITADEL’s Login API to attach a verified session to the authorization request. The local browser probe exercises the complete callback through product-owned routes. [ZITADEL custom OIDC login](https://zitadel.com/docs/guides/integrate/login-ui/oidc-standard)
 
 ## Four required enrollment policies
 
@@ -46,46 +45,28 @@ The product backend uses the TS or Go SDK. The browser receives a short-lived op
 - A small business chooses invitation-only enrollment. A colleague with the same email domain still needs an invitation.
 - An enterprise requires SAML and SCIM-only enrollment. An employee who signs in successfully before provisioning has no workspace access. After the directory mapping grants a role, the employee can enter with valid SSO evidence. Deactivation blocks access even if an old invitation is presented.
 
-### Proposed controls and acceptance cases
+### Controls and acceptance cases
 
 - Treat exclusive policies as exclusive. Reject configuration that combines invitation-only or SCIM-only admission with an automatic bypass. Require explicit alternatives for mixed policies. Resolve the target policy again before activation and on workspace switches.
 - Validate exact verified domains, reject ambiguous mappings and suspend automatic admission if verification lapses. A domain match is insufficient evidence of employment when the workspace requires directory provisioning.
 - Audit policy changes, enrollment decisions and resulting grants. Preserve grant sources, prevent implicit owner promotion and reconcile uncertain writes. Retry without duplicating membership or restoring a removed grant.
 - Run the same TS and Go fixtures for all four paths, changed policy during sign-up, strict SSO mismatch, cross-workspace attempts, replayed directory events and SIEM delivery. Provider setup and lifecycle follow [[design/enterprise-contract|the enterprise contract]].
 
-## Native apps
+## Native apps and CLIs
 
-The product can own the page opened in the [system browser authorization flow](https://www.rfc-editor.org/rfc/rfc8252.html). This preserves native PKCE and external sign-in boundaries.
+The candidate uses the system browser with separate registered public native and CLI clients. The device keeps a fresh S256 PKCE verifier and starts the product flow with its challenge. Heimdall performs the issuer authorization and token exchange through the backend. The device receives an opaque session handle and stores it in protected storage. The local proof uses separate loopback callback listeners. [[guides/v06-identity#sign-in-from-native-apps-and-clis|Native and CLI integration]]
 
-```mermaid
-sequenceDiagram
-  participant App as Native app
-  participant UI as Product sign-in page
-  participant ID as Identity provider
-  participant API as API with SDK
-  App->>UI: Open system browser with state and PKCE
-  UI->>ID: Complete required authentication
-  ID-->>App: Redirect with authorization code
-  App->>ID: Redeem with verifier
-  ID-->>App: Access token and permitted refresh material
-  App->>API: Send access token
-  API->>ID: Verify identity and client evidence
-  API->>API: Check workspace SSO and membership
-```
+## Enabled methods
 
-## Phone-only OTP is deferred
-
-For v0.6.0, use ZITADEL for every enabled sign-in method. Do not offer phone-only signup or rely on it for recovery. Never invent an email address to satisfy registration. Native apps still use the supported sign-in methods.
-
-The [[review/contracts/provider-trial|local trial]] showed that an existing account with email on file and an enrolled phone could authenticate using an SMS code. This observation does not commit the release to SMS support. If enabled, verify delivery, expiry, retry limits, replay rejection and strict SSO enforcement before offering it.
+The candidate supports password sign-in, verified email registration and recovery, and organization-scoped SAML or OIDC. SMS sign-in, phone-only enrollment and recovery, passkeys and generic social sign-in buttons are deferred. A historical [[review/contracts/provider-trial|local trial]] showed an email-backed account with an enrolled phone could authenticate by SMS. The current browser proof exercises refusal of disabled SMS and phone-only enrollment.
 
 ## Product-owned invitations
 
-**Decision for v0.6.0** The product owns invitation creation, storage, delivery, expiry, cancellation, acceptance and replay prevention. Heimdall blocks self-enrollment under invitation-only policy. The trusted product backend validates the invitation and invokes an authorized membership operation for the verified recipient. A browser-supplied invitation flag or role list is never sufficient.
+**Decision for v0.6.0** The product owns invitation creation, storage, delivery, expiry, cancellation, acceptance and replay prevention. Heimdall blocks self-enrollment under invitation-only policy. The trusted product backend validates and claims the invitation for the verified recipient. Heimdall checks the current authority of the sponsor returned by the product and invokes the managed membership operation.
 
 The SDK checks current grant authority, workspace policy, role bounds and identity binding, then records the membership decision. The product correlates its invitation record with the membership operation using a stable idempotency key. If the outcome is uncertain, reconcile that operation before claiming success or attempting a replacement.
 
-### Example · invite by phone
+### Example · invitation delivery by phone
 
 The following illustrates one product workflow. Products choose their own invitation format and states.
 
@@ -102,36 +83,8 @@ In a product-managed invitation flow, the product authorizes the inviter, record
 
 A recipient cannot self-assign proposed roles. Use an authorized grant workflow with narrowly scoped authority. Never distribute operator import credentials to devices. A product may instead require an owner to confirm the first sign-in. That avoids standing enrollment authority at the cost of an extra step. A recycled number must never silently attach an unrelated existing grant.
 
-## Native integration recipe
+## Session clocks
 
-**Operator** registers a public native client, exact redirect URIs, permitted scopes and API audience. Configure provider refresh rotation and idle and absolute limits. Thirty days is an example absolute device lifetime to test, never a guaranteed uninterrupted login.
+The client sets absolute and idle limits on new product sessions. Browser defaults are eight hours absolute and thirty minutes idle. Native and CLI registrations supply their own limits. Refresh is bounded by the original absolute deadline and the current provider session. It preserves authentication age and leaves activity clocks unchanged.
 
-**App** generates fresh state, nonce and a PKCE verifier. Send the S256 challenge through the system browser using a platform OIDC library. Verify the redirect, state and ID token as applicable. Redeem the code with the original verifier. Request offline access where permitted. Never embed a backend client secret.
-
-**Device** stores refresh material in OS-protected storage. Serialize concurrent refresh attempts per session and replace rotated credentials atomically. On an ambiguous refresh, lost replacement or provider refusal, require sign-in again unless the provider documents safe recovery. Never reuse an earlier refresh token blindly. Delete local credentials on logout and request server revocation.
-
-**Backend** receives the API access token. The mobile application never talks directly to OpenFGA. The same authorization code runs for a phone and a browser-backed API once identity is verified.
-
-```typescript
-const actor = await auth.tokens.verify(accessToken, { signal })
-await auth.tenant(workspaceId).require(actor, "document.read", { signal })
-```
-
-```go
-actor, err := auth.Tokens().Verify(ctx, accessToken)
-if err != nil { return err }
-return auth.Tenant(workspaceID).Require(ctx, actor, "document.read")
-```
-
-### Four independent clocks
-
-Products configure session limits per verified client and can expose bounded runtime settings for enterprise workspaces. See [[review/identity/sessions|session policies and the workspace reauthentication example]].
-
-| Clock | Proposed behavior |
-| --- | --- |
-| Browser cookie | Preserve eight hours absolute and thirty minutes idle by default |
-| Native refresh family | Explicit provider and device policy, bounded by original absolute deadline |
-| Identity freshness | Check authoritative revocation state on every protected operation and refresh, independently of token expiry |
-| Workspace access | Fresh scoped authorization on each operation, independent of refresh |
-
-**Dry run** On day ten the app refreshes successfully. An owner then removes membership. The next protected request is refused even though the device can still identify the user. A separate product-wide session revocation must also prevent the refresh family from restoring access.
+On each protected request, the backend authenticates the opaque credential and asks Heimdall to evaluate the workspace's current policy and membership. A longer session lifetime cannot waive a workspace reauthentication deadline or a committed revocation. [[review/identity/sessions|Session policies and revocation]]

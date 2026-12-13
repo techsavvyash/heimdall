@@ -1,3 +1,13 @@
+import type { ClientRegistry } from "./execution/client-policy.js";
+import type { ExecutionAudit } from "./execution-audit.js";
+import type { Person } from "./execution/proof.js";
+import { encodeIdentity } from "./identity-encoding.js";
+import { snapshotActions } from "./permission-actions.js";
+import {
+  auditedSnapshot,
+  type PermissionDecision,
+  type SnapshotSource,
+} from "./permission-snapshot.js";
 import { sdkVersion } from "./version.js";
 import {
   validateEnterpriseEvidence,
@@ -11,7 +21,13 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { IdentityVerifier } from "./identity-verifier.js";
-import { AuditedDecision, bounded, commitAuditEvent, known } from "./audited-decision.js";
+import {
+  AuditedDecision,
+  bounded,
+  commitAuditEvent,
+  known,
+  type AuditAppendBatch,
+} from "./audited-decision.js";
 import { domainPromise, domainSync, failureForAudit, providerPromise } from "./effect-runtime.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
 
@@ -21,6 +37,28 @@ export type TenantSSOPolicySource = (
   signal: AbortSignal,
 ) => Promise<TenantSSOPolicy | null>;
 type Principal = Awaited<ReturnType<IdentityVerifier["verify"]>>;
+type BoundResolver = (
+  handle: string,
+  clientId: string,
+  activity: boolean,
+  signal: AbortSignal,
+) => Promise<{
+  principal: Principal;
+  check: Parameters<IdentityVerifier["bindSession"]>[1];
+  enterprise?: EnterpriseEvidence;
+  authenticatedAt?: number;
+}>;
+type BusinessTarget = Readonly<{ permission: string; resourceType?: string; resourceId?: string }>;
+export type ExecutionIdentity = Readonly<{
+  executionId?: string;
+  actor: Person;
+  authority: Person;
+  initiator?: Person;
+  expiresAt: number;
+  audit: ExecutionAudit;
+  check: Parameters<IdentityVerifier["bindSession"]>[1];
+  allows: (target: BusinessTarget, signal: AbortSignal) => Promise<boolean>;
+}>;
 type MaintenanceRequest = {
   tenantId: string | null;
   action: string;
@@ -48,6 +86,10 @@ type ManagedExportScan = (
 // Internal composition. Identity metadata comes only from this captured verifier.
 export class AuditedAuthentication {
   private readonly verifier: IdentityVerifier;
+  private resolveBinding?: BoundResolver;
+  private clients?: ClientRegistry;
+  private readonly authTimes = new WeakMap<Principal, number>();
+  private readonly tasks = new WeakMap<Principal, ExecutionIdentity>();
   private readonly productId: string;
   private readonly environment: string;
   private readonly policyVersion: string;
@@ -62,6 +104,7 @@ export class AuditedAuthentication {
     private readonly now: () => number = Date.now,
     private readonly tenantSSO?: TenantSSOPolicySource,
     lifetime?: AbortSignal,
+    private readonly appendBatch?: AuditAppendBatch,
   ) {
     if (
       ![config.productId, config.environment].every((v) => /^[A-Za-z0-9_-]{1,64}$/.test(v)) ||
@@ -83,14 +126,160 @@ export class AuditedAuthentication {
     };
   }
   owns(value: unknown): boolean {
-    return this.verifier.owns(value);
+    return (
+      this.verifier.owns(value) && (!this.resolveBinding || this.verifier.isBound(value as object))
+    );
+  }
+  // Installed once while the runtime is private. All token entry points, including
+  // imports and maintenance, must use the same resolver after activation.
+  enableBoundSessions(resolve: BoundResolver) {
+    if (this.resolveBinding || typeof resolve !== "function")
+      throw new HeimdallError("invalid_argument");
+    this.resolveBinding = resolve;
+  }
+  verifyClient(raw: string, clientId: string, signal: AbortSignal) {
+    return this.verifier.verifyClient(raw, clientId, signal);
+  }
+  enableClients(clients: ClientRegistry) {
+    if (this.clients || !this.resolveBinding || !clients)
+      throw new HeimdallError("invalid_argument");
+    this.clients = clients;
+  }
+  auditActor(p: Principal) {
+    const execution = this.tasks.get(p)?.audit;
+    return {
+      kind: p.kind === "agent" ? "agent" : "user",
+      issuer: p.issuer,
+      subject: p.subject,
+      ...(execution ? { execution } : this.clients && p.clientId ? { clientId: p.clientId } : {}),
+    };
+  }
+  async verifyExecution(
+    resolve: (signal: AbortSignal) => Promise<ExecutionIdentity>,
+    signal: AbortSignal,
+  ) {
+    if (!this.clients || !this.resolveBinding) throw new HeimdallError("invalid_argument");
+    return Effect.runPromise(
+      this.verifyIdentity("", "execution", signal, false, this.clientId, false, async (s) => {
+        const task = await resolve(s);
+        const { actor, audit, authority, initiator } = task;
+        if (!this.clients!.accepts(audit.clientId, actor.kind, audit.mode))
+          throw new HeimdallError("unauthenticated");
+        const context = Object.freeze({
+          mode: audit.mode,
+          workspaceId: audit.workspaceId,
+          authority: Object.freeze({ ...authority }),
+          ...(initiator ? { initiator: Object.freeze({ ...initiator }) } : {}),
+        });
+        const principal = this.verifier.bindExecution(
+          actor,
+          actor.kind,
+          audit.clientId,
+          task.expiresAt,
+          task.check,
+          context,
+        );
+        this.tasks.set(principal, task);
+        return principal;
+      }),
+    );
+  }
+  async currentHuman(
+    actor: Principal,
+    workspaceId: string,
+    signal: AbortSignal,
+    authorized = false,
+  ) {
+    if (!this.owns(actor) || this.tasks.has(actor) || actor.kind !== "human" || !actor.clientId)
+      throw new HeimdallError("unauthenticated");
+    await this.verifier.checkCurrent(actor, signal, workspaceId, authorized);
+    if (!(await this.permitsTenant(actor, workspaceId, signal)))
+      throw new HeimdallError("forbidden");
+  }
+  private async resolveSession(
+    raw: string,
+    clientId: string,
+    activity: boolean,
+    signal: AbortSignal,
+  ) {
+    if (!this.resolveBinding) throw new HeimdallError("unauthenticated");
+    const { principal, check, enterprise, authenticatedAt } = await this.resolveBinding(
+      raw,
+      clientId,
+      activity,
+      signal,
+    );
+    if (
+      principal?.clientId !== clientId ||
+      (this.clients && !this.clients.accepts(clientId, "human"))
+    )
+      throw new HeimdallError("unauthenticated");
+    const copy = this.verifier.bindSession(principal, check);
+    if (enterprise) this.enterprise.set(copy, Object.freeze({ ...enterprise }));
+    if (authenticatedAt) this.authTimes.set(copy, authenticatedAt);
+    return copy;
   }
   sessionPrincipal<P extends Principal>(actor: P, evidence: EnterpriseEvidence): P {
     const copy = this.verifier.sessionPrincipal(actor);
     this.enterprise.set(copy, evidence);
+    const time = this.authTimes.get(actor);
+    if (time) this.authTimes.set(copy, time);
     return copy;
   }
 
+  // Called only inside a fresh, audited composite decision. The user cannot
+  // provide the client, the execution mode, or the verified authentication time.
+  verifiedActors(principal: Principal) {
+    if (!this.owns(principal) || principal.kind === "machine")
+      throw new HeimdallError("unauthenticated");
+    const task = this.tasks.get(principal);
+    const actor = { kind: principal.kind, issuer: principal.issuer, subject: principal.subject };
+    if (task) {
+      if (!task.executionId) throw new HeimdallError("unauthenticated");
+      return {
+        identity: {
+          actor: task.actor,
+          authority: task.authority,
+          mode: task.audit.mode,
+          executionId: task.executionId,
+          ...(task.initiator ? { initiator: task.initiator } : {}),
+        },
+      };
+    }
+    const authenticatedAt = this.authTimes.get(principal);
+    return {
+      identity: { actor, authority: actor, mode: "independent" as const },
+      ...(authenticatedAt ? { authenticatedAt } : {}),
+    };
+  }
+  allowsTarget(principal: Principal, target: Pick<BusinessTarget, "permission" | "resourceType">) {
+    if (!this.owns(principal)) throw new HeimdallError("unauthenticated");
+    const task = this.tasks.get(principal);
+    return (
+      !!target.permission &&
+      (!this.clients ||
+        (!!principal.clientId &&
+          !!this.clients.rule(
+            principal.clientId,
+            target.permission,
+            target.resourceType,
+            task ? undefined : principal.grantedScopes,
+          )))
+    );
+  }
+  // A guard prerequisite is an internal part of the one verified instruction.
+  // It is always checked against the executor's own rights and client limit.
+  async admitTarget(
+    principal: Principal,
+    target: BusinessTarget,
+    signal: AbortSignal,
+    guardPrerequisite = false,
+  ) {
+    if (!this.allowsTarget(principal, target)) return false;
+    const task = this.tasks.get(principal);
+    if (!task || (guardPrerequisite && task.audit.mode === "instructed")) return true;
+    return bounded((s) => task.allows(target, s), signal);
+  }
   async verifyEnterpriseProviderTest(
     actor: Principal,
     tenantId: string,
@@ -102,12 +291,12 @@ export class AuditedAuthentication {
       ...policy,
       productId: this.productId,
       environment: this.environment,
-      clientId: this.clientId,
+      clientId: actor.clientId ?? this.clientId,
       issuer: actor.issuer,
       subject: actor.subject,
       tenantId,
     };
-    await this.verifier.checkCurrent(actor, signal);
+    await this.verifier.checkCurrent(actor, signal, tenantId);
     checkCancellation(signal);
     validateEnterpriseEvidence(
       this.enterprise.get(actor) ?? null,
@@ -145,7 +334,7 @@ export class AuditedAuthentication {
           ...policy,
           productId: this.productId,
           environment: this.environment,
-          clientId: this.clientId,
+          clientId: actor.clientId ?? this.clientId,
           issuer: actor.issuer,
           subject: actor.subject,
           tenantId,
@@ -159,6 +348,68 @@ export class AuditedAuthentication {
       throw new HeimdallError("unavailable");
     }
   }
+  snapshotEffect(
+    principal: Principal,
+    workspaceId: string,
+    source: SnapshotSource,
+    requested: readonly string[] | undefined,
+    signal: AbortSignal,
+  ) {
+    return Effect.gen({ self: this }, function* () {
+      const actions = yield* domainSync(() => snapshotActions(source.permissions, requested));
+      let decisions: PermissionDecision[] | undefined;
+      const allowed = yield* this.checkPermissionEffect(
+        principal,
+        workspaceId,
+        requested === undefined ? "permissions.list" : "permissions.check",
+        source.modelId,
+        source.manifestVersion,
+        (operation, parent) =>
+          domainPromise(async () => {
+            const task = this.tasks.get(principal);
+            decisions = await auditedSnapshot(
+              {
+                source,
+                actions,
+                parent,
+                workspaceId,
+                productId: this.productId,
+                environment: this.environment,
+                policyVersion: this.policyVersion,
+                actor: this.auditActor(principal),
+                user: encodeIdentity(principal.issuer, principal.subject),
+                append: this.append,
+                ...(this.appendBatch ? { appendBatch: this.appendBatch } : {}),
+                now: this.now,
+                allowedByClient: (action) =>
+                  !this.clients ||
+                  !!this.clients.rule(
+                    principal.clientId!,
+                    action,
+                    undefined,
+                    principal.grantedScopes,
+                  ),
+                ...(task
+                  ? {
+                      task: (action: string, s: AbortSignal) =>
+                        task.allows({ permission: action }, s),
+                    }
+                  : {}),
+              },
+              operation,
+            );
+            return true;
+          }),
+        signal,
+        undefined,
+        undefined,
+        false,
+        "composite",
+      );
+      if (!allowed || !decisions) return yield* Effect.fail(new HeimdallError("forbidden"));
+      return decisions;
+    });
+  }
   checkPermission(
     principal: Principal,
     tenantId: string | null,
@@ -170,6 +421,7 @@ export class AuditedAuthentication {
     parentDecisionId?: string,
     resourceTarget?: { type: string; id: string },
     operatorImport = false,
+    business?: BusinessTarget | "composite",
   ) {
     return Effect.runPromise(
       this.checkPermissionEffect(
@@ -184,6 +436,7 @@ export class AuditedAuthentication {
         parentDecisionId,
         resourceTarget,
         operatorImport,
+        business,
       ),
     );
   }
@@ -199,9 +452,11 @@ export class AuditedAuthentication {
     parentDecisionId?: string,
     resourceTarget?: { type: string; id: string },
     operatorImport = false,
+    business?: BusinessTarget | "composite",
   ): Effect.Effect<boolean, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
       if (!this.owns(principal)) return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const task = this.tasks.get(principal);
       const at = this.now();
       const decision = new AuditedDecision(
         this.productId,
@@ -220,8 +475,8 @@ export class AuditedAuthentication {
           recordedAt: at,
           productId: this.productId,
           environment: this.environment,
-          tenantId,
-          actor: { kind: "user", issuer: principal.issuer, subject: principal.subject },
+          tenantId: tenantId ?? task?.audit.workspaceId ?? null,
+          actor: this.auditActor(principal),
           target:
             resourceTarget ??
             (tenantId === null
@@ -242,8 +497,39 @@ export class AuditedAuthentication {
         },
         (operation, decisionId) =>
           Effect.gen({ self: this }, function* () {
-            yield* domainPromise(() => this.verifier.checkCurrent(principal, operation));
+            if (task && (!business || !tenantId || task.audit.workspaceId !== tenantId))
+              return false;
             if (
+              task &&
+              business &&
+              business !== "composite" &&
+              !this.clients?.rule(task.audit.clientId, business.permission, business.resourceType)
+            )
+              return false;
+            if (this.clients && !task) {
+              const id = principal.clientId;
+              if (
+                !id ||
+                principal.kind !== "human" ||
+                !this.clients.accepts(id, "human", "independent")
+              )
+                return false;
+              if (
+                business !== "composite" &&
+                !(business
+                  ? this.clients.rule(
+                      id,
+                      business.permission,
+                      business.resourceType,
+                      principal.grantedScopes,
+                    )
+                  : this.clients.control(id, permission))
+              )
+                return false;
+            }
+            yield* domainPromise(() => this.verifier.checkCurrent(principal, operation, tenantId));
+            if (
+              !task &&
               !operatorImport &&
               tenantId !== null &&
               !(yield* domainPromise(() =>
@@ -251,11 +537,16 @@ export class AuditedAuthentication {
               ))
             )
               return false;
+            if (task && business && business !== "composite")
+              return yield* domainPromise(() =>
+                bounded((s) => task.allows(business, s), operation),
+              );
             return yield* evaluate(operation, decisionId);
           }),
         signal,
       );
-      if (allowed) yield* domainPromise(() => this.verifier.checkCurrent(principal, signal));
+      if (allowed)
+        yield* domainPromise(() => this.verifier.checkCurrent(principal, signal, tenantId, true));
       return allowed;
     });
   }
@@ -350,13 +641,16 @@ export class AuditedAuthentication {
         manifestVersion: r.manifestVersion,
         policyVersion: this.policyVersion,
       },
-      (signal) => policy(scope, signal),
+      (signal) =>
+        this.clients && !this.clients.control(principal.clientId ?? "", r.action)
+          ? Promise.resolve(false)
+          : policy(scope, signal),
       signal,
     );
     if (!allowed) throw new HeimdallError("forbidden");
     const checkCurrent = async () => {
       if (signal) checkCancellation(signal);
-      await this.verifier.checkCurrent(principal, signal);
+      await this.verifier.checkCurrent(principal, signal, scope.tenantId);
       if (signal) checkCancellation(signal);
     };
     await checkCurrent();
@@ -548,10 +842,24 @@ export class AuditedAuthentication {
     context: string,
     caller?: AbortSignal,
   ): Effect.Effect<Principal & { kind: "human" }, HeimdallError> {
-    return Effect.flatMap(this.verifyIdentity(raw, context, caller), (principal) =>
-      principal.kind === "human"
-        ? Effect.succeed(principal as Principal & { kind: "human" })
-        : Effect.fail(new HeimdallError("unauthenticated")),
+    return this.authenticateEffect(raw, this.clientId, false, caller, context);
+  }
+
+  authenticateEffect(
+    raw: string,
+    clientId: string,
+    activity: boolean,
+    caller?: AbortSignal,
+    context?: string,
+  ): Effect.Effect<Principal & { kind: "human" }, HeimdallError> {
+    if (context === undefined && !this.resolveBinding)
+      return Effect.fail(new HeimdallError("invalid_argument"));
+    return Effect.flatMap(
+      this.verifyIdentity(raw, context ?? "bearer", caller, false, clientId, activity),
+      (principal) =>
+        principal.kind === "human"
+          ? Effect.succeed(principal as Principal & { kind: "human" })
+          : Effect.fail(new HeimdallError("unauthenticated")),
     );
   }
 
@@ -560,12 +868,23 @@ export class AuditedAuthentication {
     context: string,
     caller?: AbortSignal,
     operator = false,
+    clientId = this.clientId,
+    activity = false,
+    execution?: (s: AbortSignal) => Promise<Principal>,
   ): Effect.Effect<Principal, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
       const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
       const verified = yield* Effect.exit(
         domainPromise(() =>
-          bounded((signal) => this.verifier.verify(raw, context, signal, operator), operation),
+          bounded(
+            (signal) =>
+              execution
+                ? execution(signal)
+                : this.resolveBinding
+                  ? this.resolveSession(raw, clientId, activity, signal)
+                  : this.verifier.verify(raw, context, signal, operator),
+            operation,
+          ),
         ).pipe(Effect.tap(() => domainSync(() => checkCancellation(operation)))),
       );
       const failure = Exit.isFailure(verified) ? failureForAudit(verified.cause) : undefined;
@@ -589,10 +908,8 @@ export class AuditedAuthentication {
         recordedAt,
         productId: this.productId,
         environment: this.environment,
-        tenantId: null,
-        actor: principal
-          ? { kind: "user", issuer: principal.issuer, subject: principal.subject }
-          : { kind: "unknown" },
+        tenantId: principal ? (this.tasks.get(principal)?.audit.workspaceId ?? null) : null,
+        actor: principal ? this.auditActor(principal) : { kind: "unknown" },
         target: { type: "product", id: this.productId },
         action: "authenticate",
         outcome,

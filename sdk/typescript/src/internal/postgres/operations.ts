@@ -15,11 +15,12 @@ import { validateAuditShape } from "../audit-shape.js";
 import { validateAuditEvent } from "../audit.js";
 import { PostgresAudit } from "./audit.js";
 import {
-  managedRetentionSQL,
+  managedWriteReadinessSQL,
   retentionArgs,
   managedChecksum,
   managedReadQuery,
 } from "./readiness.js";
+import type { DirectoryEnrollmentCall } from "./directory-enrollment-admission.js";
 import { query } from "./query.js";
 import { decodeWorkspace, type ManagedWorkspace } from "./workspaces.js";
 
@@ -176,7 +177,7 @@ export class OperationRecords {
           event,
           async (client) => {
             const rows = (
-              await client.query<{ ready: boolean }>(managedRetentionSQL, [
+              await client.query<{ ready: boolean }>(managedWriteReadinessSQL, [
                 ...retentionArgs,
                 managedChecksum,
               ])
@@ -853,8 +854,18 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
     expectedRevision: string,
     caller?: AbortSignal,
     importing = false,
+    directory?: DirectoryEnrollmentCall,
   ): Promise<ManagedOperation> {
-    return this.begin(intentJSON, key, allocation, false, expectedRevision, caller, importing);
+    return this.begin(
+      intentJSON,
+      key,
+      allocation,
+      false,
+      expectedRevision,
+      caller,
+      importing,
+      directory,
+    );
   }
   private async begin(
     intentJSON: string,
@@ -864,6 +875,7 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
     expectedRevision: string | undefined,
     caller?: AbortSignal,
     importing = false,
+    directory?: DirectoryEnrollmentCall,
   ): Promise<ManagedOperation> {
     const signal = caller
       ? AbortSignal.any([caller, AbortSignal.timeout(5000)])
@@ -921,6 +933,7 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
       return existing;
     }
     let result: ManagedOperation | null = null;
+    let directoryAdmitted = !directory;
     try {
       await this.audit.appendWith(
         event,
@@ -931,7 +944,11 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
               [b.productId, b.environment, a.workspaceId, i.name, a.recordedAt],
             );
           } else {
-            // Workspace-first CAS reserves the mutation slot without holding a network call.
+            if (directory) {
+              await directory.admit(tx, i, key);
+              directoryAdmitted = true;
+            }
+            // The workspace CAS reserves the mutation slot before graph I/O.
             const reserved = await tx.query(
               `UPDATE heimdall_managed.workspaces SET mutation_blocked=true,updated_at=$5
               WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND revision=$4::bigint
@@ -991,7 +1008,7 @@ SELECT NOT EXISTS (SELECT 1 FROM incompatible) AND
     } catch (e) {
       if (e instanceof HeimdallError && e.code === "outcome_unknown")
         throw new HeimdallError("outcome_unknown", a.operationId);
-      if (e instanceof HeimdallError && e.code === "conflict") {
+      if (directoryAdmitted && e instanceof HeimdallError && e.code === "conflict") {
         const won = await this.read(d.keyDigest, actorHash, true, signal);
         if (won && won.fingerprint === d.fingerprint) return won;
       }

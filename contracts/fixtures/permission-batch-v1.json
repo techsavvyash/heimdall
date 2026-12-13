@@ -1,0 +1,87 @@
+[
+  {
+    "name": "ordered",
+    "raw": "{\"result\":{\"one\":{\"allowed\":false},\"two\":{\"allowed\":true}}}",
+    "expected": [false, true]
+  },
+  {
+    "name": "reordered",
+    "raw": "{\"result\":{\"two\":{\"allowed\":true},\"one\":{\"allowed\":false}}}",
+    "expected": [false, true]
+  },
+  {
+    "name": "both refused",
+    "raw": "{\"result\":{\"one\":{\"allowed\":false},\"two\":{\"allowed\":false}}}",
+    "expected": [false, false]
+  },
+  {
+    "name": "missing",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true}}}",
+    "expected": null
+  },
+  {
+    "name": "unknown",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true},\"other\":{\"allowed\":true}}}",
+    "expected": null
+  },
+  {
+    "name": "extra",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true},\"two\":{\"allowed\":true},\"three\":{\"allowed\":false}}}",
+    "expected": null
+  },
+  {
+    "name": "duplicate",
+    "raw": "{\"result\":{\"one\":{\"allowed\":false},\"two\":{\"allowed\":false},\"one\":{\"allowed\":true}}}",
+    "expected": null
+  },
+  {
+    "name": "escaped duplicate",
+    "raw": "{\"result\":{\"one\":{\"allowed\":false},\"two\":{\"allowed\":false},\"\\u006fne\":{\"allowed\":true}}}",
+    "expected": null
+  },
+  {
+    "name": "duplicate allowed",
+    "raw": "{\"result\":{\"one\":{\"allowed\":false,\"allowed\":true},\"two\":{\"allowed\":false}}}",
+    "expected": null
+  },
+  {
+    "name": "duplicate result",
+    "raw": "{\"result\":{},\"result\":{\"one\":{\"allowed\":true},\"two\":{\"allowed\":true}}}",
+    "expected": null
+  },
+  {
+    "name": "error item",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true},\"two\":{\"error\":{\"message\":\"failed\"}}}}",
+    "expected": null
+  },
+  {
+    "name": "ambiguous error",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true,\"error\":null},\"two\":{\"allowed\":true}}}",
+    "expected": null
+  },
+  {
+    "name": "null",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true},\"two\":null}}",
+    "expected": null
+  },
+  {
+    "name": "type mismatch",
+    "raw": "{\"result\":{\"one\":{\"allowed\":\"false\"},\"two\":{\"allowed\":false}}}",
+    "expected": null
+  },
+  {
+    "name": "array",
+    "raw": "{\"result\":[{\"allowed\":true},{\"allowed\":false}]}",
+    "expected": null
+  },
+  {
+    "name": "extra root",
+    "raw": "{\"result\":{\"one\":{\"allowed\":false},\"two\":{\"allowed\":true}},\"error\":\"unknown\"}",
+    "expected": null
+  },
+  {
+    "name": "bad json",
+    "raw": "{\"result\":{\"one\":{\"allowed\":true}}} trailing",
+    "expected": null
+  }
+]

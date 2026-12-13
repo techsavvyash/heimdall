@@ -1,17 +1,37 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { encodeIdentity } from "../identity-encoding.js";
 import type { IdentityVerifier } from "../identity-verifier.js";
 import { parseIdentityContext } from "../identity-context.js";
 import { HeimdallError, checkCancellation } from "../errors.js";
-import { retentionSQL, retentionArgs, lockRetentionAdmission } from "./readiness.js";
+import {
+  boundRetentionSQL,
+  legacyRetentionSQL,
+  retentionArgs,
+  lockRetentionAdmission,
+} from "./readiness.js";
 import { query, transaction } from "./query.js";
+
+export function identityHash(issuer: string, subject: string) {
+  return createHash("sha256").update(encodeIdentity(issuer, subject), "ascii").digest();
+}
+
+export function identityLock(productId: string, environment: string, identity: Buffer) {
+  return createHash("sha256")
+    .update(`heimdall.identity.v1|${productId}|${environment}|${identity.toString("hex")}`, "ascii")
+    .digest()
+    .readBigInt64BE()
+    .toString();
+}
 
 // Identity denial and exact-session invalidation never decrypt session payloads.
 export class IdentityRecords {
   private retainedRuntime = false;
-  static forRetainedRuntime(pool: Pool, productId: string, environment: string) {
-    return this.retainedRecords(pool, productId, environment).identityGate(productId, environment);
+  private bound = false;
+  static forRetainedRuntime(pool: Pool, productId: string, environment: string, bound = false) {
+    const records = this.retainedRecords(pool, productId, environment);
+    records.bound = bound;
+    return records.identityGate(productId, environment);
   }
 
   static retainedRecords(pool: Pool, productId: string, environment: string) {
@@ -70,17 +90,10 @@ export class IdentityRecords {
     };
   }
   identity(issuer: string, subject: string) {
-    return createHash("sha256").update(encodeIdentity(issuer, subject), "ascii").digest();
+    return identityHash(issuer, subject);
   }
   lock(identity: Buffer) {
-    return createHash("sha256")
-      .update(
-        `heimdall.identity.v1|${this.productId}|${this.environment}|${identity.toString("hex")}`,
-        "ascii",
-      )
-      .digest()
-      .readBigInt64BE()
-      .toString();
+    return identityLock(this.productId, this.environment, identity);
   }
   async invalidateSessionVersion(
     key: string,
@@ -116,7 +129,7 @@ export class IdentityRecords {
     const rows = await query<{ denied: boolean; ready?: boolean }>(
       this.pool,
       this.retainedRuntime
-        ? `SELECT readiness.ready, EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$7 AND environment=$8 AND identity_hash=$9) AS denied FROM (${retentionSQL}) readiness`
+        ? `SELECT readiness.ready, EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$7 AND environment=$8 AND identity_hash=$9) AS denied FROM (${this.bound ? boundRetentionSQL : legacyRetentionSQL}) readiness`
         : "SELECT EXISTS(SELECT 1 FROM heimdall.identity_denials WHERE product_id=$1 AND environment=$2 AND identity_hash=$3) AS denied",
       [...(this.retainedRuntime ? retentionArgs : []), this.productId, this.environment, identity],
       false,
@@ -145,7 +158,7 @@ export class IdentityRecords {
       async (client) => {
         if (this.retainedRuntime) await lockRetentionAdmission(client);
         await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [this.lock(identity)]);
-        return this.invalidateLocked(client, identity, observedAt, reason);
+        return this.invalidateLocked(client, issuer, subject, identity, observedAt, reason);
       },
       signal,
     );
@@ -153,6 +166,8 @@ export class IdentityRecords {
 
   private async invalidateLocked(
     client: PoolClient,
+    issuer: string,
+    subject: string,
     identity: Buffer,
     observedAt: number,
     reason: "inactive" | "deleted",
@@ -161,11 +176,50 @@ export class IdentityRecords {
       "INSERT INTO heimdall.identity_denials(product_id,environment,identity_hash,observed_at,reason) VALUES($1,$2,$3,$4,$5) ON CONFLICT(product_id,environment,identity_hash) DO UPDATE SET observed_at=GREATEST(identity_denials.observed_at,EXCLUDED.observed_at),reason=CASE WHEN identity_denials.reason='deleted' OR EXCLUDED.reason='deleted' THEN 'deleted' ELSE 'inactive' END",
       [this.productId, this.environment, identity, observedAt, reason],
     );
+    if (this.retainedRuntime) await this.invalidateBoundSessions(client, issuer, subject);
     const removed = await client.query(
       "DELETE FROM heimdall.records WHERE product_id=$1 AND environment=$2 AND identity_hash=$3",
       [this.productId, this.environment, identity],
     );
     return removed.rowCount!;
+  }
+
+  private async invalidateBoundSessions(client: PoolClient, issuer: string, subject: string) {
+    // The retention admission lock keeps the reader protocol fixed through commit.
+    // Directory workers share this path with live authentication observations.
+    const { rows } = await client.query<{ databaseVersion: number }>(
+      'SELECT database_version AS "databaseVersion" FROM heimdall.schema_metadata WHERE singleton',
+    );
+    const version = rows[0]?.databaseVersion;
+    if (version === 4 || version === 5) return;
+    if (version !== 6) throw new HeimdallError("unavailable");
+    const source = "identity-lifecycle";
+    const { rows: cutoffs } = await client.query<{
+      result: { revision?: number; replayed?: boolean; code?: string };
+    }>("SELECT heimdall_bindings.apply($1::jsonb) AS result", [
+      JSON.stringify({
+        version: 1,
+        op: "revoke",
+        productId: this.productId,
+        environment: this.environment,
+        issuer,
+        clientId: source,
+        audience: source,
+        actor: source,
+        targetType: "human",
+        targetId: encodeIdentity(issuer, subject),
+        operationId: source + ":" + randomUUID(),
+      }),
+    ]);
+    const cutoff = cutoffs[0]?.result;
+    if (cutoff?.code === "audit_unavailable") throw new HeimdallError("audit_unavailable");
+    if (
+      typeof cutoff?.revision !== "number" ||
+      !Number.isSafeInteger(cutoff.revision) ||
+      cutoff.revision <= 0 ||
+      cutoff.replayed !== false
+    )
+      throw new HeimdallError("unavailable");
   }
 
   async recordDirectoryDeactivation(
@@ -218,7 +272,7 @@ export class IdentityRecords {
           ],
         );
         if (recorded.rowCount !== 1) throw new HeimdallError("conflict");
-        return this.invalidateLocked(client, identity, observedAt, reason);
+        return this.invalidateLocked(client, issuer, subject, identity, observedAt, reason);
       },
       signal,
     );

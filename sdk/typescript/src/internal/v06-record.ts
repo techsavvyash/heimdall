@@ -1,3 +1,4 @@
+import { readObjectJSON } from "./object-json.js";
 import { HeimdallError } from "./errors.js";
 import { decodeIdentity } from "./identity-encoding.js";
 
@@ -176,49 +177,6 @@ function reference(
   return ref;
 }
 
-// JSON.parse establishes grammar. Scan the original lexemes before accepting
-// a decoded number or member name, so rounding and duplicate keys fail closed.
-function readJSON(source: string): unknown {
-  if (Buffer.byteLength(source) > 256 * 1024 || !source.isWellFormed()) return invalid();
-  let value: unknown;
-  try {
-    value = JSON.parse(source);
-  } catch {
-    return invalid();
-  }
-  const keys: Set<string>[] = [];
-  let lastString = "";
-  const tokens = /"(?:[^"\\]|\\[\s\S])*"|[{}[\]:]|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/g;
-  for (const [lexeme] of source.matchAll(tokens)) {
-    switch (lexeme) {
-      case "{":
-        if (keys.length >= 32) return invalid();
-        keys.push(new Set());
-        break;
-      case "}":
-        keys.pop();
-        break;
-      case "[":
-        return invalid();
-      case ":": {
-        const names = keys.at(-1)!;
-        if (names.has(lastString)) return invalid();
-        names.add(lastString);
-        break;
-      }
-      default:
-        if (lexeme.startsWith('"')) {
-          lastString = JSON.parse(lexeme) as string;
-          if (!lastString.isWellFormed()) return invalid();
-        } else {
-          const number = Number(lexeme);
-          if (!Number.isSafeInteger(number) || String(number) !== lexeme) return invalid();
-        }
-    }
-  }
-  return value;
-}
-
 const header = ["formatVersion", "kind", "scope", "id", "revision"] as const;
 const principals = ["human", "agent"] as const;
 
@@ -263,7 +221,7 @@ function validateExecution(body: Fields, scope: Scope): void {
 // Selection comes from the trusted operation context, never from the record.
 // A decoded payload establishes no identity, grant or current storage state.
 export function parseV06Record(source: string, expected: RecordSelection): V06Record {
-  const body = object(readJSON(source));
+  const body = object(readObjectJSON(source));
   const { kind, formatVersion, id, revision } = body;
   if (
     formatVersion !== 1 ||

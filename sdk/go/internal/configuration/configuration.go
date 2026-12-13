@@ -122,7 +122,7 @@ func ValidateDeploymentShape(value any) error {
 	return nil
 }
 func ValidateManifestShape(value any) error {
-	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources", "multipleOwners"})
+	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources", "multipleOwners", "workspaceRoleControls", "rolePolicy"})
 	if !ok || m["schemaVersion"] != float64(1) || !text(m["productId"], 64, slug) || !version(m["version"]) || !text(m["ownerRole"], 64, role) {
 		return contract.ErrInvalidArgument
 	}
@@ -167,11 +167,72 @@ func ValidateManifestShape(value any) error {
 			return contract.ErrInvalidArgument
 		}
 	}
+	if !validRolePolicy(m, checkPermission) {
+		return contract.ErrInvalidArgument
+	}
 	if resources, exists := m["resources"]; exists && !validResourceDefinitions(resources) {
 		return contract.ErrInvalidArgument
 	}
 
 	return nil
+}
+
+func validRolePolicy(m map[string]any, checkPermission func(any) bool) bool {
+	if raw, exists := m["workspaceRoleControls"]; exists {
+		controls, ok := fields(raw, []string{"editPredefined"}, []string{"customRoles", "protectedPermissions"})
+		if !ok {
+			return false
+		}
+		if _, ok := controls["editPredefined"].(bool); !ok {
+			return false
+		}
+		if p, ok := controls["protectedPermissions"]; ok && !list(p, 0, 256, checkPermission) {
+			return false
+		}
+		if raw, exists := controls["customRoles"]; exists {
+			custom, ok := fields(raw, []string{"enabled"}, []string{"allowedPermissions", "assignmentRoles"})
+			if !ok {
+				return false
+			}
+			if _, ok := custom["enabled"].(bool); !ok {
+				return false
+			}
+			if p, ok := custom["allowedPermissions"]; ok && !list(p, 0, contract.MaxCustomPermissions, checkPermission) {
+				return false
+			}
+			if r, ok := custom["assignmentRoles"]; ok && !list(r, 0, 128, func(v any) bool { return text(v, 64, role) }) {
+				return false
+			}
+		}
+	}
+	if raw, exists := m["rolePolicy"]; exists {
+		policies, ok := entries(raw, 0, 128, role)
+		if !ok {
+			return false
+		}
+		for _, raw := range policies {
+			rules, ok := raw.(map[string]any)
+			if !ok || len(rules) > 256 {
+				return false
+			}
+			for name, value := range rules {
+				if !checkPermission(name) {
+					return false
+				}
+				if value == "required" || value == "forbidden" {
+					continue
+				}
+				rule, ok := fields(value, []string{"adjustable", "default"}, nil)
+				if !ok || rule["adjustable"] != true {
+					return false
+				}
+				if _, ok := rule["default"].(bool); !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func validResourceDefinitions(value any) bool {
@@ -262,26 +323,40 @@ func (d *Deployment) Artifact() contract.TenantModel {
 	_ = json.Unmarshal(raw, &result)
 	return result
 }
-func Parse(configJSON, manifestJSON []byte) (*Deployment, error) {
-	if len(configJSON) > 1048576 || len(manifestJSON) > 1048576 || !contract.ValidJSONUnicode(configJSON) || !contract.ValidJSONUnicode(manifestJSON) {
-		return nil, contract.ErrInvalidArgument
-	}
-	var c, m any
-	if json.Unmarshal(configJSON, &c) != nil || json.Unmarshal(manifestJSON, &m) != nil || ValidateDeploymentShape(c) != nil || ValidateManifestShape(m) != nil {
-		return nil, contract.ErrInvalidArgument
-	}
-	// Canonicalize numeric JSON values before decoding integer Go fields (1e0 is integer 1).
-	configJSON, _ = json.Marshal(c)
-	manifestJSON, _ = json.Marshal(m)
-	var config Config
+func ParseManifest(raw []byte) (contract.Manifest, error) {
 	var manifest contract.Manifest
-	if json.Unmarshal(configJSON, &config) != nil || json.Unmarshal(manifestJSON, &manifest) != nil {
-		return nil, contract.ErrInvalidArgument
+	if err := parseJSON(raw, ValidateManifestShape, &manifest); err != nil {
+		return contract.Manifest{}, err
+	}
+	return manifest, nil
+}
+
+func parseJSON(raw []byte, validate func(any) error, target any) error {
+	var decoded any
+	if len(raw) > 1048576 || !contract.ValidJSONUnicode(raw) || json.Unmarshal(raw, &decoded) != nil || validate(decoded) != nil {
+		return contract.ErrInvalidArgument
+	}
+	// Normalize numeric JSON values before decoding integer fields (1e0 is integer 1).
+	canonical, _ := json.Marshal(decoded)
+	if json.Unmarshal(canonical, target) != nil {
+		return contract.ErrInvalidArgument
+	}
+	return nil
+}
+
+func Parse(configJSON, manifestJSON []byte) (*Deployment, error) {
+	var config Config
+	if err := parseJSON(configJSON, ValidateDeploymentShape, &config); err != nil {
+		return nil, err
+	}
+	manifest, err := ParseManifest(manifestJSON)
+	if err != nil {
+		return nil, err
 	}
 	binding := contract.Binding{ProductID: config.ProductID, ManifestVersion: config.ManifestVersion, ClientKey: config.ClientKey, TransportProfile: config.TransportProfile}
-	artifact, e := contract.CompileTenantModel(manifest, binding)
-	if e != nil {
-		return nil, e
+	artifact, err := contract.CompileTenantModel(manifest, binding)
+	if err != nil {
+		return nil, err
 	}
 	return &Deployment{config, manifest, artifact}, nil
 }

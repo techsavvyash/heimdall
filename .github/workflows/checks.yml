@@ -58,6 +58,118 @@ jobs:
       - name: Exercise the Ledger and Support products in a browser
         run: pnpm run test:functional
 
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium for product sign-in and native callbacks
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Read mixed human and agent pages from the pinned authorization service
+        run: sh tests/integration/membership-directory-local.sh
+      - name: Check session policy and recovery under contested writes
+        run: pnpm run test:sessions
+      - name: Verify the pinned issuer and public SDK identity matrix
+        run: pnpm run test:identity
+      - name: Exercise custom screens and recovery on independent processes
+        run: pnpm run test:identity:browser
+
+  authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Verify generation upgrades, storage receipts and policy migrations
+        run: pnpm run test:authority:storage
+      - name: Verify machine credentials, delegation, instructions and durable decisions
+        run: pnpm run test:authority
+      - name: Run isolated consumers offline and compare helpers with both real SDKs
+        run: pnpm run test:helpers
+
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Verify managed policy, resources, recovery and outbound decisions
+        run: pnpm run test:policy
+      - name: Reconcile audit, SIEM and managed recovery across SDKs
+        run: node tests/identity/operations.mjs
+
+  developer-stack:
+    name: Developer stack (${{ matrix.stack }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [compose, helm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Kind
+        if: matrix.stack == 'helm'
+        run: go install sigs.k8s.io/kind@v0.31.0
+      - name: Install headless Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Check a clean developer deployment and repeat the upgrade
+        run: bash tests/adoption/stack.sh ${{ matrix.stack }}
+
+  customer-federation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the isolated issuer and customer directories
+        run: |
+          docker build --file tests/issuer/Dockerfile --tag heimdall-qualification:local .
+          docker build --file tests/identity/enterprise/Dockerfile --tag heimdall-federation:local .
+      - name: Verify enterprise SAML, OIDC and SCIM on loopback
+        run: docker run --rm --network none heimdall-federation:local
+
   service-faults:
     runs-on: ubuntu-latest
     timeout-minutes: 25

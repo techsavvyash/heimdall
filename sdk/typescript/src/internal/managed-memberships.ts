@@ -1,3 +1,9 @@
+import {
+  membershipList,
+  type MemberPage,
+  type MemberQuery,
+  type MembershipDirectory,
+} from "./membership-directory.js";
 import { encodeIdentity } from "./identity-encoding.js";
 import { randomUUID } from "node:crypto";
 import type { IdentityGate, Principal } from "../runtime.js";
@@ -13,6 +19,7 @@ import {
   type Intent,
   type OwnerChangeKind,
 } from "./operations.js";
+import { DirectoryEnrollmentCall } from "./postgres/directory-enrollment-admission.js";
 import type { ManagedOperation, OperationRecords } from "./postgres/operations.js";
 import type { WorkspaceRecords } from "./postgres/workspaces.js";
 
@@ -40,6 +47,16 @@ export type MembershipImportPolicy = (
   signal: AbortSignal,
 ) => Promise<boolean>;
 type Call = { signal: AbortSignal };
+
+// Only the internal sign-in path adds this further restriction to the existing
+// managed grant. Public invitation calls still require a product-owned claim.
+export class EnrollmentOperation {
+  constructor(
+    readonly signal: AbortSignal,
+    readonly validUntil: number,
+    readonly current: (signal: AbortSignal) => Promise<boolean>,
+  ) {}
+}
 export type MembershipStatus = Readonly<{
   operationId: string;
   workspaceId: string;
@@ -61,6 +78,7 @@ type RetireWorkspace = (
   call: Call,
 ) => Promise<WorkspaceRetirementStatus>;
 export type Memberships = Readonly<{
+  list(actor: Principal, query: MemberQuery): Promise<MemberPage>;
   /** Import exact direct roles using a verified operator bearer and deployment policy. */
   importMember(
     operatorBearer: string,
@@ -111,7 +129,7 @@ export function managedMemberships(
     environment: string;
     issuer: string;
     manifestVersion: number;
-    openfga: { modelId: string };
+    openfga: { storeId: string; modelId: string };
   },
   ownerRole: string,
   policyVersion: string,
@@ -123,6 +141,18 @@ export function managedMemberships(
   authorizeImport?: MembershipImportPolicy,
   ownership?: { authorizeImport: MembershipImportPolicy | undefined },
   authorizeRetirement?: WorkspaceRetirementPolicy,
+  directory?: {
+    policy: MembershipDirectory;
+    allows(id: string, signal: AbortSignal): Promise<boolean>;
+  },
+  activation?: {
+    boundIdentity: boolean;
+    requireRoleBinding?: (
+      workspace: string,
+      revision: string,
+      signal: AbortSignal,
+    ) => Promise<void>;
+  },
 ): { memberships: Memberships; retire: RetireWorkspace } {
   async function mutate(
     kind:
@@ -181,6 +211,7 @@ export function managedMemberships(
       throw new HeimdallError("forbidden");
     const sponsor = inviter && { ...inviter };
     if (sponsor) encodeIdentity(sponsor.issuer, sponsor.subject);
+    const eligibility = sponsor && call instanceof EnrollmentOperation ? call : null;
     const key = input.idempotencyKey;
     intentDigests(intent, key, importing);
     let existing: ManagedOperation | null = null;
@@ -225,15 +256,18 @@ export function managedMemberships(
         )
           return false;
         if (!authorizeOnly) existing = await records.findIntent(intent, key, operation, importing);
-        if (existing && existing.state !== "pending") return true;
+        if (existing && existing.state !== "pending")
+          return eligibility ? eligibility.current(operation) : true;
         const workspace = await workspaces.get(workspaceId, operation);
-        if (
-          !workspace ||
-          (workspace.lifecycle !== "active" &&
-            !(retiring && workspace.lifecycle === "suspended")) ||
-          workspace.mutationBlocked !== !!existing
-        )
+        if (!workspace) return false;
+        if (workspace.mutationBlocked !== !!existing) {
+          if (activation?.boundIdentity) throw new HeimdallError("unavailable");
           return false;
+        }
+        if (workspace.lifecycle !== "active" && !(retiring && workspace.lifecycle === "suspended"))
+          return false;
+        if (activation?.requireRoleBinding)
+          await activation.requireRoleBinding(workspaceId, workspace.revision, operation);
         if (sponsor && (await gate.check(sponsor, operation)) !== false) return false;
         revision = workspace.revision;
         if (retiring) {
@@ -265,7 +299,7 @@ export function managedMemberships(
                   !importing,
                   expected,
                 );
-        return true;
+        return eligibility ? eligibility.current(operation) : true;
       },
       signal,
       undefined,
@@ -274,6 +308,7 @@ export function managedMemberships(
     );
     if (!allowed) throw new HeimdallError("forbidden");
     if (authorizeOnly) return;
+    if (eligibility && Date.now() >= eligibility.validUntil) throw new HeimdallError("forbidden");
     const requestId = randomUUID();
     function metadata(floor = 0) {
       const now = Math.max(Date.now(), floor);
@@ -300,6 +335,7 @@ export function managedMemberships(
         revision,
         signal,
         importing,
+        call instanceof DirectoryEnrollmentCall ? call : undefined,
       );
       if (op.operationId !== operationId) return status(op);
     }
@@ -336,6 +372,16 @@ export function managedMemberships(
   }
   const execute = async (...args: Parameters<typeof mutate>) => (await mutate(...args))!;
   const memberships: Memberships = Object.freeze({
+    list: membershipList(
+      workspaceId,
+      config,
+      policyVersion,
+      ownerRole,
+      workspaces,
+      auth,
+      model,
+      directory,
+    ),
     async importMember(operatorBearer, input, call) {
       if (!(call?.signal instanceof AbortSignal)) throw new HeimdallError("invalid_argument");
       const signal = AbortSignal.any([call.signal, AbortSignal.timeout(30_000)]);

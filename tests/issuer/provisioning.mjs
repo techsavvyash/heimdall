@@ -17,3 +17,32 @@ export async function awaitCreatedHuman(read, timeoutMs = 5000) {
     await delay(40);
   }
 }
+
+// Creating a machine key and projecting it for issuer reads are distinct steps.
+// Only poll the read-only key lookup. Never replay a grant or retry a denial.
+export async function awaitCreatedKey(read, expected, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const page = await read();
+    // An empty v2 list omits result and the zero total. Recognize only the
+    // expected page from this registration query, never an arbitrary object.
+    const empty =
+      page.pagination?.appliedLimit === "2" &&
+      page.pagination.totalResult === undefined &&
+      !Object.hasOwn(page, "result");
+    const result = empty ? [] : page.result;
+    assert(Array.isArray(result) && result.length <= 1, "Unexpected issuer key search result");
+    if (result.length === 1) {
+      const [key] = result;
+      assert(
+        key?.id === expected.id &&
+          key.userId === expected.userId &&
+          key.organizationId === expected.organizationId,
+        "Projected fixture key belongs to a different registration",
+      );
+      return;
+    }
+    assert(performance.now() < deadline, "Created fixture key was never visible");
+    await delay(40);
+  }
+}

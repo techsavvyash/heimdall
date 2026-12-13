@@ -56,6 +56,19 @@ type ResourceSource interface {
 	Scan(context.Context, ScanOptions) (ResourceCandidatePage, error)
 }
 
+// ResourceDiscoveryRecord identifies the authoritative incarnation inspected for a candidate.
+type ResourceDiscoveryRecord struct {
+	ResourceRef
+	Incarnation string
+}
+
+// ResourceConditions contains trusted per-call facts and an optional exact
+// incarnation assertion. An empty incarnation adds no assertion.
+type ResourceConditions struct {
+	Attributes  Attributes
+	Incarnation string
+}
+
 // ResourceDiscoveryOptions uses a scoped candidate source with a stable query key.
 type ResourceDiscoveryOptions struct {
 	Source      ResourceSource
@@ -63,6 +76,9 @@ type ResourceDiscoveryOptions struct {
 	Keys        map[string][]byte
 	ScanBudget  int
 	QueryKey    string
+	// Conditions supplies fresh facts for one candidate in managed resource discovery.
+	// The SDK fixes the workspace, record, incarnation and verified actor.
+	Conditions func(context.Context, ResourceDiscoveryRecord, *Principal) (ResourceConditions, error)
 }
 
 type ResourcePage struct {
@@ -106,7 +122,8 @@ func (d *ResourceDiscovery) List(ctx context.Context, actor *Principal, options 
 func (t *Tenant) NewResourceDiscovery(kind, permission string, options ResourceDiscoveryOptions) (*ResourceDiscovery, error) {
 	if t == nil || t.client == nil || t.client.discovery == nil || t.client.resourceCheck == nil ||
 		!tenantID.MatchString(t.id) || !tenantID.MatchString(options.QueryKey) ||
-		!t.client.discovery.model.ResourcePermission(kind, permission) || options.Source == nil {
+		!t.client.discovery.model.ResourcePermission(kind, permission) || options.Source == nil ||
+		(options.Conditions != nil && t.client.records == nil) {
 		return nil, ErrInvalidArgument
 	}
 	runtime := *t.client.discovery
@@ -128,6 +145,10 @@ func (t *Tenant) NewResourceDiscovery(kind, permission string, options ResourceD
 		},
 		check: func(ctx context.Context, actor *Principal, id, parent string) (bool, error) {
 			target := ResourceRef{WorkspaceID: t.id, Type: kind, ID: id}
+			if options.Conditions != nil {
+				result, err := t.client.records.checkWithConditions(ctx, target, actor, permission, parent, ResourceConditions{}, false, options.Conditions)
+				return result.Allowed, err
+			}
 			return t.client.resourceCheck(ctx, target, actor, permission, parent)
 		},
 	})

@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "migrations": [
+    {
+      "version": 1,
+      "path": "0001.sql",
+      "checksum": "e9dd889c9ffdeb3cefe223f680e540a48df137cd624862f0d326a20dffca27a0"
+    }
+  ]
+}

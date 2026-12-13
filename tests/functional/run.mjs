@@ -126,13 +126,6 @@ func init() {
 
 async function run() {
   const pin = certificate();
-  const [ledgerPort, supportPort] = await Promise.all([getLoopbackPort(), getLoopbackPort()]);
-  assert.notEqual(ledgerPort, supportPort);
-  const products = new Map([
-    ["ledger.example.invalid", "http://127.0.0.1:" + ledgerPort],
-    ["support.example.invalid", "http://127.0.0.1:" + supportPort],
-  ]);
-  const browserPort = await proxy((host) => products.get(host));
   let issuerOrigin;
   const issuerPort = await proxy((host) =>
     host === "localhost:" + issuerPort ? issuerOrigin : null,
@@ -167,6 +160,15 @@ async function run() {
     await withIssuer(
       async ({ issuer, origin, adminToken, loginToken }) => {
         issuerOrigin = origin;
+        // Bind every long-lived proxy before choosing product endpoints. A
+        // released backend port must not be taken by a later proxy or issuer.
+        const products = new Map();
+        const browserPort = await proxy((host) => products.get(host));
+        const [ledgerPort, supportPort] = await Promise.all([getLoopbackPort(), getLoopbackPort()]);
+        const ports = [issuerPort, fgaPort, browserPort, ledgerPort, supportPort];
+        assert.equal(new Set(ports).size, ports.length, "Distinct reference endpoints required");
+        products.set("ledger.example.invalid", "http://127.0.0.1:" + ledgerPort);
+        products.set("support.example.invalid", "http://127.0.0.1:" + supportPort);
         const env = Object.fromEntries(
           Object.entries(process.env).filter(
             ([name]) =>

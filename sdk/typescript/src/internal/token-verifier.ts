@@ -11,7 +11,13 @@ type Config = {
   jwksUri: string;
   profile: "production" | "loopback";
 };
-type Token = Readonly<{ issuer: string; subject: string; expiresAt: number }>;
+type Token = Readonly<{
+  issuer: string;
+  subject: string;
+  expiresAt: number;
+  clientId?: string;
+  authenticatedAt?: number;
+}>;
 export type FederatedSessionBinding = Readonly<{
   subject: string;
   sessionId: string;
@@ -180,6 +186,7 @@ export class TokenVerifier {
     signal?: AbortSignal,
     apiAudience?: string,
     federation?: FederatedSessionBinding,
+    registeredAudiences: readonly string[] = [],
   ): Promise<Token> {
     return this.verifySigned(token, signal, {
       audience,
@@ -187,6 +194,7 @@ export class TokenVerifier {
       accessToken,
       apiAudience,
       federation,
+      registeredAudiences,
     });
   }
 
@@ -199,6 +207,7 @@ export class TokenVerifier {
       accessToken: string;
       apiAudience: string | undefined;
       federation: FederatedSessionBinding | undefined;
+      registeredAudiences: readonly string[];
     },
   ): Promise<Token> {
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
@@ -255,9 +264,11 @@ export class TokenVerifier {
           new Set(audiences).size !== audiences.length ||
           audiences.some(
             (audience) =>
-              audience !== login.audience &&
-              audience !== this.config.audience &&
-              audience !== login.apiAudience,
+              typeof audience !== "string" ||
+              (audience !== login.audience &&
+                audience !== this.config.audience &&
+                audience !== login.apiAudience &&
+                !login.registeredAudiences.includes(audience)),
           ) ||
           ((audiences.length > 1 || Object.hasOwn(payload, "azp")) &&
             payload.azp !== login.audience) ||
@@ -272,6 +283,15 @@ export class TokenVerifier {
           throw new Error();
       }
       const federation = login?.federation;
+      if (
+        login &&
+        Object.hasOwn(payload, "auth_time") &&
+        (typeof payload.auth_time !== "number" ||
+          !Number.isSafeInteger(payload.auth_time) ||
+          payload.auth_time <= 0 ||
+          payload.auth_time > payload.iat!)
+      )
+        throw new Error();
       const authTime = payload.auth_time;
       if (
         federation &&
@@ -290,6 +310,8 @@ export class TokenVerifier {
         issuer: this.config.issuer,
         subject: payload.sub,
         expiresAt: payload.exp! * 1000,
+        ...(!login && typeof payload.client_id === "string" ? { clientId: payload.client_id } : {}),
+        ...(login && typeof authTime === "number" ? { authenticatedAt: authTime * 1000 } : {}),
       });
       if (!login) this.verified.add(result);
       return result;

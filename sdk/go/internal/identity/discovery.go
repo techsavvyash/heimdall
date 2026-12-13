@@ -35,16 +35,7 @@ func ValidateOIDCMetadata(raw []byte, issuer, profile string) (OIDCMetadata, err
 			return OIDCMetadata{}, contract.ErrUnavailable
 		}
 		endpoint, _ := url.Parse(*dest)
-		port := func(u *url.URL) string {
-			if u.Port() != "" {
-				return u.Port()
-			}
-			if u.Scheme == "https" {
-				return "443"
-			}
-			return "80"
-		}
-		if origin.Scheme != endpoint.Scheme || origin.Hostname() != endpoint.Hostname() || port(origin) != port(endpoint) {
+		if !sameOrigin(origin, endpoint) {
 			return OIDCMetadata{}, contract.ErrUnavailable
 		}
 	}
@@ -111,4 +102,17 @@ func DiscoverOIDC(ctx context.Context, issuer, profile string) (OIDCMetadata, er
 		return OIDCMetadata{}, err
 	}
 	return result, nil
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if u.Port() != "" {
+			return u.Port()
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }

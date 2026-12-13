@@ -6,18 +6,21 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/execution"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 	"time"
 )
 
 // Authentication releases identity results only after a matching durable receipt.
 type Authentication struct {
-	verifier      *identity.IdentityVerifier
-	writer        *Decision
-	policy        string
-	releaseWindow int64
-	clientID      string
-	tenantSSO     TenantSSOPolicySource
+	clients        *execution.Registry
+	resolveBinding BoundResolver
+	verifier       *identity.IdentityVerifier
+	writer         *Decision
+	policy         string
+	releaseWindow  int64
+	clientID       string
+	tenantSSO      TenantSSOPolicySource
 }
 
 func NewAuthentication(config identity.StatusConfig, secret func(context.Context) (string, error), gate identity.Gate, append Append, now func() time.Time, tenantSSO ...TenantSSOPolicySource) (*Authentication, error) {
@@ -42,15 +45,33 @@ func NewAuthentication(config identity.StatusConfig, secret func(context.Context
 	}
 	return a, nil
 }
-func (a *Authentication) Owns(p *identity.Principal) bool { return a.verifier.Owns(p) }
+
+// EnableAuditBatch is called once before the SDK is returned to the application.
+func (a *Authentication) EnableAuditBatch(append AppendBatch) error {
+	if append == nil || a.writer.appendBatch != nil {
+		return contract.ErrInvalidArgument
+	}
+	a.writer.appendBatch = append
+	return nil
+}
+
+func (a *Authentication) Owns(p *identity.Principal) bool {
+	return a.verifier.Owns(p) && (a.resolveBinding == nil || identity.IsSessionBound(p))
+}
 func (a *Authentication) Verify(ctx context.Context, raw, sessionContext string) (*identity.Principal, error) {
 	return a.verify(ctx, func(ctx context.Context) (*identity.Principal, error) {
+		if a.resolveBinding != nil {
+			return a.resolveSession(ctx, raw, a.clientID, false)
+		}
 		return a.verifier.Verify(ctx, raw, sessionContext)
 	})
 }
 
 func (a *Authentication) VerifyMembershipOperator(ctx context.Context, raw string) (*identity.Principal, error) {
 	return a.verify(ctx, func(ctx context.Context) (*identity.Principal, error) {
+		if a.resolveBinding != nil {
+			return a.resolveSession(ctx, raw, a.clientID, false)
+		}
 		return a.verifier.VerifyMembershipOperator(ctx, raw)
 	})
 }
@@ -90,10 +111,12 @@ func (a *Authentication) verify(ctx context.Context, verify func(context.Context
 	at := float64(a.writer.now().UnixMilli())
 	actor := map[string]any{"kind": "unknown"}
 	if principal != nil {
-		id := principal.Identity()
-		actor = map[string]any{"kind": "user", "issuer": id.Issuer, "subject": id.Subject}
+		actor = a.auditActor(principal)
 	}
 	event := map[string]any{"schemaVersion": float64(1), "eventId": hex.EncodeToString(ids[:16]), "eventType": "heimdall.authentication.completed", "eventVersion": float64(1), "occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": nil, "actor": actor, "target": map[string]any{"type": "product", "id": a.writer.product}, "action": "authenticate", "outcome": outcome, "requestId": hex.EncodeToString(ids[16:]), "source": "sdk", "sdkVersion": contract.SDKVersion, "policyVersion": a.policy, "attributes": map[string]any{}}
+	if task := identity.ExecutionOf(principal); task != nil {
+		event["tenantId"] = task.Context.WorkspaceID
+	}
 	if failure != nil {
 		event["reasonCode"] = string(code)
 	}

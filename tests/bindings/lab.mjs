@@ -36,8 +36,8 @@ function docker(args, env = {}) {
     timeout: 120000,
   }).trim();
 }
-export async function withLab(processMode, run) {
-  if (processMode) return withProcessIssuer(run);
+export async function withLab(processMode, run, options) {
+  if (processMode) return withProcessIssuer(run, options);
   const password = randomBytes(24).toString("hex");
   const container = docker(
     [
@@ -74,7 +74,10 @@ export async function withLab(processMode, run) {
       }
       throw new Error("Binding lab database startup timed out");
     });
-    return await withIssuer((stack) => run({ ...stack, databaseURL }));
+    return await withIssuer(
+      (stack) => run({ ...stack, databaseURL, databaseContainer: container }),
+      options,
+    );
   } finally {
     docker(["rm", "-f", "-v", container]);
   }
@@ -113,12 +116,18 @@ export async function withBinaries(processMode, languages, run) {
   }
 }
 
-export function worker(language, paths, databaseURL) {
+export function worker(language, paths, databaseURL, watchdogMs = 9000) {
   const child = spawn(
     language === "ts" ? process.execPath : paths.go,
     language === "ts" ? [paths.ts] : [],
     {
-      env: { HEIMDALL_BINDING_DATABASE_URL: databaseURL, PATH: process.env.PATH },
+      env: {
+        HEIMDALL_BINDING_DATABASE_URL: databaseURL,
+        PATH: process.env.PATH,
+        ...(paths.testIdentity
+          ? { HEIMDALL_TEST_IDENTITY: paths.testIdentity, NODE_ENV: "test" }
+          : {}),
+      },
       stdio: ["pipe", "pipe", "inherit"],
     },
   );
@@ -128,16 +137,31 @@ export function worker(language, paths, databaseURL) {
     child.stdin.write(JSON.stringify({ scope, request }) + "\n");
     const { done, value } = await Promise.race([
       lines.next(),
-      delay(9000, { done: true }, { ref: false }),
+      delay(watchdogMs, { done: true }, { ref: false }),
     ]);
     assert(!done, language + " worker ended or timed out at " + request.op);
     const result = JSON.parse(value);
+    if (Array.isArray(expected)) {
+      assert(
+        expected.includes(result.error),
+        language + " " + request.op + " concurrent result category",
+      );
+      if (result.error !== undefined) {
+        assert(!result.ok);
+        return { refused: result.error };
+      }
+      expected = undefined;
+    }
     assert.equal(result.error, expected, language + " " + request.op + " result category");
     if (expected === undefined) {
       assert(result.ok && typeof result.ok === "object");
       return result.ok;
     }
     assert(!result.ok);
+    if (expected === "outcome_unknown" && result.operationId) {
+      assert.match(result.operationId, /^[a-zA-Z0-9_-]{1,128}$/);
+      return { operationId: result.operationId };
+    }
   };
   return {
     request,

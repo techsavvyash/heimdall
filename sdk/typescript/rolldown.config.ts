@@ -7,6 +7,7 @@ export default defineConfig({
     effect: "src/effect.ts",
     "provisioning/index": "src/provisioning/index.ts",
     postgres: "src/postgres.ts",
+    testing: "src/testing.ts",
     sessionstoretest: "src/sessionstoretest.ts",
   },
   platform: "node",

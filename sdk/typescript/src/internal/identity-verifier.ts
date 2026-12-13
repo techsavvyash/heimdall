@@ -1,3 +1,4 @@
+import { grantedScopes } from "./scopes.js";
 import { validClientId } from "./endpoints.js";
 import { createHash } from "node:crypto";
 import { TokenVerifier } from "./token-verifier.js";
@@ -23,7 +24,9 @@ type Gate = {
 };
 type Principal = Readonly<
   Identity & {
-    kind: "human" | "machine";
+    kind: "human" | "machine" | "agent";
+    clientId?: string;
+    grantedScopes?: readonly string[];
     productId: string;
     environment: string;
     policyVersion: string;
@@ -31,6 +34,11 @@ type Principal = Readonly<
     expiresAt: number;
   }
 >;
+type SessionCheck = (
+  workspaceId: string | null,
+  authorized: boolean,
+  signal: AbortSignal,
+) => Promise<void>;
 type Entry = { principal: Principal; identity: string; digest: string; until: number };
 // Internal composition: callers must supply a durable local deny/session gate.
 export class IdentityVerifier {
@@ -44,6 +52,7 @@ export class IdentityVerifier {
     reason: Negative["reason"] | undefined;
   }>();
   private readonly principals = new WeakSet<object>();
+  private readonly sessions = new WeakMap<object, SessionCheck>();
   constructor(
     config: Config,
     private readonly secret: (signal: AbortSignal) => Promise<string>,
@@ -71,12 +80,61 @@ export class IdentityVerifier {
   owns(value: unknown) {
     return typeof value === "object" && value !== null && this.principals.has(value);
   }
+  // Called only by the private, audited execution verifier. A plain object cannot
+  // acquire ownership through the public SDK or the human bearer path.
+  bindExecution(
+    identity: Identity,
+    kind: "human" | "agent",
+    clientId: string,
+    expiresAt: number,
+    check: SessionCheck,
+    authority: object,
+  ) {
+    if (
+      identity.issuer !== this.config.issuer ||
+      !validClientId(clientId) ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= this.now() ||
+      typeof check !== "function" ||
+      (kind !== "agent" && kind !== "human") ||
+      identity.subject.startsWith("heimdall_agent_") !== (kind === "agent")
+    )
+      throw new HeimdallError("unauthenticated");
+    encodeIdentity(identity.issuer, identity.subject);
+    const principal = Object.freeze({
+      issuer: identity.issuer,
+      subject: identity.subject,
+      kind,
+      clientId,
+      expiresAt,
+      productId: this.config.productId,
+      environment: this.config.environment,
+      policyVersion: this.config.policyVersion,
+      identityValidatedAt: this.now(),
+      execution: authority,
+    });
+    this.principals.add(principal);
+    this.sessions.set(principal, check);
+    return principal;
+  }
   sessionPrincipal<P extends Principal>(principal: P): P {
-    if (!this.owns(principal) || principal.kind !== "human")
+    if (!this.owns(principal) || principal.kind !== "human" || "execution" in principal)
       throw new HeimdallError("unauthenticated");
     const copy = Object.freeze({ ...principal });
     this.principals.add(copy);
+    const check = this.sessions.get(principal);
+    if (check) this.sessions.set(copy, check);
     return copy;
+  }
+  bindSession<P extends Principal>(principal: P, check: SessionCheck): P {
+    if (!principal?.clientId || typeof check !== "function")
+      throw new HeimdallError("unauthenticated");
+    const copy = this.sessionPrincipal(principal);
+    this.sessions.set(copy, check);
+    return copy;
+  }
+  isBound(principal: object) {
+    return this.sessions.has(principal);
   }
   private async bounded<T>(
     action: () => Promise<T>,
@@ -154,7 +212,12 @@ export class IdentityVerifier {
     if (typeof denied !== "boolean") throw new HeimdallError("unavailable");
     return denied;
   }
-  async checkCurrent(principal: Principal, signal?: AbortSignal): Promise<void> {
+  async checkCurrent(
+    principal: Principal,
+    signal?: AbortSignal,
+    workspaceId: string | null = null,
+    authorized = false,
+  ): Promise<void> {
     if (!this.owns(principal)) throw new HeimdallError("invalid_argument");
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
     checkCancellation(bounded);
@@ -163,6 +226,15 @@ export class IdentityVerifier {
       bounded,
     );
     checkCancellation(bounded);
+    this.checkTime(principal, denied);
+    const check = this.sessions.get(principal);
+    if (check) {
+      await this.bounded(() => check(workspaceId, authorized, bounded), bounded);
+      checkCancellation(bounded);
+      this.checkTime(principal, false);
+    }
+  }
+  private checkTime(principal: Principal, denied: boolean) {
     const now = this.now();
     if (denied || now >= principal.expiresAt) throw new HeimdallError("unauthenticated");
     if (
@@ -171,16 +243,24 @@ export class IdentityVerifier {
     )
       throw new HeimdallError("unavailable");
   }
+  // A bound sign-in always requires live client evidence, even for a previously seen JWT.
+  verifyClient(raw: string, clientId: string, signal?: AbortSignal) {
+    if (!validClientId(clientId)) return Promise.reject(new HeimdallError("invalid_argument"));
+    return this.verify(raw, "bearer", signal, false, clientId);
+  }
   async verify(
     raw: string,
     context = "bearer",
     signal?: AbortSignal,
     operator = false,
+    expectedClient?: string,
   ): Promise<Principal> {
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
     checkCancellation(bounded);
     if (!/^[A-Za-z0-9:_-]{1,256}$/.test(context)) throw new HeimdallError("invalid_argument");
     const token = await this.tokens.verify(raw, bounded);
+    if (expectedClient !== undefined && token.clientId !== expectedClient)
+      throw new HeimdallError("unauthenticated");
     const identity = encodeIdentity(token.issuer, token.subject);
     const digest = createHash("sha256").update(raw, "ascii").digest("hex");
     const key = createHash("sha256")
@@ -198,7 +278,12 @@ export class IdentityVerifier {
       .digest("hex");
     if (await this.localDenied(token, bounded)) throw new HeimdallError("unauthenticated");
     const cached = this.cache.get(key);
-    if (cached && this.now() >= cached.principal.identityValidatedAt && this.now() < cached.until) {
+    if (
+      expectedClient === undefined &&
+      cached &&
+      this.now() >= cached.principal.identityValidatedAt &&
+      this.now() < cached.until
+    ) {
       checkCancellation(bounded);
       return cached.principal;
     }
@@ -262,6 +347,8 @@ export class IdentityVerifier {
         throw new HeimdallError("unavailable");
       if (!introspection.body.active) return deny("token_inactive");
       const body = introspection.body;
+      if (expectedClient !== undefined && body.client_id !== expectedClient)
+        throw new HeimdallError("unauthenticated");
       const audiences = typeof body.aud === "string" ? [body.aud] : body.aud;
       if (
         body.iss !== token.issuer ||
@@ -295,7 +382,7 @@ export class IdentityVerifier {
           : operator && machine && user.human === undefined
             ? "machine"
             : null;
-      if (!kind) return deny("token_inactive");
+      if (!kind || token.subject.startsWith("heimdall_agent_")) return deny("token_inactive");
       if (user.state === "USER_STATE_DELETED") return deny("identity_deleted");
       if (user.state === "USER_STATE_INACTIVE" || user.state === "USER_STATE_LOCKED")
         return deny("identity_inactive");
@@ -312,12 +399,15 @@ export class IdentityVerifier {
         productId: this.config.productId,
         environment: this.config.environment,
         policyVersion: this.config.policyVersion,
+        ...(expectedClient
+          ? { clientId: expectedClient, grantedScopes: grantedScopes(body.scope) }
+          : {}),
         identityValidatedAt: started,
         expiresAt,
       });
       this.principals.add(principal);
       const until = Math.min(started + this.freshness, expiresAt);
-      if (this.now() < until) {
+      if (expectedClient === undefined && this.now() < until) {
         if (this.cache.size >= 1024) this.cache.delete(this.cache.keys().next().value!);
         this.cache.set(key, { principal, identity, digest, until });
       }

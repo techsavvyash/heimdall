@@ -1,0 +1,54 @@
+issuer:
+  host: identity.example.com
+  port: 443
+  # Only disable TLS for a loopback port-forward to a disposable environment.
+  tls: true
+
+# Enable if an ingress controller should terminate TLS and route to Caddy.
+ingress:
+  enabled: false
+  className: ""
+  tlsSecret: heimdall-issuer-tls
+  annotations: {}
+
+postgres:
+  zitadel:
+    host: postgresql.database.svc.cluster.local
+    port: 5432
+    database: zitadel
+    username: zitadel
+    sslMode: verify-full
+    # An optional existing Secret with a ca.crt key for a private database CA.
+    caSecret: ""
+    passwordSecret: heimdall-zitadel-database
+  openfga:
+    # The uri key contains the full PostgreSQL DSN, including the TLS parameters.
+    dsnSecret: heimdall-openfga-database
+    # Optional existing Secret with ca.crt. Reference /run/database-ca/ca.crt from the DSN.
+    caSecret: ""
+
+secrets:
+  zitadelMasterkey: heimdall-zitadel-masterkey
+  loginServiceKey: heimdall-login-service-key
+  loginCookie: heimdall-login-cookie
+  openfga: heimdall-openfga
+
+bootstrap:
+  adminPasswordSecret: heimdall-zitadel-admin
+  # Optional fixture operator certificate for disposable proof environments.
+  fixtureAdminSecret: ""
+
+images:
+  zitadel: ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b
+  login: ghcr.io/zitadel/zitadel-login:v4.19.4@sha256:93ffd1395b827f685ba29c02fa70aee881fc21102519c4e2bbb0b89c0e00f42c
+  openfga: openfga/openfga:v1.22.0@sha256:9cf9a20af32a40434cd3a788c429879439ee9ea9abf65c9c200ee17cd43f769e
+  edge: caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
+
+migrations:
+  deadlineSeconds: 600
+
+networkPolicy:
+  enabled: true
+  # OpenFGA allows same-namespace traffic. Include a label selector here to
+  # grant another namespace access, such as kubernetes.io/metadata.name: product.
+  openfgaClientNamespaceLabels: {}

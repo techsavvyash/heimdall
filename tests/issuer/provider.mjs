@@ -39,7 +39,10 @@ export function expectOAuthFailure(result, stage, error = "invalid_grant") {
   assert(!result.body.access_token && !result.body.refresh_token, `${stage}: received tokens`);
 }
 
-export async function createFixture({ issuer, adminToken, loginToken }) {
+export async function createFixture(
+  { issuer, adminToken, loginToken },
+  { cli = false, callbacks = {} } = {},
+) {
   const origin = new URL(issuer).origin;
 
   function sameIssuer(url) {
@@ -91,9 +94,9 @@ export async function createFixture({ issuer, adminToken, loginToken }) {
   assert(organizationId && project && unrelatedProject && project !== unrelatedProject);
 
   async function register(name, projectId, isNative = false) {
-    const redirectUri = isNative
-      ? "http://127.0.0.1:49152/callback"
-      : `https://${name}.example.invalid/callback`;
+    const redirectUri =
+      callbacks[name] ??
+      (isNative ? "http://127.0.0.1:49152/callback" : `https://${name}.example.invalid/callback`);
     const { oidcConfiguration: client } = await api("POST", clientService, {
       projectId,
       name,
@@ -116,6 +119,7 @@ export async function createFixture({ issuer, adminToken, loginToken }) {
 
   const web = await register("web", project);
   const native = await register("native", project, true);
+  const commandLine = cli ? await register("cli", project, true) : undefined;
   const unrelated = await register("unrelated", unrelatedProject);
   assert(web.clientId !== native.clientId, "Expected distinct clients sharing one project");
 
@@ -164,14 +168,14 @@ export async function createFixture({ issuer, adminToken, loginToken }) {
     return new URL(response.headers.get("location"), issuer);
   }
 
-  async function authorize(client, session, nonce = randomUUID()) {
+  async function authorize(client, session, nonce = randomUUID(), includeAPI = false) {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomUUID();
     const query = new URLSearchParams({
       client_id: client.clientId,
       redirect_uri: client.redirectUri,
       response_type: "code",
-      scope: `openid profile offline_access ${audienceScope(project)}`,
+      scope: `openid profile offline_access ${audienceScope(project)}${includeAPI ? " urn:zitadel:iam:org:project:id:zitadel:aud" : ""}`,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
       nonce,
@@ -274,9 +278,15 @@ export async function createFixture({ issuer, adminToken, loginToken }) {
     project,
     refresh,
     unrelated,
+    unrelatedProject,
+    async registerPreview() {
+      const { projectId } = await api("POST", projectService, { organizationId, name: "Preview" });
+      return { project: projectId, web: await register("preview", projectId) };
+    },
     verifiedJWT,
     web,
     native,
+    cli: commandLine,
     deleteSession: (session) =>
       api("DELETE", `/v2/sessions/${session.sessionId}`, undefined, loginToken),
   };

@@ -42,7 +42,7 @@ func (a *Authentication) permitsTenant(ctx context.Context, actor *identity.Prin
 	}
 	id := actor.Identity()
 	scope := contract.EnterpriseScope{
-		ProductID: a.writer.product, Environment: a.writer.environment, ClientID: a.clientID,
+		ProductID: a.writer.product, Environment: a.writer.environment, ClientID: a.verifiedClient(actor),
 		Issuer: id.Issuer, Subject: id.Subject, TenantID: tenant, OrganizationID: p.OrganizationID,
 		PolicyVersion: p.PolicyVersion, ProviderID: p.ProviderID, Protocol: p.Protocol,
 	}
@@ -67,7 +67,7 @@ func (a *Authentication) VerifyEnterpriseProviderTest(ctx context.Context, actor
 	if !a.Owns(actor) {
 		return contract.ErrUnauthenticated
 	}
-	if err := a.verifier.CheckCurrent(ctx, actor); err != nil {
+	if err := a.verifier.CheckScope(ctx, actor, tenant, false); err != nil {
 		return err
 	}
 	if err := contract.CheckCancellation(ctx); err != nil {
@@ -75,7 +75,7 @@ func (a *Authentication) VerifyEnterpriseProviderTest(ctx context.Context, actor
 	}
 	id := actor.Identity()
 	scope := contract.EnterpriseScope{
-		ProductID: a.writer.product, Environment: a.writer.environment, ClientID: a.clientID,
+		ProductID: a.writer.product, Environment: a.writer.environment, ClientID: a.verifiedClient(actor),
 		Issuer: id.Issuer, Subject: id.Subject, TenantID: tenant, OrganizationID: p.OrganizationID,
 		PolicyVersion: p.PolicyVersion, ProviderID: p.ProviderID, Protocol: p.Protocol,
 	}

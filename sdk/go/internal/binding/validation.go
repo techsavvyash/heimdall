@@ -26,6 +26,10 @@ var (
 	familyPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
+func ValidateScope(scope Scope) error {
+	return validScope(context.Background(), scope)
+}
+
 func validScope(ctx context.Context, scope Scope) error {
 	if ctx == nil {
 		return contract.ErrInvalidArgument
@@ -105,7 +109,8 @@ func evidencePrincipal(scope Scope, evidence Evidence, kind EvidenceKind, source
 	return encoded, nil
 }
 
-func secretDigest(secret string) (string, error) {
+// SecretDigest fingerprints an opaque binding secret in its canonical encoding.
+func SecretDigest(secret string) (string, error) {
 	if len(secret) != base64.RawURLEncoding.EncodedLen(32) {
 		return "", contract.ErrUnauthenticated
 	}

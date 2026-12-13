@@ -1,0 +1,62 @@
+{
+  "cases": [
+    {
+      "name": "missing",
+      "granted": [],
+      "allowed": false
+    },
+    {
+      "name": "normal identity",
+      "scope": "openid profile email",
+      "granted": ["email", "openid", "profile"],
+      "allowed": false
+    },
+    {
+      "name": "verified application",
+      "scope": "report.read openid report.read",
+      "granted": ["openid", "report.read"],
+      "allowed": true
+    },
+    {
+      "name": "case sensitive",
+      "scope": "Report.read",
+      "granted": ["Report.read"],
+      "allowed": false
+    },
+    {
+      "name": "different action",
+      "scope": "report.read.all",
+      "granted": ["report.read.all"],
+      "allowed": false
+    },
+    {
+      "name": "empty",
+      "scope": "",
+      "granted": [],
+      "allowed": false
+    }
+  ],
+  "malformed": [
+    null,
+    false,
+    9,
+    ["report.read"],
+    "report.read ",
+    "a\tb",
+    "a\n",
+    "a  b",
+    "ab\\c",
+    "ab\"c",
+    "π"
+  ],
+  "rejectedRules": [
+    "email",
+    "OpenID",
+    "profile",
+    "offline_access",
+    "phone",
+    "urn:zitadel:iam:org:project:id:test:aud",
+    "report.read draft",
+    "report.read\n"
+  ]
+}

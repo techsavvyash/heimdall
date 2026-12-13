@@ -1,4 +1,5 @@
 import { verifyRestoredReference } from "./reference-restore.mjs";
+import { monitorReferenceStartup, referenceProbe } from "./reference-readiness.mjs";
 import { request as httpRequest } from "node:http";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -312,7 +313,7 @@ export async function verifyReferenceProduct(input, authorize) {
     HEIMDALL_CURSOR_KEY: randomBytes(32).toString("base64"),
     HEIMDALL_ZITADEL_API_AUDIENCE: apiAudience,
   };
-  let child, browser;
+  let child, startup, browser;
   if (functional) {
     assert(grantNamedMembership);
     assert(!remote && !federation && !scim && !existing && !setupDirectory && !previousEntry);
@@ -320,7 +321,7 @@ export async function verifyReferenceProduct(input, authorize) {
     assert.equal(process.env.HEIMDALL_PROBE_BUSINESS_WRITE, "1");
   }
   const stop = async () => {
-    if (child && child.exitCode === null && child.signalCode === null) {
+    if (child && !startup.exited()) {
       const stopped = once(child, "exit");
       child.kill();
       await stopped;
@@ -339,9 +340,10 @@ export async function verifyReferenceProduct(input, authorize) {
           ),
         );
     child = spawn(executable, args, {
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
       env: { ...inherited, ...variables, ...overrides },
     });
+    startup = monitorReferenceStartup(child);
   };
   let publishPolicies;
   if (remote) {
@@ -462,24 +464,26 @@ export async function verifyReferenceProduct(input, authorize) {
           request.end(options.body);
         });
   async function waitForDeployment(expectedRun) {
+    let lastHTTP = "not-probed";
     for (let attempt = 0; attempt < (remote ? 180 : watch ? 150 : 50); attempt++) {
-      if (child && child.exitCode !== null) break;
+      if (startup?.exited()) break;
       const response = await request("/healthz").catch(() => null);
-      if (response?.ok) {
-        const health = await response.json().catch(() => null);
-        if (
-          health?.ready &&
-          (!functional || health.verificationRun === expectedRun) &&
-          (!remote || (health.verificationRun === expectedRun && health.deployment))
-        ) {
-          return health.deployment;
-        }
-      } else {
-        await response?.body?.cancel();
+      const health = response?.ok ? await response.json().catch(() => null) : null;
+      const observation = referenceProbe(response, health, expectedRun, functional, remote);
+      lastHTTP = observation.category;
+      if (lastHTTP === "http-2xx-ready") {
+        startup?.stopRecording();
+        return observation.deployment;
       }
+      if (!response?.ok) await response?.body?.cancel();
       await new Promise((resolve) => setTimeout(resolve, remote ? 2000 : 200));
     }
-    assert.fail("Reference backend failed readiness");
+    const product = ledger ? "Ledger" : "Support";
+    const outcome = startup?.exited() ? "exited" : "timeout";
+    const hint = startup?.stopRecording() ?? "not-captured";
+    assert.fail(
+      `Reference backend failed readiness (${product}, ${outcome}, last HTTP ${lastHTTP}, startup ${hint})`,
+    );
   }
   try {
     const deployment = await waitForDeployment(runId);

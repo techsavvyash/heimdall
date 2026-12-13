@@ -6,13 +6,19 @@ import { withProcessIssuer } from "./process-stack.mjs";
 import { createFixture } from "./provider.mjs";
 import { withIssuer } from "./stack.mjs";
 
+let stage = "startup";
+
 async function probe(withStack, runtime) {
   const firstMachineGrantAfterKeyRemoval = [];
 
   async function qualify(stack) {
+    stage = "provisioning";
     const fixture = await createFixture(stack);
+    stage = "human";
     const humans = await probeHumans(fixture);
+    stage = "machine";
     const { firstGrantAfterKeyRemoval, ...machines } = await probeMachines(fixture, stack.issuer);
+    stage = "cleanup";
     firstMachineGrantAfterKeyRemoval.push(firstGrantAfterKeyRemoval);
     return { humans, machines };
   }
@@ -20,6 +26,7 @@ async function probe(withStack, runtime) {
   const observation = await withStack(qualify);
   // Complete the same trial on a second clean database, then fail on purpose.
   // The stack checks for leaked resources in its cleanup path before rejection.
+  stage = "restart";
   const injected = new Error("Injected issuer lab callback failure");
   await assert.rejects(
     withStack(async (stack) => {
@@ -62,13 +69,19 @@ async function runInContainer() {
       (callback) => withProcessIssuer(callback, { signal: controller.signal }),
       "single-container",
     );
-  } catch {
-    // Neither the subprocess streams nor raw HTTP failures are safe for hosted logs.
-    console.error(
-      controller.signal.aborted
-        ? "Issuer lab: single-container qualification interrupted or timed out"
-        : "Issuer lab: single-container qualification failed",
-    );
+  } catch (error) {
+    // Never publish subprocess streams, exception text or provider responses.
+    if (controller.signal.aborted) stage = "deadline";
+    else if (
+      error instanceof assert.AssertionError &&
+      [
+        "Unexpected issuer key search result",
+        "Projected fixture key belongs to a different registration",
+        "Created fixture key was never visible",
+      ].includes(error.message)
+    )
+      stage = "projection";
+    console.error("Issuer qualification failed at " + stage);
     process.exitCode = 1;
   } finally {
     clearTimeout(deadline);

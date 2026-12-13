@@ -1,0 +1,25 @@
+{
+  "organizationId": "org-a",
+  "roles": ["viewer"],
+  "cleanupWithPendingEnrollment": "conflict",
+  "cases": [
+    {
+      "id": "initial-after-record",
+      "prepared": false,
+      "pause": "before-journal",
+      "kind": "add_member"
+    },
+    {
+      "id": "approved-after-record",
+      "prepared": true,
+      "pause": "before-journal",
+      "kind": "assign_roles"
+    },
+    {
+      "id": "initial-before-record",
+      "prepared": false,
+      "pause": "before-record",
+      "kind": "add_member"
+    }
+  ]
+}

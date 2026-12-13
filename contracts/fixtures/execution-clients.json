@@ -1,0 +1,590 @@
+{
+  "scope": {
+    "productId": "product",
+    "environment": "test",
+    "issuer": "https://accounts.example.invalid",
+    "audience": "api"
+  },
+  "clients": [
+    {
+      "clientId": "tool",
+      "principals": ["agent"],
+      "modes": ["delegated", "instructed"],
+      "permissions": [
+        {
+          "permission": "read",
+          "resourceType": "file",
+          "delegateWith": "can.delegate",
+          "requestWith": "can.request"
+        }
+      ]
+    },
+    {
+      "clientId": "web@product",
+      "principals": ["human"],
+      "modes": ["independent", "delegated"],
+      "allGranted": true,
+      "administration": ["membership.list", "roles.list"]
+    }
+  ],
+  "bindings": [
+    {
+      "name": "agent",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "f762cb7d4642a921c36e2f55f28bcb5bb3f244e68a2ad66bad336b26dc90e816"
+    },
+    {
+      "name": "human",
+      "assignment": {
+        "actor": {
+          "kind": "human",
+          "subject": "李本",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "web@product",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "b87e24aa0a7af03a388a7e2ba8a41e2b58dd9a8e0c3f33225e9ec896808d4c63"
+    },
+    {
+      "name": "other task",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec2",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "2ac2bfb8b931a5922fef4edd0b23086ab85a99ae32b07621e0cd635671decbf8"
+    },
+    {
+      "name": "other sender",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "7777777777777777777777777777777777777777777777777777777777777777",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "ca69d2a30f842287fb4fa8be0f47e723ec9f03450965767035b64e50e802f4b9"
+    },
+    {
+      "name": "other credential",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key2",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "dadcabefb66a874f7c363c281accebab07a43139fc4404bff0e269ea570baade"
+    },
+    {
+      "name": "other workspace",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "south",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "a96e7b60a25db9ec6a0b156cb608f7fea5b8aa4984b346c0ab4b49438444c5b2"
+    },
+    {
+      "name": "other authority",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant2",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "84fa7d69bcedf2f78e1b341c7b32e67f72643229fe3c4990e855438eb022452e"
+    },
+    {
+      "name": "instruction",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "instructed",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": "c726f0c4ae9a0d15107264b02296a3a6bb545d01db5aacd49ba7967c79a2ab31"
+    },
+    {
+      "name": "SPIFFE",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api",
+        "spiffeId": "spiffe://product.test/tools/read"
+      },
+      "digest": "6875a276deee1d6e809726780c713d753c9d03edb4f8ccdc0eeb860a9d4b7338"
+    },
+    {
+      "name": "expired at equality",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 500,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "wrong client",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "web@product",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "wrong audience",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "wrong"
+      },
+      "digest": ""
+    },
+    {
+      "name": "independent omitted in policy",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "independent",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "wrong actor",
+      "assignment": {
+        "actor": {
+          "kind": "human",
+          "subject": "李本",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "ambiguous agent and human",
+      "assignment": {
+        "actor": {
+          "kind": "human",
+          "subject": "李本",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "web@product",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api",
+        "credentialId": "second"
+      },
+      "digest": ""
+    },
+    {
+      "name": "missing reference",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "wrong issuer",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://other.example"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "unsigned identity",
+      "assignment": {
+        "actor": {
+          "kind": "agent",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "tool",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "credentialId": "key1",
+        "senderDigest": "",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    },
+    {
+      "name": "cross-kind identity",
+      "assignment": {
+        "actor": {
+          "kind": "human",
+          "subject": "heimdall_agent_planner",
+          "issuer": "https://accounts.example.invalid"
+        },
+        "workspaceId": "north",
+        "clientId": "web@product",
+        "mode": "delegated",
+        "workloadId": "worker",
+        "senderDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+        "executionId": "exec1",
+        "authorityReference": "grant1",
+        "expiresAt": 501,
+        "audience": "api"
+      },
+      "digest": ""
+    }
+  ],
+  "rejected": [
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      },
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "delegated"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": [],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["unknown"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          },
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "unknown",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "unregistered"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "clientId": "tool",
+        "principals": ["agent"],
+        "modes": ["delegated", "instructed"],
+        "permissions": [
+          {
+            "permission": "read",
+            "resourceType": "file",
+            "delegateWith": "can.delegate",
+            "requestWith": "can.request"
+          }
+        ],
+        "administration": ["roles.list"]
+      }
+    ],
+    [
+      {
+        "clientId": "web@product",
+        "principals": ["human"],
+        "modes": ["independent", "delegated"],
+        "allGranted": true,
+        "administration": ["bogus"]
+      }
+    ],
+    [
+      {
+        "clientId": "a b",
+        "principals": ["human"],
+        "modes": ["independent", "delegated"],
+        "allGranted": true,
+        "administration": ["membership.list", "roles.list"]
+      }
+    ]
+  ]
+}

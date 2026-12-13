@@ -24,6 +24,8 @@ Both trials used synthetic accounts, loopback HTTP and controlled codes. No SMS 
 
 ## The boundary to implement and retest
 
+The [[evidence/v06-foundation|live binding tests]] now exercise the storage and issuer interaction in both SDKs. Their results cover the first part of the boundary below.
+
 ```mermaid
 flowchart TD
   Login[Verified fresh login] --> Bind[Bind issuer subject client and local family]

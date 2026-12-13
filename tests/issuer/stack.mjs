@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { enterpriseDockerHost, isolatedEnterpriseNetwork } from "./enterprise-network.mjs";
 import {
   getLoopbackPort,
   issuerCredentials,
@@ -46,7 +47,15 @@ async function removeDockerResources(run) {
   );
 }
 
-export async function withIssuer(callback, { externalURL } = {}) {
+export async function withIssuer(
+  callback,
+  { externalURL, enterpriseDirectory = false, enterpriseCertificate, signal } = {},
+) {
+  assert(
+    !enterpriseCertificate || enterpriseDirectory,
+    "Enterprise trust requires an enterprise lab",
+  );
+  signal?.throwIfAborted();
   const requested = externalURL === undefined ? null : new URL(externalURL);
   assert(
     !requested ||
@@ -98,15 +107,30 @@ export async function withIssuer(callback, { externalURL } = {}) {
         ),
       "PostgreSQL",
       60_000,
+      signal,
     );
 
-    const settings = issuerEnvironment(issuer, {
-      port: 8080,
-      databaseHost: "postgres",
-      databasePort: 5432,
-      rootPassword,
-      bootstrap: "/bootstrap",
-    });
+    let outbound = {};
+    if (enterpriseDirectory) {
+      const hosts = await docker(["exec", postgres, "getent", "hosts", enterpriseDockerHost]);
+      const addresses = new Set(hosts.split("\n").map((line) => line.trim().split(/\s+/)[0]));
+      assert(
+        addresses.size === 1,
+        "Enterprise Docker upstream did not resolve to a single address",
+      );
+      outbound = isolatedEnterpriseNetwork([...addresses][0], "docker");
+    }
+    const settings = {
+      ...issuerEnvironment(issuer, {
+        port: 8080,
+        databaseHost: "postgres",
+        databasePort: 5432,
+        rootPassword,
+        bootstrap: "/bootstrap",
+      }),
+      ...outbound,
+      ...(enterpriseCertificate ? { SSL_CERT_FILE: "/enterprise-test-ca.pem" } : {}),
+    };
     await docker(
       [
         "run",
@@ -122,6 +146,12 @@ export async function withIssuer(callback, { externalURL } = {}) {
         `127.0.0.1:${port}:8080`,
         "--mount",
         `type=bind,src=${bootstrap},dst=/bootstrap`,
+        ...(enterpriseCertificate
+          ? [
+              "--mount",
+              `type=bind,src=${enterpriseCertificate},dst=/enterprise-test-ca.pem,readonly`,
+            ]
+          : []),
         ...Object.keys(settings).flatMap((key) => ["--env", key]),
         issuerImages.zitadel,
         "start-from-init",
@@ -130,7 +160,7 @@ export async function withIssuer(callback, { externalURL } = {}) {
       settings,
       120_000,
     );
-    const credentials = await issuerCredentials(origin, issuer, bootstrap);
+    const credentials = await issuerCredentials(origin, issuer, bootstrap, signal);
     await rm(bootstrap, { recursive: true, force: true });
     result = await callback(credentials);
   } catch (error) {

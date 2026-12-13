@@ -1,3 +1,8 @@
+import {
+  validExecutionActor,
+  type AssignmentAudit,
+  type ExecutionAudit,
+} from "./execution-audit.js";
 import { HeimdallError } from "./errors.js";
 
 export const auditTypes: Readonly<Record<string, readonly string[]>> = {
@@ -19,6 +24,7 @@ export const auditTypes: Readonly<Record<string, readonly string[]>> = {
   "heimdall.ownership.intent": ["requested"],
   "heimdall.ownership.attempt": ["attempted"],
   "heimdall.ownership.completed": ["succeeded", "failed", "outcome_unknown"],
+  "heimdall.agent_login.completed": ["succeeded"],
   "heimdall.authentication.completed": ["succeeded", "deny", "invalid", "unavailable", "cancelled"],
   "heimdall.recovery.completed": ["succeeded", "failed", "outcome_unknown"],
   "heimdall.policy.completed": ["succeeded", "failed"],
@@ -31,7 +37,14 @@ type AuditEvent = {
   eventVersion: number;
   occurredAt: number;
   recordedAt: number;
-  actor: { kind: "user" | "unknown" | "system" };
+  actor: {
+    kind: "user" | "agent" | "unknown" | "system";
+    issuer?: string;
+    subject?: string;
+    clientId?: string;
+    execution?: ExecutionAudit;
+    assignment?: AssignmentAudit;
+  };
   tenantId: string | null;
   action?: string;
   target?: { type: string; id?: string };
@@ -39,7 +52,9 @@ type AuditEvent = {
   outcome: string;
   attributes: Record<string, unknown>;
   decisionId?: string;
+  parentDecisionId?: string;
   operationId?: string;
+  requestId?: string;
   permission?: string;
   modelId?: string;
   manifestVersion?: number;
@@ -108,6 +123,27 @@ function attributesWeight(value: unknown, depth = 0): number {
   return size;
 }
 
+// Only workspace-bound children of a snapshot may carry the
+// initial managed revision. Both event halves must match. Other SDK attributes stay closed.
+function snapshotRevision(event: AuditEvent) {
+  const revision = event.attributes.workspaceRevision;
+  return (
+    (event.eventType === "heimdall.authorization.completed" ||
+      event.eventType === "heimdall.authorization.requested") &&
+    event.source === "sdk" &&
+    !!event.parentDecisionId &&
+    !!event.tenantId &&
+    event.target?.type === "workspace" &&
+    event.target.id === event.tenantId &&
+    !!event.permission &&
+    event.action === event.permission &&
+    Object.keys(event.attributes).length === 1 &&
+    typeof revision === "string" &&
+    /^[1-9][0-9]{0,18}(?![\s\S])/.test(revision) &&
+    BigInt(revision) <= 9223372036854775807n
+  );
+}
+
 // Origin is a trusted internal call path, never a field supplied by a client.
 // This validates event semantics; it does not verify an actor or persist anything.
 export function validateAuditEvent(
@@ -118,7 +154,7 @@ export function validateAuditEvent(
   const invalid = () => {
     throw new HeimdallError("invalid_argument");
   };
-  if (origin !== "sdk" && origin !== "product") invalid();
+  if ((origin !== "sdk" && origin !== "product") || !validExecutionActor(event, origin)) invalid();
   if (event.occurredAt > event.recordedAt || attributesWeight(event.attributes) > 32768) invalid();
   if (origin === "product") {
     if (
@@ -153,13 +189,14 @@ export function validateAuditEvent(
     event.eventVersion !== 1 ||
     !auditTypes[event.eventType]!.includes(event.outcome) ||
     event.source === "product" ||
-    Object.keys(event.attributes).length !== 0
+    (Object.keys(event.attributes).length !== 0 && !snapshotRevision(event))
   )
     invalid();
   if (
     (event.outcome === "allow" ||
       (event.eventType === "heimdall.authentication.completed" && event.outcome === "succeeded")) &&
-    event.actor.kind !== "user"
+    event.actor.kind !== "user" &&
+    event.actor.kind !== "agent"
   )
     invalid();
   if (
@@ -206,10 +243,67 @@ export function validateAuditEvent(
       !event.policyVersion)
   )
     invalid();
-  if (event.eventType === "heimdall.policy.completed" && !event.policyVersion) invalid();
+  if (
+    event.eventType === "heimdall.agent_login.completed" &&
+    (event.source !== "sdk" ||
+      event.tenantId !== null ||
+      event.actor.kind !== "unknown" ||
+      (event.action !== "agents.begin" && event.action !== "agents.issue") ||
+      event.target?.type !== "agent_login" ||
+      !sha256Reference(event.target.id) ||
+      event.requestId !== event.target.id ||
+      event.decisionId ||
+      event.operationId ||
+      event.permission ||
+      !event.policyVersion)
+  )
+    invalid();
+  if (
+    event.eventType === "heimdall.policy.completed" &&
+    (!event.policyVersion ||
+      (agentAdministration.has(event.action ?? "") &&
+        (event.source !== "sdk" ||
+          event.tenantId !== null ||
+          event.actor.kind !== "user" ||
+          event.actor.execution ||
+          !event.actor.clientId ||
+          !event.operationId ||
+          !event.decisionId ||
+          !event.modelId ||
+          !event.manifestVersion ||
+          event.permission !== event.action ||
+          event.target?.type !== "agent_operation" ||
+          !sha256Reference(event.target.id) ||
+          !sha256Reference(event.requestId))))
+  )
+    invalid();
 }
 
+const agentAdministration = new Set([
+  "agents.register",
+  "agents.add_credential",
+  "agents.rotate_credential",
+  "agents.revoke_credential",
+  "agents.disable",
+  "agents.status",
+  "agents.retry_cleanup",
+]);
+const sha256Reference = (value: unknown) =>
+  typeof value === "string" && /^[a-f0-9]{64}(?![\s\S])/.test(value);
+
 function productAuthorizationScope(event: AuditEvent): boolean {
+  if (agentAdministration.has(event.action ?? "")) {
+    return (
+      event.tenantId === null &&
+      event.source === "sdk" &&
+      event.actor.kind === "user" &&
+      !event.actor.execution &&
+      !!event.actor.clientId &&
+      event.permission === event.action &&
+      event.target?.type === "agent_operation" &&
+      sha256Reference(event.target.id)
+    );
+  }
   return (
     event.tenantId === null &&
     event.source === "sdk" &&
@@ -219,6 +313,12 @@ function productAuthorizationScope(event: AuditEvent): boolean {
       "workspace.create",
       "workspace.operation.read",
       "workspace.operation.resume",
+      "sessions.list",
+      "sessions.revoke",
+      "sessions.revoke_all",
+      "sessions.revoke_by_client",
+      "sessions.retry_provider_cleanup",
+      "enrollment.public",
     ].includes(event.action ?? "") &&
     event.permission === event.action &&
     typeof event.productId === "string" &&

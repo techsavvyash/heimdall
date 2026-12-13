@@ -187,6 +187,9 @@ importers:
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   docs:
     dependencies:
@@ -507,6 +510,9 @@ importers:
       pg:
         specifier: 8.23.1
         version: 8.23.1
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       ajv:
         specifier: 8.20.0

@@ -94,3 +94,22 @@ body {
     .page-title a::before { width: 1.55rem; height: 1.55rem; }
   }
 }
+
+@media all and ($mobile) {
+  // The drawer spans the viewport independently of the sidebar gutter.
+  .sidebar.left .explorer > .explorer-content {
+    position: fixed;
+    inset-inline: 0;
+    width: auto;
+  }
+}
+
+@media (max-width: 360px) {
+  .sidebar.left .page-title {
+    font-size: 1.5rem;
+  }
+
+  .sidebar.left .search > .search-button {
+    padding-inline-end: 0.5rem;
+  }
+}

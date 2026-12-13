@@ -14,7 +14,7 @@ export type BindingScope = Readonly<{
   clientId: string;
   audience: string;
 }>;
-type ProviderEvidence = Readonly<{
+export type ProviderEvidence = Readonly<{
   issuer: string;
   subject: string;
   kind: "human" | "machine";
@@ -85,7 +85,7 @@ const subject = (v: unknown): v is string =>
   v.isWellFormed() &&
   !v.includes("\0") &&
   Buffer.byteLength(v) <= 1024;
-function hashSecret(value: string) {
+export function hashSecret(value: string) {
   if (!identifier(value, 43) || value.length !== 43) return refuse();
   const bytes = Buffer.from(value, "base64url");
   if (bytes.length !== 32 || bytes.toString("base64url") !== value) return refuse();
@@ -212,6 +212,7 @@ export class PostgresBindings {
   constructor(
     private readonly pool: Pool,
     scope: BindingScope,
+    private readonly applyProjection?: (request: Row, signal: AbortSignal) => Promise<Row>,
   ) {
     if (
       !scope ||
@@ -227,8 +228,10 @@ export class PostgresBindings {
   }
 
   async #apply(fields: Row, signal: AbortSignal) {
+    const request = { ...fields, ...this.#scope, version: 1 };
+    if (this.applyProjection) return this.applyProjection(request, signal);
     const sql = "SELECT heimdall_bindings.apply($1::jsonb) AS result";
-    const values = [JSON.stringify({ ...fields, ...this.#scope, version: 1 })];
+    const values = [JSON.stringify(request)];
     try {
       // Inspect denials after COMMIT. A rejected or replayed issue attempt
       // still consumes its one-time flow.

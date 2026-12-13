@@ -86,72 +86,104 @@ func (a *Audit) retainedWriteTransaction(ctx context.Context, write func(context
 	return nil
 }
 
+type retainedDecision struct {
+	requestID string
+	state     string
+}
+
+type retainedAppendPlan struct {
+	tenant     *string
+	resolution string
+	ids        []string
+}
+
 func (a *Audit) appendPreparedRetained(ctx context.Context, tx *sql.Tx, p *preparedAudit) error {
-	var tenant *string
-	if v, ok := p.snapshot["tenantId"].(string); ok {
-		tenant = &v
-	}
 	read := func(id string) (*RetainedEventInspection, error) { return a.readRetainedTx(ctx, tx, id) }
-	existing, e := read(p.receipt.EventID)
-	if e != nil {
-		return e
+	decision := func(id string) (*retainedDecision, error) {
+		var d retainedDecision
+		err := tx.QueryRowContext(ctx, "SELECT request_event_id,resolution FROM heimdall_retention.decision_identities WHERE product_id=$1 AND environment=$2 AND decision_id=$3", a.product, a.environment, id).Scan(&d.requestID, &d.state)
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, databaseError(ctx)
+		}
+		return &d, nil
+	}
+	plan, err := planRetainedAppend(p, read, decision)
+	if err != nil || plan == nil {
+		return err
+	}
+	inserted, err := a.writePrepared(ctx, tx, p, false)
+	if err != nil {
+		return err
+	}
+	if !inserted {
+		return contract.ErrAuditUnavailable
+	}
+	return a.finalizeRetainedAppend(ctx, tx, p, plan)
+}
+
+// planRetainedAppend treats an exact existing receipt as a no-op. The read
+// functions must verify history in the same locked transaction as the append.
+func planRetainedAppend(p *preparedAudit, read func(string) (*RetainedEventInspection, error), decision func(string) (*retainedDecision, error)) (*retainedAppendPlan, error) {
+	existing, err := read(p.receipt.EventID)
+	if err != nil {
+		return nil, err
 	}
 	if existing != nil {
 		if existing.Identity.Digest != p.receipt.PayloadDigest || existing.Identity.RecordedAt != p.receipt.RecordedAt {
-			return contract.ErrConflict
+			return nil, contract.ErrConflict
 		}
-	} else {
-		request := p.snapshot["eventType"] == "heimdall.authorization.requested"
-		completion := p.snapshot["eventType"] == "heimdall.authorization.completed"
-		if (completion && p.snapshot["outcome"] == "outcome_unknown") || (p.snapshot["eventType"] == "heimdall.recovery.completed" && p.snapshot["action"] == "authorization.recover") {
-			return contract.ErrInvalidArgument
-		}
-		resolution := "ordinary"
-		ids := []string{p.receipt.EventID}
-		if request || completion {
-			var requestID, state string
-			e = tx.QueryRowContext(ctx, "SELECT request_event_id,resolution FROM heimdall_retention.decision_identities WHERE product_id=$1 AND environment=$2 AND decision_id=$3", a.product, a.environment, p.snapshot["decisionId"]).Scan(&requestID, &state)
-			if e != nil && e != sql.ErrNoRows {
-				return databaseError(ctx)
-			}
-			if request {
-				if e == nil {
-					return contract.ErrConflict
-				}
-				resolution = "pending"
-			} else {
-				if e == sql.ErrNoRows {
-					return contract.ErrAuditUnavailable
-				}
-				if state != "pending" {
-					return contract.ErrConflict
-				}
-				original, err := read(requestID)
-				if err != nil {
-					return err
-				}
-				if original == nil || original.State != "live" || !sameText(original.Identity.TenantID, tenant) {
-					return contract.ErrAuditUnavailable
-				}
-				resolution = "completed"
-				ids = []string{requestID, p.receipt.EventID}
-			}
-		}
-		inserted, err := a.writePrepared(ctx, tx, p, false)
-		if err != nil {
-			return err
-		}
-		if !inserted {
-			return contract.ErrAuditUnavailable
-		}
-		if e = a.finalizeCapacityEvent(ctx, tx, p.snapshot, inserted); e != nil {
-			return e
-		}
-		if _, e = a.retainIdentityGroupTx(ctx, tx, tenant, resolution, ids); e != nil {
-			return e
-		}
+		return nil, nil
 	}
-	return nil
+	plan := &retainedAppendPlan{resolution: "ordinary", ids: []string{p.receipt.EventID}}
+	if tenant, ok := p.snapshot["tenantId"].(string); ok {
+		plan.tenant = &tenant
+	}
+	eventType := p.snapshot["eventType"]
+	if (eventType == "heimdall.authorization.completed" && p.snapshot["outcome"] == "outcome_unknown") ||
+		(eventType == "heimdall.recovery.completed" && p.snapshot["action"] == "authorization.recover") {
+		return nil, contract.ErrInvalidArgument
+	}
+	if eventType != "heimdall.authorization.requested" && eventType != "heimdall.authorization.completed" {
+		return plan, nil
+	}
+	d, err := decision(p.snapshot["decisionId"].(string))
+	if err != nil {
+		return nil, err
+	}
+	if eventType == "heimdall.authorization.requested" {
+		if d != nil {
+			return nil, contract.ErrConflict
+		}
+		plan.resolution = "pending"
+		return plan, nil
+	}
+	if d == nil {
+		return nil, contract.ErrAuditUnavailable
+	}
+	if d.state != "pending" {
+		return nil, contract.ErrConflict
+	}
+	original, err := read(d.requestID)
+	if err != nil {
+		return nil, err
+	}
+	if original == nil || original.State != "live" || !sameText(original.Identity.TenantID, plan.tenant) {
+		return nil, contract.ErrAuditUnavailable
+	}
+	plan.resolution = "completed"
+	plan.ids = []string{d.requestID, p.receipt.EventID}
+	return plan, nil
+}
+
+func (a *Audit) finalizeRetainedAppend(ctx context.Context, tx *sql.Tx, p *preparedAudit, plan *retainedAppendPlan) error {
+	if err := a.finalizeCapacityEvent(ctx, tx, p.snapshot, true); err != nil {
+		return err
+	}
+	_, err := a.retainIdentityGroupTx(ctx, tx, plan.tenant, plan.resolution, plan.ids)
+	return err
 }
 
 func (a *Audit) lockRetainedCapacity(ctx context.Context, tx *sql.Tx) error {

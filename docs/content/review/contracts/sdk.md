@@ -2,7 +2,7 @@
 title: TypeScript and Go API contract
 ---
 
-[[review/contracts/index|Contracts]] · **v0.6.0 design contract**. Baseline entries exist today. Additions are implementation targets. Examples omit imports and unrelated error handling.
+[[review/contracts/index|Contracts]] · **v0.6.0 design contract**. Use the [[guides/v06-migration|migration guide]] for the tested entry points and the [[evidence/v06-release|release rehearsal]] for version and installation checks. The examples below describe the design and omit imports and unrelated error handling.
 
 ## Baseline to preserve
 

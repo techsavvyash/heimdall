@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import {
   recoverMembership,
   recoverOwnershipTransfer,
@@ -20,9 +21,9 @@ import { Cause, Effect, Exit, Fiber, Option } from "effect";
 import { afterEach, expect, test, vi } from "vitest";
 import { Heimdall as HeimdallService, makeHeimdall } from "../src/effect.js";
 import { createHeimdall, HeimdallError, auditEventDigest as auditDigest } from "../src/index.js";
-import type { RuntimeOptions } from "../src/index.js";
+import type { Operation, RuntimeOptions } from "../src/index.js";
 import { revokeDirectoryGrant } from "../src/index.js";
-import { encodeIdentity } from "../src/internal/identity-encoding.js";
+import { decodeIdentity, encodeIdentity } from "../src/internal/identity-encoding.js";
 import { compileTenantModel } from "../src/internal/tenant-model.js";
 import { OperationRecords, type ManagedOperation } from "../src/internal/postgres/operations.js";
 import { parseIntent } from "../src/internal/operations.js";
@@ -54,6 +55,12 @@ function setup(failure = "", environment = "production", usePinnedResource = tru
   const manifest = structuredClone(
     failure === "resource" ? read("resource-model-v1.json")[0].manifest : base.manifest,
   );
+  if (failure === "snapshots") {
+    const f = read("permission-snapshot-v1.json");
+    manifest.permissions = f.permissions;
+    manifest.roles.owner = f.permissions;
+    manifest.roles.approver = f.allowed;
+  }
   config.manifestVersion = manifest.version;
   if (pinned)
     manifest.clients.web = {
@@ -71,8 +78,9 @@ function setup(failure = "", environment = "production", usePinnedResource = tru
   metadata.jwks_uri = token.issuer + "/keys";
   if (failure === "issuer") metadata.issuer += "/";
   if (failure === "introspection") metadata.introspection_endpoint = token.issuer + "/unexpected";
-  const importKey =
-    environment === "onboarding-ts" ? generateKeyPairSync("rsa", { modulusLength: 2048 }) : null;
+  const importKey = ["onboarding-ts", "directory-ts"].includes(environment)
+    ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+    : null;
   const extraSubjects = new Map<string, string>();
   const issue = (subject: string) => {
     const body = [
@@ -246,6 +254,28 @@ function setup(failure = "", environment = "production", usePinnedResource = tru
         )
           throw new Error("simulated lost response");
         return Response.json({});
+      }
+      if (failure === "snapshots" && (url.endsWith("/batch-check") || url.endsWith("/check"))) {
+        const { checks, tuple_key, authorization_model_id, consistency } = JSON.parse(
+          String(init?.body),
+        );
+        assert.equal(authorization_model_id, config.openfga.modelId);
+        assert.equal(consistency, "HIGHER_CONSISTENCY");
+        const allowed = (key: { object: string; relation: string; user: string }) => {
+          assert.equal(key.user, encodeIdentity(token.issuer, token.subject));
+          return key.object === "workspace:acme" && Number(key.relation.slice(2)) % 3 !== 1;
+        };
+        if (!checks) return Response.json({ allowed: allowed(tuple_key) });
+        order.push("batch." + checks.length);
+        const entries = checks
+          .map((c: { correlation_id: string; tuple_key: Parameters<typeof allowed>[0] }) => [
+            c.correlation_id,
+            { allowed: allowed(c.tuple_key) },
+          ])
+          .reverse();
+        if (fga.fault === "second" && order.filter((s) => s.startsWith("batch.")).length === 2)
+          entries.pop();
+        return Response.json({ result: Object.fromEntries(entries) });
       }
       if (url.endsWith("/check")) {
         order.push("check");
@@ -1040,6 +1070,12 @@ test("typed resource checks bind scope and durably audit the resource", async ()
       },
     },
   };
+  expect(() =>
+    runtime.tenant("acme").createResourceDiscovery("invoice", "approve", {
+      ...options,
+      conditions: async () => ({ attributes: { "resource.amount": 5000 } }),
+    }),
+  ).toThrow("invalid_argument");
   const discover = runtime.tenant("acme").createResourceDiscovery("invoice", "approve", options);
   const first = await discover.list(actor, { signal });
   expect(first.items).toEqual([]);
@@ -2478,3 +2514,649 @@ async function verifyWorkspaceRetirement(
     ),
   ).rejects.toMatchObject({ code: "23505" });
 }
+
+test("managed member directories authorize each page and keep enrichment scoped", async () => {
+  const fixture = read("membership-directory.json");
+  const s = setup("", "directory-ts");
+  const graphURL = process.env.HEIMDALL_TEST_MEMBER_DIRECTORY_OPENFGA;
+  const graphKey = process.env.HEIMDALL_TEST_MEMBER_DIRECTORY_OPENFGA_KEY ?? "fixture-key";
+  const graphCall = (path: string, input: unknown, signal?: AbortSignal | null) =>
+    s.realFetch(graphURL + path, {
+      method: "POST",
+      headers: { authorization: "Bearer " + graphKey, "content-type": "application/json" },
+      ...(signal ? { signal } : {}),
+      body: JSON.stringify(input),
+    });
+  if (graphURL) {
+    const store = await graphCall("/stores", { name: "membership-directory-ts" });
+    assert.equal(store.status, 201);
+    const { id: storeId } = await store.json();
+    const model = await graphCall("/stores/" + storeId + "/authorization-models", s.artifact.model);
+    assert.equal(model.status, 201);
+    const { authorization_model_id: modelId } = await model.json();
+    s.config.openfga = { url: graphURL, storeId, modelId };
+    s.config.transportProfile = "loopback";
+    s.manifest.clients.web = { ...s.manifest.clients.web, transportProfile: "loopback" };
+    s.options.credentials.openfgaKey = async () => graphKey;
+  }
+  const store = "/stores/" + s.config.openfga.storeId;
+  type Tuple = { user: string; relation: string; object: string };
+  const relation = (role: string) => s.artifact.roles[role]!.assignment;
+  const tuple = (
+    subject: string,
+    relationName: string,
+    workspace = fixture.workspaceId,
+    issuer = s.config.issuer,
+  ): Tuple => ({
+    user: encodeIdentity(issuer, subject),
+    relation: relationName,
+    object: "workspace:" + workspace,
+  });
+  const tuples: Tuple[] = [
+    tuple(fixture.reader, "member"),
+    tuple(fixture.reader, relation("admin")),
+    tuple(fixture.reader, relation("owner")),
+    tuple(fixture.secondReader, "member"),
+    tuple(fixture.secondReader, relation("admin")),
+    tuple(fixture.secondReader, relation("approver")),
+    tuple(fixture.agent, "member"),
+    tuple(fixture.agent, relation("viewer")),
+    tuple(fixture.ownerWithoutMemberTuple, relation("owner")),
+    tuple("foreign", "member", fixture.workspaceId, fixture.foreignIssuer),
+    tuple("sibling-only", "member", fixture.siblingWorkspaceId),
+    tuple(fixture.reader, "member", fixture.siblingWorkspaceId),
+    tuple(fixture.reader, relation("owner"), fixture.siblingWorkspaceId),
+    tuple("stale-role", relation("viewer")),
+  ];
+  if (graphURL) {
+    const result = await graphCall(store + "/write", {
+      authorization_model_id: s.config.openfga.modelId,
+      writes: { tuple_keys: tuples },
+    });
+    assert.equal(result.status, 200);
+  }
+  const remove = async (target: Tuple) => {
+    if (graphURL) {
+      const reply = await graphCall(store + "/write", {
+        authorization_model_id: s.config.openfga.modelId,
+        deletes: { tuple_keys: [target] },
+      });
+      assert.equal(reply.status, 200);
+    }
+    const index = tuples.findIndex((current) => JSON.stringify(current) === JSON.stringify(target));
+    expect(index).toBeGreaterThanOrEqual(0);
+    tuples.splice(index, 1);
+  };
+  const provider = globalThis.fetch;
+  let profileReads = 0;
+  let graphReads = 0;
+  let profileFault = false;
+  let graphFault = false;
+  let kindFault = false;
+  let blocked = false;
+  let strictSSO = false;
+  let revoked = false;
+  let auditFault = false;
+  const profileToken = "directory-profile-test-token";
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (
+      url.pathname.startsWith("/v2/users/") &&
+      new Headers(init?.headers).get("authorization") === "Bearer " + profileToken
+    ) {
+      profileReads++;
+      const subject = url.pathname.split("/").at(-1)!;
+      if (profileFault) return new Response(null, { status: 503 });
+      const name = fixture.expected[subject]?.displayName;
+      if (name === undefined) return new Response(null, { status: 404 });
+      return Response.json({
+        user: {
+          userId: subject,
+          human: { profile: { displayName: name } },
+          email: "never-expose@example.test",
+          details: { resourceOwner: "never-expose-org" },
+        },
+      });
+    }
+    if (!url.pathname.startsWith("/stores/")) return provider(input, init);
+    graphReads++;
+    if (graphFault && url.pathname.endsWith("/read")) return new Response(null, { status: 503 });
+    if (graphURL) {
+      return url.pathname.endsWith("/authorization-models/" + s.config.openfga.modelId)
+        ? s.realFetch(url, init)
+        : graphCall(url.pathname, JSON.parse(String(init?.body)), init?.signal);
+    }
+    if (url.pathname.endsWith("/read")) {
+      const {
+        tuple_key: key,
+        consistency,
+        page_size,
+        continuation_token,
+      } = JSON.parse(String(init?.body));
+      assert.equal(consistency, "HIGHER_CONSISTENCY");
+      const matches = tuples.filter(
+        (row) =>
+          row.object === key.object &&
+          (!key.user || key.user === row.user) &&
+          (!key.relation || key.relation === row.relation),
+      );
+      const offset = Number(continuation_token ?? 0);
+      const next = offset + page_size;
+      return Response.json({
+        tuples: matches.slice(offset, next).map((key) => ({ key })),
+        continuation_token: next < matches.length ? String(next) : "",
+      });
+    }
+    if (url.pathname.endsWith("/check")) {
+      const {
+        tuple_key: key,
+        consistency,
+        authorization_model_id,
+      } = JSON.parse(String(init?.body));
+      assert.equal(consistency, "HIGHER_CONSISTENCY");
+      assert.equal(authorization_model_id, s.config.openfga.modelId);
+      const grants = tuples.filter((row) => row.object === key.object && row.user === key.user);
+      const permission = Object.keys(s.artifact.permissions).find(
+        (name) => s.artifact.permissions[name] === key.relation,
+      );
+      const allowed =
+        grants.some((row) => row.relation === "member") &&
+        Object.keys(s.artifact.roles).some(
+          (role) =>
+            s.manifest.roles[role].includes(permission) &&
+            grants.some((row) => row.relation === relation(role)),
+        );
+      return Response.json({ allowed });
+    }
+    return provider(input, init);
+  });
+
+  const pool = new Pool();
+  try {
+    s.options.storage.environment = s.config.environment;
+    s.options.storage.managed = {
+      allows: async () => !blocked,
+      workspace: async (id) => ({
+        productId: "ledger",
+        environment: s.config.environment,
+        workspaceId: id,
+        schemaVersion: 1,
+        name: id,
+        revision: "1",
+        lifecycle: "active",
+        mutationBlocked: blocked,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+      operations: (binding) => new OperationRecords(pool, binding, []),
+      source: () => {
+        throw new Error("the directory reads from OpenFGA");
+      },
+    };
+    s.options.storage.identity.check = async () => revoked;
+    s.options.tenantSSOPolicy = async (tenant) =>
+      strictSSO && tenant === fixture.workspaceId
+        ? {
+            organizationId: "north-org",
+            providerId: "north-sso",
+            policyVersion: "p2",
+            protocol: "saml",
+            maxAgeMs: 60_000,
+          }
+        : null;
+    const append = s.options.storage.appendAudit;
+    s.options.storage.appendAudit = async (event, signal) => {
+      if (auditFault && event.outcome === "allow") throw new Error("audit outage");
+      return append(event, signal);
+    };
+    s.options.membershipDirectory = {
+      permission: fixture.permission,
+      activeKeyId: "directory",
+      keys: { directory: Buffer.alloc(32, 7) },
+      resolveKind: async (id) => {
+        if (kindFault) throw new Error("registration unavailable");
+        return id.subject === fixture.agent ? "agent" : "human";
+      },
+      zitadel: {
+        displayNamePermission: fixture.displayNamePermission,
+        token: async (scope) => {
+          expect(scope).toEqual({
+            productId: "ledger",
+            environment: s.config.environment,
+            workspaceId: fixture.workspaceId,
+          });
+          return profileToken;
+        },
+      },
+    };
+    const signal = new AbortController().signal;
+    const open = (policy = "p1") =>
+      createHeimdall(
+        JSON.stringify(s.config),
+        JSON.stringify(s.manifest),
+        { ...s.options, policyVersion: policy },
+        { signal },
+      );
+    const runtime = await open();
+    const readerBearer = s.issue(fixture.reader);
+    const reader = await runtime.tokens.verify(readerBearer, { signal });
+    const other = await runtime.tokens.verify(s.issue(fixture.secondReader), { signal });
+    const directory = runtime.tenant(fixture.workspaceId).memberships!;
+    const plain = { limit: fixture.limit, signal };
+    const enriched = { ...plain, include: ["displayName"] as const };
+
+    const walk = async (query: typeof plain | typeof enriched) => {
+      const seen = new Map<string, unknown>();
+      let cursor = "";
+      let continuedFromEmpty = false;
+      for (let step = 0; step < 20; step++) {
+        const page = await directory.list(reader, { ...query, cursor });
+        expect(Object.keys(page).sort()).toEqual(["items", "nextCursor"]);
+        expect(page.items.length).toBeLessThanOrEqual(fixture.limit);
+        for (const item of page.items) {
+          const identity = decodeIdentity(item.principal);
+          expect(identity.issuer).toBe(s.config.issuer);
+          expect(seen.has(identity.subject)).toBe(false);
+          const expectedName =
+            "include" in query ? fixture.expected[identity.subject]?.displayName : undefined;
+          expect(item).toEqual({
+            principal: item.principal,
+            kind: fixture.expected[identity.subject]?.kind,
+            status: "active",
+            directRoles: fixture.expected[identity.subject]?.roles,
+            ...(expectedName === undefined ? {} : { displayName: expectedName }),
+          });
+          seen.set(identity.subject, item);
+        }
+        if (!page.nextCursor) break;
+        if (!page.items.length) continuedFromEmpty = true;
+        expect(page.nextCursor).not.toContain(s.config.openfga.modelId);
+        cursor = page.nextCursor;
+      }
+      expect([...seen.keys()].sort()).toEqual(Object.keys(fixture.expected).sort());
+      expect(continuedFromEmpty).toBe(true);
+    };
+    await walk(plain);
+    expect(profileReads).toBe(0);
+    await walk(enriched);
+    expect(profileReads).toBe(3);
+    const initial = await directory.list(reader, enriched);
+    const cursor = initial.nextCursor!;
+    expect(cursor).toBeTruthy();
+    const failure = (code: string) => expect.objectContaining({ code });
+    const beforeFailures = profileReads;
+    await expect(directory.list(other, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.copiedCursor),
+    );
+    await expect(
+      runtime.tenant(fixture.siblingWorkspaceId).memberships!.list(reader, { ...enriched, cursor }),
+    ).rejects.toEqual(failure(fixture.errors.differentScope));
+    await expect(directory.list(reader, { ...plain, cursor })).rejects.toEqual(
+      failure(fixture.errors.changedFields),
+    );
+    await expect(directory.list(reader, { ...enriched, cursor, limit: 2 })).rejects.toEqual(
+      failure(fixture.errors.changedLimit),
+    );
+    await expect(
+      directory.list(reader, { ...enriched, cursor: cursor.slice(0, -2) + "!!" }),
+    ).rejects.toEqual(failure(fixture.errors.tamperedCursor));
+    const nextRuntime = await open("p2");
+    const nextReader = await nextRuntime.tokens.verify(readerBearer, { signal });
+    await expect(
+      nextRuntime
+        .tenant(fixture.workspaceId)
+        .memberships!.list(nextReader, { ...enriched, cursor }),
+    ).rejects.toEqual(failure(fixture.errors.changedPolicy));
+    vi.mocked(Date.now).mockReturnValue(token.now + 900_000);
+    const refreshedReader = await runtime.tokens.verify(readerBearer, { signal });
+    await expect(directory.list(refreshedReader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.expiredCursor),
+    );
+    vi.mocked(Date.now).mockReturnValue(token.now);
+    expect(profileReads).toBe(beforeFailures);
+
+    revoked = true;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.revokedIdentity),
+    );
+    revoked = false;
+    strictSSO = true;
+    const beforeSSO = graphReads;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.newSSOPolicy),
+    );
+    expect(graphReads).toBe(beforeSSO);
+    strictSSO = false;
+    blocked = true;
+    const calls = graphReads;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.blockedWorkspace),
+    );
+    expect(graphReads).toBe(calls);
+    blocked = false;
+    graphFault = true;
+    await expect(directory.list(reader, plain)).rejects.toEqual(
+      failure(fixture.errors.graphOutage),
+    );
+    graphFault = false;
+    kindFault = true;
+    await expect(directory.list(reader, plain)).rejects.toEqual(failure(fixture.errors.noKind));
+    kindFault = false;
+    expect(profileReads).toBe(beforeFailures);
+    profileFault = true;
+    await expect(directory.list(reader, enriched)).rejects.toEqual(
+      failure(fixture.errors.profileOutage),
+    );
+    profileFault = false;
+    auditFault = true;
+    await expect(directory.list(reader, plain)).rejects.toEqual(
+      failure(fixture.errors.auditOutage),
+    );
+    auditFault = false;
+    await expect(directory.list(reader, { ...plain, signal: AbortSignal.abort() })).rejects.toEqual(
+      failure(fixture.errors.cancelled),
+    );
+
+    await remove(tuple(fixture.reader, relation("owner")));
+    const beforeDenied = profileReads;
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.profileDenied),
+    );
+    await expect(directory.list(reader, plain)).resolves.toMatchObject({
+      items: expect.any(Array),
+    });
+    await remove(tuple(fixture.reader, "member"));
+    await expect(directory.list(reader, { ...enriched, cursor })).rejects.toEqual(
+      failure(fixture.errors.directoryDenied),
+    );
+    expect(profileReads).toBe(beforeDenied);
+    const receipts = s.events.filter((event) => event.action === "membership.list");
+    expect(receipts.map((event) => event.outcome)).toEqual(
+      expect.arrayContaining(["requested", "allow", "deny", "invalid", "unavailable"]),
+    );
+    expect(receipts.every((event) => JSON.stringify(event.attributes) === "{}")).toBe(true);
+  } finally {
+    await pool.end();
+  }
+}, 30_000);
+
+const snapshot = read("permission-snapshot-v1.json") as {
+  permissions: string[];
+  requested: string[];
+  allowed: string[];
+  chunks: number[];
+  batchSize: number;
+};
+const expectedSnapshot = snapshot.requested.map((permission) => ({
+  permission,
+  allowed: snapshot.allowed.includes(permission),
+}));
+
+test("permission snapshots preserve action order, scope, item receipts and individual parity", async () => {
+  const s = setup("snapshots");
+  const call = { signal: new AbortController().signal };
+  const auth = await createHeimdall(
+    JSON.stringify(s.config),
+    JSON.stringify(s.manifest),
+    { ...s.options, permissionBatchSize: snapshot.batchSize },
+    call,
+  );
+  const actor = await auth.tokens.verify(raw, call);
+  const tenant = auth.tenant("acme");
+  const started = s.events.length;
+  const actions = snapshot.requested.slice();
+  const pending = tenant.checkPermissions(actor, actions, call);
+  actions.fill("invoice.approve");
+  expect(await pending).toEqual(expectedSnapshot);
+  expect(s.order.filter((r) => r.startsWith("batch."))).toEqual(
+    snapshot.chunks.map((n) => "batch." + n),
+  );
+  const events = s.events.slice(started);
+  expect(events).toHaveLength(82);
+  const items = events.filter((e) => e.parentDecisionId === events[0]?.decisionId);
+  expect(items).toHaveLength(80);
+  expect(new Set(items.map((e) => e.decisionId)).size).toBe(40);
+  expect(
+    items
+      .filter((e) => e.outcome !== "requested")
+      .map((e) => ({ permission: e.permission, allowed: e.outcome === "allow" })),
+  ).toEqual(expectedSnapshot);
+  expect(await tenant.permissions(actor, call)).toEqual(snapshot.allowed);
+  expect(await auth.tenant("missing").permissions(actor, call)).toEqual([]);
+  for (const { permission, allowed } of expectedSnapshot)
+    expect(await tenant.can(actor, permission, call)).toBe(allowed);
+  const before = s.order.length;
+  expect(await tenant.checkPermissions(actor, [], call)).toEqual([]);
+  for (const names of [
+    ["bogus"],
+    ["invoice.read", "invoice.read"],
+    Array<string>(257).fill("invoice.read"),
+  ])
+    await expect(tenant.checkPermissions(actor, names, call)).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+  await expect(tenant.checkPermissions({ ...actor }, [], call)).rejects.toMatchObject({
+    code: "unauthenticated",
+  });
+  expect(s.order.length).toBe(before);
+});
+
+test.each([
+  { fault: "none", code: "ok", graph: 6, completed: 40, unavailable: 0, cancelled: 0 },
+  { fault: "second", code: "unavailable", graph: 2, completed: 7, unavailable: 33, cancelled: 0 },
+  { fault: "cancelled", code: "cancelled", graph: 1, completed: 7, unavailable: 0, cancelled: 33 },
+  {
+    fault: "bad-request-receipt",
+    code: "audit_unavailable",
+    graph: 0,
+    completed: 0,
+    unavailable: 0,
+    cancelled: 0,
+  },
+  {
+    fault: "bad-completion-receipt",
+    code: "audit_unavailable",
+    graph: 6,
+    completed: 40,
+    unavailable: 0,
+    cancelled: 0,
+  },
+])(
+  "permission snapshots batch child receipts with $fault",
+  async ({ fault, code, graph, completed, unavailable, cancelled }) => {
+    const s = setup("snapshots");
+    s.fga.fault = fault;
+    s.options.storage.managed = {
+      source: () => ({ scan: async () => ({ exhausted: true, items: [] }) }),
+      allows: async () => true,
+      workspace: async (workspaceId) => ({
+        schemaVersion: 1,
+        productId: "ledger",
+        environment: "production",
+        workspaceId,
+        name: "acme",
+        lifecycle: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        mutationBlocked: false,
+        revision: "23",
+      }),
+    };
+    const controller = new AbortController();
+    const originalFetch = globalThis.fetch;
+    let dispatches = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/batch-check") && ++dispatches === 2 && fault === "cancelled") {
+        controller.abort();
+        throw new Error("graph call cancelled");
+      }
+      return originalFetch(input, init);
+    });
+    const groups: (readonly Record<string, unknown>[])[] = [];
+    const finalizeSignals: boolean[] = [];
+    s.options.storage.appendAuditBatch = async (events, signal) => {
+      const phase = events[0]?.outcome === "requested" ? "request" : "completion";
+      groups.push(events);
+      finalizeSignals.push(signal.aborted);
+      s.order.push("audit." + phase);
+      const receipts = events.map((event) => ({
+        productId: String(event.productId),
+        environment: String(event.environment),
+        eventId: String(event.eventId),
+        recordedAt: Number(event.recordedAt),
+        payloadDigest: auditDigest(event),
+      }));
+      if (fault === "bad-" + phase + "-receipt") receipts.reverse();
+      return receipts;
+    };
+    const call = { signal: controller.signal };
+    const auth = await createHeimdall(
+      JSON.stringify(s.config),
+      JSON.stringify(s.manifest),
+      { ...s.options, permissionBatchSize: snapshot.batchSize },
+      call,
+    );
+    const actor = await auth.tokens.verify(raw, call);
+    const result = await auth
+      .tenant("acme")
+      .checkPermissions(actor, snapshot.requested, call)
+      .catch((error: unknown) => (error instanceof HeimdallError ? error.code : "unknown"));
+    expect(result).toEqual(code === "ok" ? expectedSnapshot : code);
+    expect(
+      s.order.filter((value) => value.startsWith("batch.") || value.startsWith("audit.")),
+    ).toEqual([
+      "audit.request",
+      ...snapshot.chunks.slice(0, graph).map((n) => "batch." + n),
+      ...(graph ? ["audit.completion"] : []),
+    ]);
+    expect(s.events.filter((event) => event.parentDecisionId !== undefined)).toEqual([]);
+    expect(groups.map((group) => group.length)).toEqual(graph ? [40, 40] : [40]);
+    expect(finalizeSignals).toEqual(graph ? [false, false] : [false]);
+    expect(new Set(groups.flat().map((event) => JSON.stringify(event.attributes)))).toEqual(
+      new Set(['{"workspaceRevision":"23"}']),
+    );
+    const terminals = groups[1] ?? [];
+    expect(terminals.filter((e) => e.outcome === "allow" || e.outcome === "deny")).toHaveLength(
+      completed,
+    );
+    expect(terminals.filter((e) => e.outcome === "unavailable")).toHaveLength(unavailable);
+    expect(terminals.filter((e) => e.outcome === "cancelled")).toHaveLength(cancelled);
+    expect(terminals.map((event) => event.decisionId)).toEqual(
+      graph ? groups[0]!.map((event) => event.decisionId) : [],
+    );
+  },
+);
+
+test("the Effect service checks a snapshot at each evaluation", async () => {
+  const s = setup("snapshots");
+  const layer = HeimdallService.layer(
+    JSON.stringify(s.config),
+    JSON.stringify(s.manifest),
+    s.options,
+  );
+  const program = Effect.gen(function* () {
+    const auth = yield* HeimdallService;
+    const actor = yield* auth.tokens.verify(raw);
+    const tenant = yield* auth.tenant("acme");
+    const check = tenant.checkPermissions(actor, snapshot.requested);
+    expect(yield* check).toEqual(expectedSnapshot);
+    expect(yield* check).toEqual(expectedSnapshot);
+    expect(yield* tenant.permissions(actor)).toEqual(snapshot.allowed);
+  });
+  await Effect.runPromise(Effect.provide(program, layer));
+  expect(s.order.filter((r) => r === "batch.40")).toHaveLength(3);
+});
+
+test.each(["second", "revision", "audit", "blocked"] as const)(
+  "permission snapshots fail closed on %s",
+  async (fault) => {
+    const s = setup("snapshots");
+    s.fga.fault = fault;
+    let revision = 1;
+    s.options.storage.managed = {
+      source() {
+        throw new Error("unused");
+      },
+      allows: async () => true,
+      workspace: async (workspaceId) => ({
+        schemaVersion: 1,
+        productId: "ledger",
+        environment: "production",
+        workspaceId,
+        name: "acme",
+        lifecycle: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        mutationBlocked: fault === "blocked",
+        revision: String(fault === "revision" ? ++revision : revision),
+      }),
+    };
+    const append = s.options.storage.appendAudit;
+    let failed = false;
+    s.options.storage.appendAudit = async (e, signal) => {
+      if (!failed && fault === "audit" && e.parentDecisionId && e.outcome === "allow") {
+        failed = true;
+        throw new Error("offline");
+      }
+      return append(e, signal);
+    };
+    const call = { signal: new AbortController().signal };
+    const auth = await createHeimdall(
+      JSON.stringify(s.config),
+      JSON.stringify(s.manifest),
+      { ...s.options, permissionBatchSize: snapshot.batchSize },
+      call,
+    );
+    const actor = await auth.tokens.verify(raw, call);
+    await expect(auth.tenant("acme").permissions(actor, call)).rejects.toMatchObject({
+      code: fault === "audit" ? "audit_unavailable" : "unavailable",
+    });
+    expect(s.events.at(-1)).toMatchObject({ action: "permissions.list", outcome: "unavailable" });
+    const completed = s.events.filter(
+      (e) => e.parentDecisionId && e.outcome !== "requested" && e.outcome !== "unavailable",
+    );
+    const counts = { second: 7, revision: 40, blocked: 0, audit: 39 };
+    expect(completed).toHaveLength(counts[fault]);
+  },
+);
+
+test.each([false, true])(
+  "legacy guard registration fails on the Promise and Effect surfaces with managed storage %s",
+  async (managed) => {
+    const state = setup();
+    if (managed) {
+      state.options.storage.managed = {
+        allows: async () => true,
+        source: () => ({ scan: async () => ({ exhausted: true, items: [] }) }),
+      };
+    }
+    const config = JSON.stringify(state.config);
+    const manifest = JSON.stringify(state.manifest);
+    const resolve = vi.fn<Operation<string, string, string>["resolve"]>();
+    const execute = vi.fn<Operation<string, string, string>["execute"]>();
+    const operation: Operation<string, string, string> = {
+      action: "invoice.approve",
+      resolve,
+      requireAll: () => [{ permission: "invoice.approve" }],
+      execute,
+    };
+    const signal = AbortSignal.timeout(5000);
+    const sdk = await createHeimdall(config, manifest, state.options, { signal });
+    const actor = await sdk.tokens.verify(raw, { signal });
+    expect(actor.kind).toBe("human");
+    expect(() => sdk.tenant("north").guard(operation)).toThrow("invalid_argument");
+    const disabled = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sdk = yield* makeHeimdall(config, manifest, state.options);
+          const actor = yield* sdk.tokens.verify(raw);
+          const tenant = yield* sdk.tenant("north");
+          return yield* Effect.flip(tenant.guard(operation)(actor, "invoice-42"));
+        }),
+      ),
+    );
+    expect(disabled).toMatchObject({ code: "invalid_argument" });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  },
+);

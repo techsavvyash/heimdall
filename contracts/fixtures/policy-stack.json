@@ -1,0 +1,1782 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "productId": "ledger",
+    "version": 3,
+    "clients": {
+      "web": {
+        "redirectUris": ["https://ledger.example.com/auth/callback"]
+      }
+    },
+    "permissions": [
+      "invoice.read",
+      "invoice.approve",
+      "members.manage",
+      "invoice.delete",
+      "report.export_0",
+      "report.export_1",
+      "report.export_2",
+      "report.export_3",
+      "report.export_4",
+      "report.export_5",
+      "report.export_6",
+      "report.export_7",
+      "report.export_8",
+      "report.export_9",
+      "report.export_10",
+      "report.export_11",
+      "report.export_12",
+      "report.export_13",
+      "report.export_14",
+      "report.export_15",
+      "report.export_16",
+      "report.export_17",
+      "report.export_18",
+      "report.export_19",
+      "report.export_20",
+      "report.export_21",
+      "report.export_22",
+      "report.export_23",
+      "report.export_24",
+      "report.export_25",
+      "report.export_26",
+      "report.export_27",
+      "report.export_28",
+      "report.export_29",
+      "report.export_30",
+      "report.export_31",
+      "report.export_32",
+      "report.export_33",
+      "report.export_34",
+      "report.export_35"
+    ],
+    "roles": {
+      "viewer": [
+        "invoice.read",
+        "report.export_0",
+        "report.export_3",
+        "report.export_6",
+        "report.export_9",
+        "report.export_12",
+        "report.export_15",
+        "report.export_18",
+        "report.export_21",
+        "report.export_24",
+        "report.export_27",
+        "report.export_30",
+        "report.export_33"
+      ],
+      "approver": ["invoice.read", "invoice.approve"],
+      "admin": ["invoice.read", "members.manage"],
+      "owner": [
+        "invoice.read",
+        "invoice.approve",
+        "members.manage",
+        "invoice.delete",
+        "report.export_0",
+        "report.export_1",
+        "report.export_2",
+        "report.export_3",
+        "report.export_4",
+        "report.export_5",
+        "report.export_6",
+        "report.export_7",
+        "report.export_8",
+        "report.export_9",
+        "report.export_10",
+        "report.export_11",
+        "report.export_12",
+        "report.export_13",
+        "report.export_14",
+        "report.export_15",
+        "report.export_16",
+        "report.export_17",
+        "report.export_18",
+        "report.export_19",
+        "report.export_20",
+        "report.export_21",
+        "report.export_22",
+        "report.export_23",
+        "report.export_24",
+        "report.export_25",
+        "report.export_26",
+        "report.export_27",
+        "report.export_28",
+        "report.export_29",
+        "report.export_30",
+        "report.export_31",
+        "report.export_32",
+        "report.export_33",
+        "report.export_34",
+        "report.export_35"
+      ],
+      "editor": ["invoice.read", "invoice.approve", "invoice.delete", "members.manage"]
+    },
+    "ownerRole": "owner",
+    "delegation": {
+      "admin": ["viewer", "approver"],
+      "owner": ["viewer", "approver", "admin", "editor"]
+    },
+    "resources": {
+      "invoice": {
+        "relations": {
+          "reviewer": {
+            "kind": "user",
+            "manage": "manage"
+          },
+          "workspace_viewers": {
+            "kind": "workspace_members",
+            "manage": "manage"
+          },
+          "author": {
+            "kind": "user",
+            "manage": "manage"
+          }
+        },
+        "permissions": {
+          "approve": [["workspace:invoice.approve"]],
+          "manage": [["workspace:members.manage"]],
+          "read": [["workspace:invoice.read"], ["relation:workspace_viewers"]],
+          "review": [["relation:reviewer", "workspace:invoice.read"]]
+        }
+      },
+      "expense": {
+        "relations": {
+          "author": {
+            "kind": "user",
+            "manage": "manage"
+          }
+        },
+        "permissions": {
+          "manage": [["workspace:members.manage"]],
+          "approve": [["workspace:invoice.approve"]]
+        }
+      }
+    },
+    "workspaceRoleControls": {
+      "editPredefined": true,
+      "protectedPermissions": ["members.manage", "invoice.delete"],
+      "customRoles": {
+        "enabled": true,
+        "allowedPermissions": ["invoice.read", "invoice.approve"],
+        "assignmentRoles": ["owner", "viewer"]
+      }
+    },
+    "rolePolicy": {
+      "viewer": {
+        "invoice.approve": {
+          "adjustable": true,
+          "default": false
+        }
+      }
+    }
+  },
+  "binding": {
+    "productId": "ledger",
+    "manifestVersion": 3,
+    "clientKey": "web"
+  },
+  "expected": {
+    "model": {
+      "schema_version": "1.1",
+      "type_definitions": [
+        {
+          "type": "user"
+        },
+        {
+          "type": "workspace",
+          "relations": {
+            "member": {
+              "this": {}
+            },
+            "r_0": {
+              "this": {}
+            },
+            "e_0": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_0"
+                    }
+                  }
+                ]
+              }
+            },
+            "r_1": {
+              "this": {}
+            },
+            "e_1": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_1"
+                    }
+                  }
+                ]
+              }
+            },
+            "r_2": {
+              "this": {}
+            },
+            "e_2": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_2"
+                    }
+                  }
+                ]
+              }
+            },
+            "r_3": {
+              "this": {}
+            },
+            "e_3": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "r_4": {
+              "this": {}
+            },
+            "e_4": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_4"
+                    }
+                  }
+                ]
+              }
+            },
+            "ap_0": {
+              "this": {}
+            },
+            "cp_0": {
+              "this": {}
+            },
+            "p_0": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_1"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_2"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "ap_0"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "cp_0"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_1": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_2"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "cp_1": {
+              "this": {}
+            },
+            "p_2": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_0"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_1"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_2"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "cp_1"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_3": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_0"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_2"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_4": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_5": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_6": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_7": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_8": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_9": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_10": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_11": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_12": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_13": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_14": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_15": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_16": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_17": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_18": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_19": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_20": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_21": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_22": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_23": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_24": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_25": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_26": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_27": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_28": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_29": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_30": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_31": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_32": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_33": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_34": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_35": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_36": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_37": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_38": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "p_39": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_4"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "d_0": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "d_1": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_0"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "d_2": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "computedUserset": {
+                      "relation": "r_3"
+                    }
+                  }
+                ]
+              }
+            },
+            "d_3": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "difference": {
+                      "base": {
+                        "computedUserset": {
+                          "relation": "member"
+                        }
+                      },
+                      "subtract": {
+                        "computedUserset": {
+                          "relation": "member"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "d_4": {
+              "intersection": {
+                "child": [
+                  {
+                    "computedUserset": {
+                      "relation": "member"
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_0"
+                          }
+                        },
+                        {
+                          "computedUserset": {
+                            "relation": "r_3"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "metadata": {
+            "relations": {
+              "member": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_0": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_1": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_2": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_3": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_4": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "ap_0": {
+                "directly_related_user_types": [
+                  {
+                    "type": "workspace",
+                    "relation": "r_4"
+                  }
+                ]
+              },
+              "cp_0": {
+                "directly_related_user_types": [
+                  {
+                    "type": "workspace_role",
+                    "relation": "member"
+                  }
+                ]
+              },
+              "cp_1": {
+                "directly_related_user_types": [
+                  {
+                    "type": "workspace_role",
+                    "relation": "member"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "resource_expense",
+          "relations": {
+            "parent": {
+              "this": {}
+            },
+            "r_0": {
+              "this": {}
+            },
+            "m_0": {
+              "computedUserset": {
+                "relation": "p_1"
+              }
+            },
+            "p_0": {
+              "intersection": {
+                "child": [
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "member"
+                      }
+                    }
+                  },
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "p_0"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "p_1": {
+              "intersection": {
+                "child": [
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "member"
+                      }
+                    }
+                  },
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "p_3"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "metadata": {
+            "relations": {
+              "parent": {
+                "directly_related_user_types": [
+                  {
+                    "type": "workspace"
+                  }
+                ]
+              },
+              "r_0": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "resource_invoice",
+          "relations": {
+            "parent": {
+              "this": {}
+            },
+            "r_0": {
+              "this": {}
+            },
+            "m_0": {
+              "computedUserset": {
+                "relation": "p_1"
+              }
+            },
+            "r_1": {
+              "this": {}
+            },
+            "m_1": {
+              "computedUserset": {
+                "relation": "p_1"
+              }
+            },
+            "r_2": {
+              "this": {}
+            },
+            "m_2": {
+              "computedUserset": {
+                "relation": "p_1"
+              }
+            },
+            "p_0": {
+              "intersection": {
+                "child": [
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "member"
+                      }
+                    }
+                  },
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "p_0"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "p_1": {
+              "intersection": {
+                "child": [
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "member"
+                      }
+                    }
+                  },
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "p_3"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "p_2": {
+              "intersection": {
+                "child": [
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "member"
+                      }
+                    }
+                  },
+                  {
+                    "union": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_2"
+                          }
+                        },
+                        {
+                          "tupleToUserset": {
+                            "tupleset": {
+                              "relation": "parent"
+                            },
+                            "computedUserset": {
+                              "relation": "p_2"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "p_3": {
+              "intersection": {
+                "child": [
+                  {
+                    "tupleToUserset": {
+                      "tupleset": {
+                        "relation": "parent"
+                      },
+                      "computedUserset": {
+                        "relation": "member"
+                      }
+                    }
+                  },
+                  {
+                    "intersection": {
+                      "child": [
+                        {
+                          "computedUserset": {
+                            "relation": "r_1"
+                          }
+                        },
+                        {
+                          "tupleToUserset": {
+                            "tupleset": {
+                              "relation": "parent"
+                            },
+                            "computedUserset": {
+                              "relation": "p_2"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "metadata": {
+            "relations": {
+              "parent": {
+                "directly_related_user_types": [
+                  {
+                    "type": "workspace"
+                  }
+                ]
+              },
+              "r_0": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_1": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              },
+              "r_2": {
+                "directly_related_user_types": [
+                  {
+                    "type": "workspace",
+                    "relation": "member"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "workspace_role",
+          "relations": {
+            "member": {
+              "this": {}
+            }
+          },
+          "metadata": {
+            "relations": {
+              "member": {
+                "directly_related_user_types": [
+                  {
+                    "type": "role_membership",
+                    "relation": "identity"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "role_membership",
+          "relations": {
+            "identity": {
+              "this": {}
+            }
+          },
+          "metadata": {
+            "relations": {
+              "identity": {
+                "directly_related_user_types": [
+                  {
+                    "type": "user"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "modelHash": "21834f98edb1e73ddb409d0bbe2028465c87965a83009e8a232f2f53ebacbeb8",
+    "roles": {
+      "admin": {
+        "assignment": "r_0",
+        "effective": "e_0",
+        "delegate": "d_0"
+      },
+      "approver": {
+        "assignment": "r_1",
+        "effective": "e_1",
+        "delegate": "d_1"
+      },
+      "editor": {
+        "assignment": "r_2",
+        "effective": "e_2",
+        "delegate": "d_2"
+      },
+      "owner": {
+        "assignment": "r_3",
+        "effective": "e_3",
+        "delegate": "d_3"
+      },
+      "viewer": {
+        "assignment": "r_4",
+        "effective": "e_4",
+        "delegate": "d_4"
+      }
+    },
+    "permissions": {
+      "invoice.approve": "p_0",
+      "invoice.delete": "p_1",
+      "invoice.read": "p_2",
+      "members.manage": "p_3",
+      "report.export_0": "p_4",
+      "report.export_1": "p_5",
+      "report.export_10": "p_6",
+      "report.export_11": "p_7",
+      "report.export_12": "p_8",
+      "report.export_13": "p_9",
+      "report.export_14": "p_10",
+      "report.export_15": "p_11",
+      "report.export_16": "p_12",
+      "report.export_17": "p_13",
+      "report.export_18": "p_14",
+      "report.export_19": "p_15",
+      "report.export_2": "p_16",
+      "report.export_20": "p_17",
+      "report.export_21": "p_18",
+      "report.export_22": "p_19",
+      "report.export_23": "p_20",
+      "report.export_24": "p_21",
+      "report.export_25": "p_22",
+      "report.export_26": "p_23",
+      "report.export_27": "p_24",
+      "report.export_28": "p_25",
+      "report.export_29": "p_26",
+      "report.export_3": "p_27",
+      "report.export_30": "p_28",
+      "report.export_31": "p_29",
+      "report.export_32": "p_30",
+      "report.export_33": "p_31",
+      "report.export_34": "p_32",
+      "report.export_35": "p_33",
+      "report.export_4": "p_34",
+      "report.export_5": "p_35",
+      "report.export_6": "p_36",
+      "report.export_7": "p_37",
+      "report.export_8": "p_38",
+      "report.export_9": "p_39"
+    },
+    "resources": {
+      "expense": {
+        "type": "resource_expense",
+        "relations": {
+          "author": {
+            "assignment": "r_0",
+            "manage": "m_0",
+            "kind": "user"
+          }
+        },
+        "permissions": {
+          "approve": "p_0",
+          "manage": "p_1"
+        }
+      },
+      "invoice": {
+        "type": "resource_invoice",
+        "relations": {
+          "author": {
+            "assignment": "r_0",
+            "manage": "m_0",
+            "kind": "user"
+          },
+          "reviewer": {
+            "assignment": "r_1",
+            "manage": "m_1",
+            "kind": "user"
+          },
+          "workspace_viewers": {
+            "assignment": "r_2",
+            "manage": "m_2",
+            "kind": "workspace_members"
+          }
+        },
+        "permissions": {
+          "approve": "p_0",
+          "manage": "p_1",
+          "read": "p_2",
+          "review": "p_3"
+        }
+      }
+    },
+    "rolePolicy": {
+      "adjustments": {
+        "viewer": {
+          "invoice.approve": {
+            "relation": "ap_0",
+            "assignment": "r_4",
+            "default": false
+          }
+        }
+      },
+      "customPermissions": {
+        "invoice.approve": "cp_0",
+        "invoice.read": "cp_1"
+      },
+      "assignmentRoles": ["owner", "viewer"]
+    }
+  }
+}

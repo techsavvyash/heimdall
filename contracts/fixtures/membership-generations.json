@@ -1,0 +1,91 @@
+{
+  "reads": [
+    {
+      "name": "active lifetime",
+      "row": [true, "active", false, "2", true, false],
+      "expected": 2
+    },
+    {
+      "name": "largest safe generation",
+      "row": [true, "active", false, "9007199254740991", true, false],
+      "expected": 9007199254740991
+    },
+    {
+      "name": "missing workspace",
+      "row": [true, null, null, null, null, false],
+      "expected": 0
+    },
+    {
+      "name": "missing principal",
+      "row": [true, "active", false, null, null, false],
+      "expected": 0
+    },
+    {
+      "name": "revoked lifetime",
+      "row": [true, "active", false, "2", false, false],
+      "expected": 0
+    },
+    {
+      "name": "identity denial wins",
+      "row": [true, "active", false, "2", true, true],
+      "expected": 0
+    },
+    {
+      "name": "suspended workspace",
+      "row": [true, "suspended", false, "2", true, false],
+      "expected": 0
+    },
+    {
+      "name": "retired workspace",
+      "row": [true, "tombstoned", false, "2", false, false],
+      "expected": 0
+    },
+    {
+      "name": "uncertain mutation",
+      "row": [true, "active", true, "2", true, false],
+      "expected": "unavailable"
+    },
+    {
+      "name": "incompatible storage",
+      "row": [false, "active", false, "2", true, false],
+      "expected": "unavailable"
+    },
+    {
+      "name": "incomplete generation",
+      "row": [true, "active", false, "2", null, false],
+      "expected": "unavailable"
+    },
+    {
+      "name": "unsafe generation",
+      "row": [true, "active", false, "9007199254740992", true, false],
+      "expected": "unavailable"
+    },
+    {
+      "name": "noncanonical generation",
+      "row": [true, "active", false, "02", true, false],
+      "expected": "unavailable"
+    }
+  ],
+  "lifecycle": [
+    { "kind": "create_workspace", "owner": 1, "member": 0 },
+    { "kind": "add_member", "owner": 1, "member": 1 },
+    { "kind": "assign_roles", "owner": 1, "member": 1 },
+    { "kind": "grant_owner", "owner": 1, "member": 1 },
+    { "kind": "transfer_owner", "owner": 1, "member": 1 },
+    { "kind": "revoke_owner", "owner": 1, "member": 1 },
+    { "kind": "remove_member", "owner": 1, "member": 0 },
+    { "kind": "add_member", "owner": 1, "member": 2, "recover": true },
+    { "kind": "deny", "owner": 1, "member": 0 },
+    { "kind": "assign_roles", "owner": 1, "member": 0 },
+    { "kind": "release", "owner": 1, "member": 0 },
+    { "kind": "assign_roles", "owner": 1, "member": 0 },
+    { "kind": "add_member", "owner": 1, "member": 3 },
+    { "kind": "import_owner", "owner": 1, "member": 3 },
+    { "kind": "remove_owner", "owner": 1, "member": 0 },
+    { "kind": "import_owner", "owner": 1, "member": 4 },
+    { "kind": "deny", "owner": 1, "member": 0 },
+    { "kind": "assign_roles", "owner": 1, "member": 0 },
+    { "kind": "release_approved", "owner": 1, "member": 5 },
+    { "kind": "retire_workspace", "owner": 0, "member": 0 }
+  ]
+}

@@ -1,0 +1,155 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "productId": "documents",
+    "version": 1,
+    "clients": {
+      "web": { "redirectUris": ["https://documents.example.test/callback"] }
+    },
+    "permissions": ["document.read", "document.publish", "document.delete"],
+    "roles": {
+      "reader": ["document.read"],
+      "publisher": ["document.publish"],
+      "owner": ["document.read", "document.publish", "document.delete"]
+    },
+    "ownerRole": "owner",
+    "delegation": {
+      "owner": ["reader", "publisher"]
+    }
+  },
+  "issuer": "https://identity.example.test",
+  "environment": "test",
+  "policyVersion": "v1",
+  "startAt": 1800000000000,
+  "identityFreshnessMs": 5000,
+  "clientPolicies": [
+    {
+      "clientId": "web",
+      "principals": ["human"],
+      "modes": ["independent"],
+      "allGranted": true,
+      "administration": ["roles.list"]
+    },
+    {
+      "clientId": "restricted",
+      "principals": ["human"],
+      "modes": ["independent"],
+      "permissions": [{ "permission": "document.read", "requiredScope": "app:document.read" }]
+    }
+  ],
+  "identities": [
+    { "label": "reader", "subject": "person-1", "clientId": "web", "expiresAt": 1800000020000 },
+    {
+      "label": "publisher",
+      "subject": "person-2",
+      "clientId": "web",
+      "expiresAt": 1800000020000
+    },
+    {
+      "label": "scoped",
+      "subject": "person-2",
+      "clientId": "restricted",
+      "grantedScopes": ["openid", "app:document.read"],
+      "expiresAt": 1800000020000
+    },
+    {
+      "label": "unscoped",
+      "subject": "person-2",
+      "clientId": "restricted",
+      "expiresAt": 1800000020000
+    },
+    { "label": "visitor", "subject": "person-3", "clientId": "web", "expiresAt": 1800000020000 },
+    {
+      "label": "expiring",
+      "subject": "person-1",
+      "clientId": "web",
+      "expiresAt": 1800000002000
+    }
+  ],
+  "members": [
+    { "workspaceId": "north", "subject": "person-1", "roles": ["reader"] },
+    { "workspaceId": "north", "subject": "person-2", "roles": ["reader", "publisher"] },
+    { "workspaceId": "south", "subject": "person-2", "roles": ["owner"] }
+  ],
+  "requested": ["document.read", "document.delete", "document.publish"],
+  "decisions": [
+    {
+      "name": "reader",
+      "label": "reader",
+      "workspaceId": "north",
+      "roles": ["reader"],
+      "allowed": ["document.read"]
+    },
+    {
+      "name": "publisher",
+      "label": "publisher",
+      "workspaceId": "north",
+      "roles": ["publisher", "reader"],
+      "allowed": ["document.publish", "document.read"]
+    },
+    {
+      "name": "owner in sibling workspace",
+      "label": "publisher",
+      "workspaceId": "south",
+      "roles": ["owner"],
+      "allowed": ["document.delete", "document.publish", "document.read"]
+    },
+    {
+      "name": "outside the workspace",
+      "label": "reader",
+      "workspaceId": "south",
+      "roles": [],
+      "allowed": []
+    },
+    {
+      "name": "same subject through a scoped client",
+      "label": "scoped",
+      "workspaceId": "north",
+      "roles": [],
+      "allowed": ["document.read"]
+    },
+    {
+      "name": "same subject without the required client scope",
+      "label": "unscoped",
+      "workspaceId": "north",
+      "roles": [],
+      "allowed": []
+    },
+    {
+      "name": "authenticated nonmember",
+      "label": "visitor",
+      "workspaceId": "north",
+      "roles": [],
+      "allowed": []
+    }
+  ],
+  "boundaries": [
+    { "name": "before expiry", "label": "expiring", "offsetMs": 1999, "outcome": "allowed" },
+    { "name": "exact expiry", "label": "expiring", "offsetMs": 2000, "outcome": "unauthenticated" },
+    { "name": "after expiry", "label": "expiring", "offsetMs": 2001, "outcome": "unauthenticated" },
+    {
+      "name": "before freshness cutoff",
+      "label": "reader",
+      "offsetMs": 4999,
+      "outcome": "allowed"
+    },
+    {
+      "name": "exact freshness cutoff",
+      "label": "reader",
+      "offsetMs": 5000,
+      "outcome": "unavailable"
+    },
+    {
+      "name": "after freshness cutoff",
+      "label": "reader",
+      "offsetMs": 5001,
+      "outcome": "unavailable"
+    },
+    { "name": "clock moved backward", "label": "reader", "offsetMs": -1, "outcome": "unavailable" }
+  ],
+  "failures": [
+    { "dependency": "identity", "code": "unavailable", "authenticationAffected": true },
+    { "dependency": "authorization", "code": "unavailable", "authenticationAffected": false },
+    { "dependency": "audit", "code": "audit_unavailable", "authenticationAffected": true }
+  ]
+}

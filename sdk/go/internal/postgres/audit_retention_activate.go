@@ -98,7 +98,7 @@ func retentionReadinessArgs() []any {
 	return []any{sessionChecksum, decisionChecksum, capacityUpgradeChecksums[0], capacityUpgradeChecksums[1], pq.Array(retentionUpgradeChecksums[:]), retentionUpgradeChecksums[0]}
 }
 func CheckRetentionReadiness(ctx context.Context, db *sql.DB) error {
-	return checkReadiness(ctx, db, retentionReadinessSQL, retentionReadinessArgs()...)
+	return checkReadiness(ctx, db, legacyRetentionReadinessSQL, retentionReadinessArgs()...)
 }
 
 const retentionV4ReadinessSQL = `SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
@@ -129,7 +129,19 @@ const retentionV5ProtocolSQL = `(EXISTS(SELECT 1 FROM heimdall.schema_metadata W
  AND to_regclass('heimdall_retention.hold_release_reservations') IS NOT NULL)`
 
 var retentionV5ReadinessSQL = strings.Replace(retentionV4ReadinessSQL, retentionV4ProtocolSQL, retentionV5ProtocolSQL, 1)
-var retentionReadinessSQL = strings.Replace(retentionV4ReadinessSQL, retentionV4ProtocolSQL, "("+retentionV4ProtocolSQL+" OR "+retentionV5ProtocolSQL+")", 1)
+
+const retentionV6ProtocolSQL = `(EXISTS(SELECT 1 FROM heimdall.schema_metadata WHERE singleton AND database_version=6 AND state='ready' AND reader_min=6 AND reader_max=6 AND writer_min=6 AND writer_max=6)
+ AND (SELECT count(*) FROM heimdall.migrations)=6
+ AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=5 AND checksum='` + holdReleaseMigrationChecksum + `')
+ AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=6 AND checksum='` + v06FoundationChecksum + `')
+ AND to_regclass('heimdall_retention.hold_release_capacity') IS NOT NULL
+ AND to_regclass('heimdall_retention.hold_release_reservations') IS NOT NULL
+ AND to_regclass('heimdall_bindings.session_records') IS NOT NULL
+ AND to_regprocedure('heimdall_sign_in.apply(jsonb)') IS NOT NULL)`
+
+var boundRetentionReadinessSQL = strings.Replace(retentionV4ReadinessSQL, retentionV4ProtocolSQL, "("+retentionV6ProtocolSQL+" AND heimdall_v06.ready('"+v06FoundationChecksum+"',6,6))", 1)
+var retentionReadinessSQL = strings.Replace(retentionV4ReadinessSQL, retentionV4ProtocolSQL, "(("+retentionV4ProtocolSQL+" OR "+retentionV5ProtocolSQL+") OR "+retentionV6ProtocolSQL+")", 1)
+var legacyRetentionReadinessSQL = strings.Replace(retentionV4ReadinessSQL, retentionV4ProtocolSQL, "("+retentionV4ProtocolSQL+" OR "+retentionV5ProtocolSQL+")", 1)
 
 func CheckRetentionVersion(ctx context.Context, db *sql.DB, version int, managed bool) error {
 	sql := retentionV4ReadinessSQL
@@ -146,7 +158,7 @@ func CheckRetentionVersion(ctx context.Context, db *sql.DB, version int, managed
 	return checkReadiness(ctx, db, sql, args...)
 }
 
-var managedRetentionReadinessSQL = "SELECT base.ready AND managed.ready AS ready FROM (" + retentionReadinessSQL + ") base CROSS JOIN (" + strings.ReplaceAll(managedOnlyReadinessSQL, "$1", "$7") + ") managed"
+var managedRetentionReadinessSQL = "SELECT base.ready AND managed.ready AS ready FROM (" + retentionReadinessSQL + ") base CROSS JOIN (" + strings.ReplaceAll(managedRuntimeReadinessSQL, "$1", "$7") + ") managed"
 
 func CheckManagedRetentionReadiness(ctx context.Context, db *sql.DB) error {
 	return checkReadiness(ctx, db, managedRetentionReadinessSQL, append(retentionReadinessArgs(), managedChecksum)...)

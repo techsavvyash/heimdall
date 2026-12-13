@@ -7,3 +7,5 @@
 .env*
 keys
 secrets
+deploy/local/.env*
+deploy/local/secrets

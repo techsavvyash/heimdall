@@ -1,0 +1,28 @@
+{
+  "scope": {
+    "productId": "ledger",
+    "environment": "verification",
+    "workspaceId": "north"
+  },
+  "binding": {
+    "principal": "user:WyJodHRwczovL2lzc3Vlci5leGFtcGxlIiwiZGlyZWN0b3J5LXJlYWRlciJd",
+    "storeId": "store-1",
+    "modelId": "model-1",
+    "manifestVersion": 3,
+    "policyVersion": "read-v2",
+    "permission": "directory.read",
+    "fieldPermission": "directory.names",
+    "limit": 25
+  },
+  "recordKey": "aa4f8b384abef104b2ab8ae9cf62404bb62a7f1e92dba751f793508a1cc96f19",
+  "payload": {
+    "schemaVersion": 1,
+    "phase": "members",
+    "position": "service-position-4",
+    "issuedAt": 1000000,
+    "expiresAt": 1900000
+  },
+  "token": "hr1.directory.AAECAwQFBgcICQoLY6OaE3VstCgh15fvizcC2NsNmqxoChZCc-xZmOOyAGe7HTXAu-1BkoeMt98zmZcJ1kM5C6K8h_NcP9v_ybRyoCNiN562cXHjW0DC2HD7CbibYvvudg0Xz4K8AGY9R3cy9oQ2JT8RLmHoG2N6XdvY9P56VGDlB7G43aWB2g",
+  "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "now": 1899999
+}

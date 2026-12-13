@@ -92,7 +92,12 @@ func runMaintenance[T any](
 		"decisionId": "pending", "operationId": r.OperationID, "modelId": r.ModelID,
 		"manifestVersion": float64(r.ManifestVersion), "policyVersion": a.policy,
 	}
-	allowed, e := a.writer.Run(ctx, event, func(ctx context.Context) (bool, error) { return policy(ctx, contextFor()) })
+	allowed, e := a.writer.Run(ctx, event, func(ctx context.Context) (bool, error) {
+		if a.clients != nil && !a.clients.Control(principal.ClientID(), r.Action) {
+			return false, nil
+		}
+		return policy(ctx, contextFor())
+	})
 	if e != nil {
 		return empty, e
 	}
@@ -103,7 +108,11 @@ func runMaintenance[T any](
 		if e := contract.CheckCancellation(ctx); e != nil {
 			return e
 		}
-		return a.verifier.CheckCurrent(ctx, principal)
+		workspace := ""
+		if r.TenantID != nil {
+			workspace = *r.TenantID
+		}
+		return a.verifier.CheckScope(ctx, principal, workspace, false)
 	}
 	if e = checkCurrent(); e != nil {
 		return empty, e

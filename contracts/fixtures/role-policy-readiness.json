@@ -1,0 +1,76 @@
+[
+  {
+    "name": "active ready",
+    "lifecycle": "active",
+    "state": "current",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "readable": true
+  },
+  {
+    "name": "active missing initialization",
+    "lifecycle": "active",
+    "state": "missing",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "error": "unavailable"
+  },
+  {
+    "name": "active stale model",
+    "lifecycle": "active",
+    "state": "previous",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "error": "unavailable"
+  },
+  {
+    "name": "revision changed before reservation",
+    "lifecycle": "active",
+    "state": "current",
+    "workspaceRevision": "9",
+    "observedRevision": "8",
+    "readable": true,
+    "error": "conflict"
+  },
+  {
+    "name": "pending mutation owns gate",
+    "lifecycle": "active",
+    "state": "current",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "blocked": true
+  },
+  {
+    "name": "pending mutation with stale model",
+    "lifecycle": "active",
+    "state": "previous",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "blocked": true,
+    "error": "unavailable"
+  },
+  {
+    "name": "resume from suspension",
+    "lifecycle": "suspended",
+    "state": "current",
+    "workspaceRevision": "8",
+    "observedRevision": "8"
+  },
+  {
+    "name": "resume requires explicit role policy maintenance",
+    "lifecycle": "suspended",
+    "state": "previous",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "error": "unavailable"
+  },
+  {
+    "name": "onboarding has not committed an owner",
+    "lifecycle": "pending",
+    "state": "missing",
+    "workspaceRevision": "8",
+    "observedRevision": "8",
+    "blocked": true,
+    "error": "unavailable"
+  }
+]

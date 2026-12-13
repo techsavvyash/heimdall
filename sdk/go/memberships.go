@@ -47,9 +47,13 @@ type MembershipStatus struct {
 
 type Memberships struct {
 	tenant *Tenant
+	// Only internal enrollment supplies a further restriction on the managed invitation grant.
+	eligibility func(context.Context) (bool, error)
+	validUntil  int64
 }
 
 type membershipRuntime struct {
+	directory            *membershipDirectory
 	ownerRole            string
 	authorizeImport      MembershipImportPolicy
 	authorizeOwnerImport MembershipImportPolicy
@@ -57,6 +61,30 @@ type membershipRuntime struct {
 	gate                 IdentityGate
 	model                *modelbinding.PinnedModel
 	workspace            func(context.Context, string) (*postgres.ManagedWorkspace, error)
+	boundIdentity        bool
+	requireRoleBinding   func(context.Context, string, string) error
+}
+
+func (r *membershipRuntime) workspaceForMutation(ctx context.Context, workspaceID string, pending, retiring bool) (*postgres.ManagedWorkspace, error) {
+	workspace, err := r.workspace(ctx, workspaceID)
+	if err != nil || workspace == nil {
+		return nil, err
+	}
+	if workspace.MutationBlocked != pending {
+		if r.boundIdentity {
+			return nil, ErrUnavailable
+		}
+		return nil, nil
+	}
+	if workspace.Lifecycle != "active" && !(retiring && workspace.Lifecycle == "suspended") {
+		return nil, nil
+	}
+	if r.requireRoleBinding != nil {
+		if err := r.requireRoleBinding(ctx, workspaceID, workspace.Revision); err != nil {
+			return nil, err
+		}
+	}
+	return workspace, nil
 }
 
 func (t *Tenant) Memberships() *Memberships {
@@ -247,10 +275,13 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 			return false, err
 		}
 		if existing != nil && existing.State != "pending" {
+			if m.eligibility != nil {
+				return m.eligibility(operation)
+			}
 			return true, nil
 		}
-		workspace, err := port.workspace(operation, workspaceID)
-		if err != nil || workspace == nil || (workspace.Lifecycle != "active" && !(retiring && workspace.Lifecycle == "suspended")) || workspace.MutationBlocked != (existing != nil) {
+		workspace, err := port.workspaceForMutation(operation, workspaceID, existing != nil, retiring)
+		if err != nil || workspace == nil {
 			return false, err
 		}
 		plan := intent
@@ -289,6 +320,9 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 		} else {
 			apply, err = port.model.PlanMembership(operation, port.ownerRole, plan, expected)
 		}
+		if err == nil && m.eligibility != nil {
+			return m.eligibility(operation)
+		}
 		return err == nil, err
 	}
 	var allowed bool
@@ -307,6 +341,9 @@ func (m *Memberships) run(ctx context.Context, principal *Principal, kind string
 	}
 	if authorizeOnly {
 		return empty, nil
+	}
+	if m.eligibility != nil && time.Now().UnixMilli() >= m.validUntil {
+		return empty, ErrForbidden
 	}
 	op := existing
 	requestID := onboardingID()

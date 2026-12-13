@@ -55,6 +55,9 @@ try {
   );
   writeFileSync(join(work, "pnpm-workspace.yaml"), supplyChainPolicy);
   run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"]);
+  const setup = join(work, "node_modules", ".bin", "heimdall-setup");
+  assert.equal(run(setup, ["--version"]).toString(), metadata.version + "\n");
+  assert.throws(() => run(setup, ["--version", "--status"]), { status: 1 });
   writeFileSync(
     join(work, "tsconfig.json"),
     JSON.stringify({
@@ -64,8 +67,15 @@ try {
   );
   writeFileSync(
     join(work, "consumer.ts"),
-    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus } from '@techsavvyash/heimdall-sdk';
+    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus, type ExecutionCredential, type ExecutionPrincipal, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
+import { createTestHeimdall, type TestHeimdallOptions } from '@techsavvyash/heimdall-sdk/testing';
+// @ts-expect-error Test factories are only available from the explicit testing entry.
+import { createTestHeimdall as leakedTestFactory } from '@techsavvyash/heimdall-sdk';
+declare const fixtures: TestHeimdallOptions;
+const stub = createTestHeimdall('manifest',fixtures);
+const testActor:Promise<Principal> = stub.authenticate('reader',{signal:new AbortController().signal});
+void testActor;
 declare const pool: Parameters<typeof createPostgresStorage>[0];
 const storage = createPostgresStorage(pool,{productId:'ledger',environment:'production',auditSinks:['siem']});
 void storage;
@@ -84,6 +94,26 @@ const ownerImport: Promise<MembershipStatus> = runtime.tenant('acme').membership
 const retirement: Promise<WorkspaceRetirementStatus> = runtime.tenant('acme').retire!(principal, {idempotencyKey: 'retire-1'}, {signal});
 void imported; void ownerImport; void retirement;
 void principal; void digest;
+declare const handle: SessionCredential;
+const challenge: Promise<SignInProgress> = runtime.signIn!.begin({clientId:'app', browserBinding:'browser', intent:'sign-in'}, {signal});
+const authenticated: Principal = await runtime.authenticate!(handle, {signal});
+const revoked: Promise<SessionStatus> = runtime.sessions!.revoke(authenticated, 'session', {signal, idempotencyKey:'request'});
+const members: Promise<MemberPage> = runtime.tenant('acme').memberships!.list(authenticated, {limit:10, signal});
+void challenge; void revoked; void members;
+declare const workload: ExecutionCredential;
+const receipt: ExecutionReceipt = await runtime.executions!.bind(workload,{operationId:'bind-1'},{signal});
+const agent: ExecutionPrincipal = await runtime.executions!.authenticate(workload,{signal});
+await runtime.tenant('acme').resource('invoice','item').require(agent, 'read', {signal});
+await runtime.tenant('acme').delegations!.revoke(agent, {operationId:'end-1',grantId:'grant-1',expectedRevision:receipt.revision},{signal});
+await runtime.agents!.register(authenticated,{operationId:'register-1'},{signal});
+// @ts-expect-error Administrative control needs a directly authenticated human.
+await runtime.agents!.register(agent,{operationId:'register-2'},{signal});
+// @ts-expect-error A grant selector alone carries no proof of task isolation.
+await runtime.executions!.authenticate({executionId:'task'},{signal});
+// @ts-expect-error Raw access tokens cannot be passed as bound session credentials.
+runtime.authenticate!('access-token', {signal});
+// @ts-expect-error Unverified session references cannot administer another user's sessions.
+runtime.sessions!.revokeAll(handle, 'subject', {signal, idempotencyKey:'request'});
 // @ts-expect-error Caller-created objects lack verified principal provenance.
 const forged: Principal = {issuer:'x',subject:'x',kind:'human',productId:'x',environment:'x',policyVersion:'x',identityValidatedAt:0,expiresAt:1};
 void forged;
@@ -92,6 +122,10 @@ void forged;
   writeFileSync(
     join(work, "probe.mjs"),
     `import {createHeimdall,HeimdallError,auditEventDigest} from '@techsavvyash/heimdall-sdk';
+import * as production from '@techsavvyash/heimdall-sdk';
+import {createTestHeimdall} from '@techsavvyash/heimdall-sdk/testing';
+if ('createTestHeimdall' in production || typeof createTestHeimdall !== 'function')
+  throw new Error('testing entry point leaked or missing');
 import {createPostgresStorage} from '@techsavvyash/heimdall-sdk/postgres';
 import {verifySessionStore} from '@techsavvyash/heimdall-sdk/sessionstoretest';
 import {setupProduct,inspectModelRollout,recoverWorkspaceRetirement} from '@techsavvyash/heimdall-sdk/provisioning';
@@ -132,9 +166,10 @@ try {
     join(consumer, "consumer.ts"),
     `import { Effect, type Scope } from 'effect';
 import { Heimdall, HeimdallError, makeHeimdall, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
-import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus } from '@techsavvyash/heimdall-sdk';
+import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus, type SignInProgress, type SessionCredential, type SessionStatus, type MemberPage, type ExecutionPrincipal, type ExecutionCredential, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 declare const config: string, manifest: string, options: RuntimeOptions;
-declare const promisePrincipal: PromisePrincipal;
+declare const promisePrincipal: PromisePrincipal, handle: SessionCredential;
+declare const workload: ExecutionCredential;
 declare const otherBrand: unique symbol;
 declare const incompatible: Omit<Principal, symbol> & { readonly [otherBrand]: true };
 const make: Effect.Effect<EffectHeimdall, HeimdallError, Scope.Scope> =
@@ -146,6 +181,28 @@ const program = Effect.gen(function* () {
   const tenant = yield* service.tenant('acme');
   yield* tenant.can(checked, 'invoice.approve');
   yield* tenant.require(promisePrincipal, 'invoice.approve');
+  if (service.agents && service.executions && tenant.delegations && tenant.instructions) {
+    const confirmed: Effect.Effect<ExecutionReceipt,HeimdallError> =
+      service.executions.bind(workload,{operationId:'bind-1'});
+    yield* confirmed;
+    const who: ExecutionPrincipal = yield* service.executions.authenticate(workload);
+    yield* tenant.resource('invoice','record').require(who,'read');
+    yield* tenant.instructions.authorize(checked,{operationId:'op',instructionId:'job',executor:{issuer:who.issuer,subject:who.subject,kind:who.kind},target:{permission:'invoice.read'},expiresAt:1});
+    yield* service.agents.register(checked,{operationId:'register-1'});
+    // @ts-expect-error An isolated execution cannot administer the credential registry.
+    yield* service.agents.register(who,{operationId:'register-2'});
+  }
+  if (service.authenticate && service.sessions && service.signIn && tenant.memberships) {
+    const signin: Effect.Effect<SignInProgress, HeimdallError> =
+      service.signIn.begin({clientId:'app', browserBinding:'browser', intent:'sign-in'});
+    const active: Principal = yield* service.authenticate(handle);
+    const members: Effect.Effect<MemberPage, HeimdallError> = tenant.memberships.list(active, {limit:10});
+    const logout: Effect.Effect<SessionStatus, HeimdallError> =
+      service.sessions.revokeByClient(active, 'client', {idempotencyKey:'request'});
+    void signin; void members; void logout;
+    // @ts-expect-error The credential alone cannot stand in for an authorized actor.
+    yield* service.sessions.revoke(handle, 'session', {idempotencyKey:'request'});
+  }
   const transfer: Effect.Effect<MembershipStatus, HeimdallError> | undefined =
     tenant.memberships?.transferOwnership(checked, { target: { issuer: 'https://identity.example.test', subject: 'next-owner' }, idempotencyKey: 'transfer-1' });
   const browser = yield* service.createSessions({ callbackUrl: 'https://app.example.test/auth/callback', zitadelAPIAudience: 'zitadel', returnTo: '/' });
