@@ -11,7 +11,7 @@ date: 2026-12-13
 
 | Channel | Verification |
 | --- | --- |
-| GitHub | The [read-only tag check](https://github.com/techsavvyash/heimdall/actions/runs/49068221179) uses the qualified commit. All three archives and `SHA256SUMS` match the retained files byte for byte. |
+| GitHub | The [read-only tag check](https://github.com/techsavvyash/heimdall/actions/runs/49069304835) uses the qualified commit. All three archives and `SHA256SUMS` match the retained files byte for byte. |
 | TypeScript | The downloaded `techsavvyash-heimdall-sdk-0.6.0.tgz` passed independent Promise and Effect installs, declaration checks, principal provenance and audited enforcement. See the [tarball installation](guides/v06-migration#typescript). |
 | Go | A clean module downloaded `github.com/techsavvyash/heimdall/sdk/go@v0.6.0` from the public module proxy with checksum verification. Its canonical sum was `h1:hI2D62+/B/61JQvdoMZNtUvM4XkEcOk0o8WqEO+tyos=`. Both `heimdall-migrate --version` and `heimdall-keys --version` returned `0.6.0`. |
 | npm registry | Registry publication and its independent install check remain pending in [issue 91](https://github.com/techsavvyash/heimdall/issues/91). Use the GitHub tarball for TypeScript. |
@@ -180,7 +180,9 @@ The local workspace gate passed 2,663 Vitest tests and skipped 166 optional or s
 
 [Workspace checks on the tag](https://github.com/techsavvyash/heimdall/actions/runs/49066681518) passed all 11 jobs. The [original tag workflow](https://github.com/techsavvyash/heimdall/actions/runs/49066681576) then exposed an error in a separate integration test. It treated every fixture except `ledger-resources` as a support ticket. The new `ledger-authority` fixture declares an invoice. The test selected a missing model before checking that fixture.
 
-[PR 94](https://github.com/techsavvyash/heimdall/pull/94) selects the declared resource and adds the probe to ordinary CI. The [recheck](https://github.com/techsavvyash/heimdall/actions/runs/49068221179) pins the existing tag to `4221f8a`. It uses the corrected probe only for the OpenFGA step and restores the original file before checking the release archives. All three fixture cases passed locally on the tagged checkout. A negative check rejected changes to the SDKs, the fixture, other tests and the expected commit.
+[PR 94](https://github.com/techsavvyash/heimdall/pull/94) selects the declared resource and adds the probe to ordinary CI. The [first recheck](https://github.com/techsavvyash/heimdall/actions/runs/49068221179) passed all three OpenFGA fixtures and the public Go install. The clean-checkout guard then refused to verify the archives. Importing the integration helpers reproduced this failure locally when Python wrote bytecode into the checkout.
+
+The [next recheck](https://github.com/techsavvyash/heimdall/actions/runs/49069304835) disables Python bytecode writes and keeps the clean-checkout guard. Both checks pin the existing tag to `4221f8a`. The corrected probe runs only for the OpenFGA step. The original test is restored before verifying the qualified files. Local negative checks rejected a wrong tag, mismatched commit and changes to the SDKs, the fixture or other tests.
 
 ## Findings during qualification
 
