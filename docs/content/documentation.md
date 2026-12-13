@@ -10,11 +10,13 @@ Upgrading from v0.5.0? Read the [[guides/v06-migration|migration and rollback gu
 
 ## Install v0.6.0
 
-For TypeScript, download the [SDK tarball](https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz) into your application directory. [Verify its checksum](guides/v06-migration#select-and-verify-the-paired-artifacts) and install it with Node 24 or newer.
+For TypeScript, install the [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) in your application directory with Node 24 or newer.
 
 ```sh
-npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
+npm install @techsavvyash/heimdall-sdk@0.6.0
 ```
+
+If your build uses a local file, [download and verify the GitHub tarball](guides/v06-migration#typescript). It is identical to the archive served by npm.
 
 For Go, run this in your module with Go 1.24 or newer.
 

@@ -4,12 +4,14 @@ Heimdall embeds authentication and authorization in TypeScript and Go product ba
 
 ## [Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)
 
-Download the [TypeScript tarball](https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz) into your application directory and [verify the checksum](docs/content/guides/v06-migration.md#select-and-verify-the-paired-artifacts). Use the command for your backend.
+Run the command for your backend in your application directory. The [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) requires Node 24 or newer. The Go module requires Go 1.24 or newer.
 
 ```sh
-npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
+npm install @techsavvyash/heimdall-sdk@0.6.0
 go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
 ```
+
+For a file-based TypeScript install, [download and verify the GitHub tarball](docs/content/guides/v06-migration.md#typescript). It contains the same bytes as the npm package.
 
 Start with [local deployment using Compose or Helm](docs/content/guides/v06-deployment.md), then [configure sign-in](docs/content/guides/v06-identity.md) and [enforce permissions](docs/content/guides/v06-decisions.md). TypeScript offers Promise and Effect entry points. The [in-memory test helpers](docs/content/guides/v06-testing.md) support product tests in both languages.
 
