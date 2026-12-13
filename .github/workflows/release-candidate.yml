@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      # Local Python imports must leave the tagged checkout clean for artifact verification.
+      PYTHONDONTWRITEBYTECODE: "1"
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
       RELEASE_SHA: ${{ inputs.qualified_commit || github.sha }}
     steps:
@@ -114,6 +116,7 @@ jobs:
           test "gha-$run-$attempt" = "$(jq -r '.runId' "$input/candidate.json")"
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           test "$(jq -r '.commit' "$input/candidate.json")" = "$RELEASE_SHA"
+          git status --short --untracked-files=all
           # The verifier compares the actual checkout with the release SHA, even on manual runs.
           GITHUB_SHA="$RELEASE_SHA" node tests/release/candidate.mjs verify "$input"
           node tests/acceptance/check.mjs qualify "$input/candidate.json" "$input/results.json"
