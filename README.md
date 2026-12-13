@@ -78,6 +78,8 @@ pnpm run check
 
 The install sets up the tracked Git hooks. The pnpm workspace shares one frozen lockfile and enforces a 30-day minimum dependency release age.
 
+Both SDKs share [one changelog](sdk/typescript/CHANGELOG.md). For a user-facing change to TypeScript or Go, run `pnpm changeset` and commit the new note with your change. Preview pending releases with `pnpm changeset:status`. See the [Changesets guide](.changeset/README.md) for examples and release preparation.
+
 | Command                                       | Purpose                                                                                   |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `pnpm run check:fast`                         | Run the pre-commit checks for formatting, lint, types, boundaries, unused code and Go vet |
