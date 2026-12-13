@@ -3,7 +3,7 @@ import { parseDeployment } from "../internal/configuration.js";
 import { HeimdallError } from "../internal/errors.js";
 import { PinnedModel } from "../internal/model-binding.js";
 import { setupJournal } from "./journal.js";
-import { providerId, providerRequest } from "./provider-request.js";
+import { openFGAProviderRequest, providerId } from "./provider-request.js";
 
 type Options = {
   scope: Parameters<typeof setupJournal>[1];
@@ -34,7 +34,13 @@ export async function provisionOpenFGA(pool: Pool, options: Options, signal: Abo
     (existingModelId && recoverModelId)
   )
     throw new HeimdallError("invalid_argument");
-  const call = providerRequest(url, token, profile, signal);
+  const call = openFGAProviderRequest(
+    url,
+    token,
+    profile,
+    signal,
+    config.openfga.privateHttpOrigin,
+  );
   const journal = setupJournal(pool, scope);
   const storeOrdinal = scope.stepCount - 1;
   if (recoverStoreId) await journal.requireDispatch(storeOrdinal, signal);
@@ -68,7 +74,7 @@ export async function provisionOpenFGA(pool: Pool, options: Options, signal: Abo
       )?.authorization_model_id,
   );
   await new PinnedModel(
-    { url, storeId, modelId, profile },
+    { ...config.openfga, storeId, modelId, profile },
     manifest,
     config,
     artifact,
@@ -76,7 +82,7 @@ export async function provisionOpenFGA(pool: Pool, options: Options, signal: Abo
   ).verify(signal);
   if (model.state !== "confirmed")
     await journal.confirm(scope.stepCount, model.dispatchId, modelId, signal);
-  return { url, storeId, modelId };
+  return { ...config.openfga, storeId, modelId };
 }
 
 async function setupResourceId(

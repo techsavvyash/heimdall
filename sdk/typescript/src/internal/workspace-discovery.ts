@@ -33,6 +33,13 @@ export type WorkspaceDiscovery = {
 const boundedText = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length > 0 && value.isWellFormed() && [...value].length <= max;
 
+type ResourceScan = {
+  workspaceId: string;
+  scope: string;
+  before(user: string, signal: AbortSignal): Promise<boolean>;
+  check(actor: Principal, id: string, signal: AbortSignal, parent: string): Promise<boolean>;
+};
+
 export function workspaceDiscovery(
   options: DiscoveryOptions,
   scope: { productId: string; environment: string; modelId: string; manifestVersion: number },
@@ -42,6 +49,7 @@ export function workspaceDiscovery(
     allows(id: string, signal: AbortSignal): Promise<boolean>;
     source(actor: Principal): WorkspaceSource;
   },
+  resources?: ResourceScan,
 ): WorkspaceDiscovery {
   const budget = options?.scanBudget ?? 500;
   if (
@@ -69,14 +77,20 @@ export function workspaceDiscovery(
       const source = managed?.source(actor);
       const scan = source ? source.scan.bind(source) : coreScan!;
       const user = encodeIdentity(actor.issuer, actor.subject);
-      const binding = { ...deployment, principal: createHash("sha256").update(user).digest("hex") };
+      const kind = resources ? "resource_discovery" : "workspace_discovery";
+      const binding = {
+        ...deployment,
+        principal: createHash("sha256")
+          .update(resources ? JSON.stringify([user, resources.scope]) : user)
+          .digest("hex"),
+      };
       let after: string | null = null;
       if (cursor !== undefined) {
         try {
           const payload = JSON.parse(signer.verify(cursor).toString("utf8"));
           if (
             payload.schemaVersion !== 1 ||
-            payload.kind !== "workspace_discovery" ||
+            payload.kind !== kind ||
             !boundedText(payload.position, 2048) ||
             !Number.isSafeInteger(payload.issuedAt) ||
             !Number.isSafeInteger(payload.expiresAt) ||
@@ -93,11 +107,15 @@ export function workspaceDiscovery(
       let exhausted = false;
       await auth.checkPermission(
         actor,
-        null,
-        "workspaces.list",
+        resources?.workspaceId ?? null,
+        resources ? "resources.list" : "workspaces.list",
         scope.modelId,
         manifestVersion,
         async (operation, parent) => {
+          if (resources && !(await resources.before(user, operation))) {
+            exhausted = true;
+            return false;
+          }
           const positions = new Set<string>();
           if (after !== null) positions.add(after);
           const ids = new Set<string>();
@@ -128,18 +146,20 @@ export function workspaceDiscovery(
               const item = { id: workspace.id, name: workspace.name };
               positions.add(position);
               ids.add(item.id);
-              const allowed = await auth.checkPermission(
-                actor,
-                item.id,
-                "workspace.member",
-                scope.modelId,
-                manifestVersion,
-                async (signal) =>
-                  (!managed || (await managed.allows(item.id, signal))) &&
-                  model.checkMembership(user, item.id, signal),
-                operation,
-                parent,
-              );
+              const allowed = resources
+                ? await resources.check(actor, item.id, operation, parent)
+                : await auth.checkPermission(
+                    actor,
+                    item.id,
+                    "workspace.member",
+                    scope.modelId,
+                    manifestVersion,
+                    async (signal) =>
+                      (!managed || (await managed.allows(item.id, signal))) &&
+                      model.checkMembership(user, item.id, signal),
+                    operation,
+                    parent,
+                  );
               after = position;
               consumed++;
               if (allowed) items.push(item);
@@ -163,7 +183,7 @@ export function workspaceDiscovery(
                 Buffer.from(
                   JSON.stringify({
                     schemaVersion: 1,
-                    kind: "workspace_discovery",
+                    kind,
                     ...binding,
                     position: after,
                     issuedAt,

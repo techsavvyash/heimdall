@@ -33,24 +33,25 @@ type ZitadelFederation struct {
 }
 
 func (b *BrowserOIDC) Federation(credential string) (*ZitadelFederation, error) {
-	base, err := url.Parse(b.config.Issuer)
+	return newZitadelFederation(b.config.Issuer, credential, b.verifier.client)
+}
+
+func NewZitadelFederation(issuer, credential string) (*ZitadelFederation, error) {
+	if contract.ValidateEndpoint(issuer, "loopback") != nil {
+		return nil, contract.ErrInvalidArgument
+	}
+	return newZitadelFederation(issuer, credential, &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
+}
+
+func newZitadelFederation(issuer, credential string, client *http.Client) (*ZitadelFederation, error) {
+	base, err := url.Parse(issuer)
 	if err != nil || (base.Path != "" && base.Path != "/") || !visibleToken(credential, 4096) {
 		return nil, contract.ErrInvalidArgument
 	}
-	return &ZitadelFederation{base, b.verifier.client, credential}, nil
-}
-
-func sameOrigin(a, b *url.URL) bool {
-	port := func(u *url.URL) string {
-		if u.Port() != "" {
-			return u.Port()
-		}
-		if u.Scheme == "https" {
-			return "443"
-		}
-		return "80"
-	}
-	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
+	return &ZitadelFederation{base, client, credential}, nil
 }
 
 func (f *ZitadelFederation) request(ctx context.Context, u *url.URL, authenticated bool, body any) (*http.Response, error) {

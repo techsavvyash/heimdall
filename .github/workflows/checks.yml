@@ -27,7 +27,148 @@ jobs:
           go-version-file: sdk/go/go.mod
           cache: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run check
+      - name: Run workspace quality and boundary gates
+        run: pnpm run check
+
+  functional:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium and host tools for disposable checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client openssl
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Prove issuer behavior on two clean databases
+        run: pnpm run test:issuer
+      - name: Check session cutoffs between independent TypeScript and Go processes
+        run: pnpm run test:bindings
+      - name: Exercise the Ledger and Support products in a browser
+        run: pnpm run test:functional
+
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium for product sign-in and native callbacks
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Read mixed human and agent pages from the pinned authorization service
+        run: sh tests/integration/membership-directory-local.sh
+      - name: Check session policy and recovery under contested writes
+        run: pnpm run test:sessions
+      - name: Verify the pinned issuer and public SDK identity matrix
+        run: pnpm run test:identity
+      - name: Exercise custom screens and recovery on independent processes
+        run: pnpm run test:identity:browser
+
+  authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Verify generation upgrades, storage receipts and policy migrations
+        run: pnpm run test:authority:storage
+      - name: Verify machine credentials, delegation, instructions and durable decisions
+        run: pnpm run test:authority
+      - name: Run isolated consumers offline and compare helpers with both real SDKs
+        run: pnpm run test:helpers
+
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Verify managed policy, resources, recovery and outbound decisions
+        run: pnpm run test:policy
+      - name: Reconcile audit, SIEM and managed recovery across SDKs
+        run: node tests/identity/operations.mjs
+
+  developer-stack:
+    name: Developer stack (${{ matrix.stack }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [compose, helm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install Kind
+        if: matrix.stack == 'helm'
+        run: go install sigs.k8s.io/kind@v0.31.0
+      - name: Install headless Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Check a clean developer deployment and repeat the upgrade
+        run: bash tests/adoption/stack.sh ${{ matrix.stack }}
+
+  customer-federation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the isolated issuer and customer directories
+        run: |
+          docker build --file tests/issuer/Dockerfile --tag heimdall-qualification:local .
+          docker build --file tests/identity/enterprise/Dockerfile --tag heimdall-federation:local .
+      - name: Verify enterprise SAML, OIDC and SCIM on loopback
+        run: docker run --rm --network none heimdall-federation:local
 
   service-faults:
     runs-on: ubuntu-latest
@@ -50,5 +191,26 @@ jobs:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"
           HEIMDALL_PROBE_SDK_RECOVERY: "1"
         run: python3 tests/integration/postgres-records.py
+      - name: Fetch the pinned v0.5 migration baseline
+        run: git fetch --no-tags --depth=1 origin refs/tags/sdk/go/v0.5.0:refs/tags/sdk/go/v0.5.0
+      - name: Verify migration staging and refusal by the retired CLI
+        run: python3 tests/integration/v06-contract-migration.py
       - name: Verify offline session and key-ledger restore
         run: python3 tests/integration/key-rotation.py
+
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image:
+          - postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+          - postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - run: python3 tests/integration/audit-upgrade-schema.py
+        env:
+          HEIMDALL_PROBE_POSTGRES_IMAGE: ${{ matrix.image }}

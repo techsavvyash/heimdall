@@ -12,6 +12,10 @@ the active v5 catalog and accepts only the exact supported index definition.
 The audit protocol version and migration ledger entries stay at v5. Use the
 updated CLI for any later v5 activation verification.
 
+Audit migrations verify the required PostgreSQL catalog structure, including
+constraints, triggers, indexes, and origin replication mode. The migration
+test matrix covers PostgreSQL 17 and 18.
+
 Run in a dedicated deployment-owned application database. The fixed heimdall schema
 contains scoped product/environment records; it does not contain product business
 data. Do not install it in ZITADEL or OpenFGA internal databases. The verified test
@@ -52,7 +56,9 @@ data, and compare indexed fields against authenticated payloads. Synthetic envel
 strings in database tests are not crypto validation or production session examples.
 
 Managed workspace/operation/index migrations remain separate and are not installed
-by the session migration. Both selected compositions require audit persistence.
+by the session migration. Both selected compositions require audit persistence. Install the
+[workspace role policy](rolepolicy/README.md) and [resource relationships](resources/README.md)
+as separate offline migrations after the managed generation upgrade.
 
 Verification: python3 tests/integration/persistence-schema-railway.py
 --execute-verification-persistence, using the configured Railway CLI and verification

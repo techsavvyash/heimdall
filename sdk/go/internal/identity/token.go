@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,11 +29,16 @@ type VerifiedToken struct {
 	issuer, subject string
 	expiresAt       int64
 	owner           *TokenVerifier
+	clientID        string
+	authenticatedAt int64
 }
 
-func (t *VerifiedToken) Issuer() string   { return t.issuer }
-func (t *VerifiedToken) Subject() string  { return t.subject }
-func (t *VerifiedToken) ExpiresAt() int64 { return t.expiresAt }
+// AuthenticatedAt is the signed ID token auth_time in milliseconds, or zero if absent.
+func (t *VerifiedToken) AuthenticatedAt() int64 { return t.authenticatedAt }
+func (t *VerifiedToken) Issuer() string         { return t.issuer }
+func (t *VerifiedToken) Subject() string        { return t.subject }
+func (t *VerifiedToken) ExpiresAt() int64       { return t.expiresAt }
+func (t *VerifiedToken) ClientID() string       { return t.clientID }
 
 type TokenVerifier struct {
 	config                 Config
@@ -52,16 +58,7 @@ func NewTokenVerifier(config Config, now func() time.Time) (*TokenVerifier, erro
 	issuer, _ := url.Parse(config.Issuer)
 	jwks, _ := url.Parse(config.JWKSURI)
 	// URL default ports are normalized to match the TypeScript origin comparison.
-	port := func(u *url.URL) string {
-		if u.Port() != "" {
-			return u.Port()
-		}
-		if u.Scheme == "https" {
-			return "443"
-		}
-		return "80"
-	}
-	if issuer.Scheme != jwks.Scheme || issuer.Hostname() != jwks.Hostname() || port(issuer) != port(jwks) {
+	if !sameOrigin(issuer, jwks) {
 		return nil, contract.ErrInvalidArgument
 	}
 	if now == nil {
@@ -206,14 +203,16 @@ type FederatedSessionBinding struct {
 type idTokenBinding struct {
 	audience, nonce, accessToken, apiAudience string
 	federation                                *FederatedSessionBinding
+	registeredAudiences                       []string
 }
 
 func (v *TokenVerifier) Verify(ctx context.Context, raw string) (*VerifiedToken, error) {
 	return v.verify(ctx, raw, nil)
 }
 
-func (v *TokenVerifier) verifyIDToken(ctx context.Context, raw, audience, nonce, accessToken, apiAudience string, federation *FederatedSessionBinding) (*VerifiedToken, error) {
-	return v.verify(ctx, raw, &idTokenBinding{audience, nonce, accessToken, apiAudience, federation})
+// VerifyIDToken verifies a login response. A login token is never an API bearer.
+func (v *TokenVerifier) VerifyIDToken(ctx context.Context, raw, audience, nonce, accessToken, apiAudience string, federation *FederatedSessionBinding, registeredAudiences ...string) (*VerifiedToken, error) {
+	return v.verify(ctx, raw, &idTokenBinding{audience, nonce, accessToken, apiAudience, federation, registeredAudiences})
 }
 
 func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBinding) (*VerifiedToken, error) {
@@ -289,14 +288,25 @@ func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBi
 		return nil, contract.ErrUnauthenticated
 	}
 	owner := v
+	var authTime int64
+	clientID, _ := claims["client_id"].(string)
 	if login != nil {
+		clientID = ""
+		if _, present := claims["auth_time"]; present {
+			value, ok := numeric("auth_time")
+			if !ok || value <= 0 || value > iat {
+				return nil, contract.ErrUnauthenticated
+			}
+			authTime = value * 1000
+		}
 		audiences, err := claims.GetAudience()
 		if err != nil || login.nonce == "" || claims["nonce"] != login.nonce {
 			return nil, contract.ErrUnauthenticated
 		}
 		seen := make(map[string]bool, len(audiences))
 		for _, value := range audiences {
-			if seen[value] || (value != audience && value != v.config.Audience && (login.apiAudience == "" || value != login.apiAudience)) {
+			if seen[value] || (value != audience && value != v.config.Audience &&
+				(login.apiAudience == "" || value != login.apiAudience) && !slices.Contains(login.registeredAudiences, value)) {
 				return nil, contract.ErrUnauthenticated
 			}
 			seen[value] = true
@@ -319,7 +329,7 @@ func (v *TokenVerifier) verify(ctx context.Context, raw string, login *idTokenBi
 		}
 		owner = nil
 	}
-	return &VerifiedToken{v.config.Issuer, sub, exp * 1000, owner}, nil
+	return &VerifiedToken{issuer: v.config.Issuer, subject: sub, expiresAt: exp * 1000, owner: owner, clientID: clientID, authenticatedAt: authTime}, nil
 }
 
 func validKid(kid string) bool {

@@ -23,11 +23,17 @@ flowchart TB
 
 ## Role and administration contract
 
-Roles and permission mappings are declared in the product manifest and deployed with a model/manifest version. The default example has viewer, approver, admin and owner, but each product chooses its own names and business permissions. Admin can delegate only the explicit non-owner role set allowed by the manifest; owner assignment is reserved for bootstrap/transfer. Reject unknown role/permission names and tenant-provided model changes.
+The v0.6.0 requirement extends the baseline below with [[review/authorization/roles|two independent product controls]]. An authorized creation operation can define a workspace role within the permitted vocabulary. Assigning an unknown role never creates it implicitly.
+
+By default, roles and permission mappings are declared in the product manifest and deployed with a model/manifest version. The default example has viewer, approver, admin and owner, but each product chooses its own names and business permissions. Admin can delegate only the explicit non-owner role set allowed by the manifest; owner assignment is reserved for bootstrap/transfer. Reject unknown role/permission names and tenant-provided model changes.
 
 First owner is the verified principal recorded immutably in the authorized create intent. Invitations are product-owned, recipient-bound, expiring and single-use. Acceptance calls the same audited membership APIs. Ownership transfer requires an existing owner, an eligible active member as target and serialized operation state. Confirm target membership/ownership before removing the source owner's grant; a crash may temporarily leave two owners, never intentionally zero. The uncertainty gate blocks conflicting work. Resume only from confirmed or safely recovered state. Removing the last owner through ordinary membership APIs is rejected.
 
 ## Identity and revocation defaults
+
+**v0.6.0 supersedes the historical freshness window below.** Every enabled profile must meet [[review/identity/sessions|immediate revocation]] on each protected operation and refresh. Existing clients cannot retain delayed revocation. Session duration and idle settings remain independent.
+
+### Historical baseline through v0.5.0
 
 - Every protected request authenticates a verified principal. A valid session cookie alone cannot bypass access-token validation or current identity-status policy.
 - Membership-sensitive checks use higher consistency with no SDK allow cache. Managed mode additionally reads the active/unblocked workspace gate from the primary database.

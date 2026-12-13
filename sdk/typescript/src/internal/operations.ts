@@ -22,6 +22,20 @@ function digest(value: unknown): string {
   );
   return createHash("sha256").update(canonical, "ascii").digest("hex");
 }
+export const ownershipKinds = [
+  "transfer_owner",
+  "grant_owner",
+  "revoke_owner",
+  "remove_owner",
+  "import_owner",
+] as const;
+export const ownerChangeKinds = ownershipKinds.slice(1);
+export function operationFamily(kind: string) {
+  if (kind === "retire_workspace") return "workspace.retirement";
+  return ownershipKinds.some((choice) => choice === kind) ? "ownership" : "membership";
+}
+export type OwnerChangeKind = Exclude<(typeof ownershipKinds)[number], "transfer_owner">;
+
 const intentFields = [
   "schemaVersion",
   "productId",
@@ -53,9 +67,14 @@ function validateIntent(value: unknown): asserts value is Intent {
     !identifier(value.productId, 64) ||
     !identifier(value.environment, 64) ||
     typeof value.kind !== "string" ||
-    !["create_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner"].includes(
-      value.kind,
-    ) ||
+    ![
+      "create_workspace",
+      "retire_workspace",
+      "add_member",
+      "remove_member",
+      "assign_roles",
+      ...ownershipKinds,
+    ].includes(value.kind) ||
     !identifier(value.workspaceId, 128, true) ||
     typeof value.name !== "string" ||
     Array.from(value.name).length > 256 ||
@@ -93,7 +112,9 @@ function validateIntent(value: unknown): asserts value is Intent {
   } else if (
     !i.workspaceId ||
     i.name !== "" ||
-    (["remove_member", "transfer_owner"].includes(i.kind) && i.roles.length !== 0)
+    (["remove_member", "retire_workspace", ...ownershipKinds].includes(i.kind) &&
+      i.roles.length !== 0) ||
+    (i.kind === "retire_workspace" && actor !== target)
   ) {
     throw new HeimdallError("invalid_argument");
   }
@@ -134,9 +155,11 @@ export function parseIntent(raw: string): Intent {
 export function intentDigests(
   i: Intent,
   idempotencyKey: string,
+  importing = false,
 ): { fingerprint: string; keyDigest: string } {
   validateIntent(i);
   if (
+    (importing && i.kind !== "add_member") ||
     typeof idempotencyKey !== "string" ||
     !idempotencyKey.isWellFormed() ||
     !idempotencyKey ||
@@ -159,7 +182,7 @@ export function intentDigests(
       i.manifestVersion,
     ]),
     keyDigest: digest([
-      "heimdall.idempotency.v1",
+      importing ? "heimdall.membership-import.idempotency.v1" : "heimdall.idempotency.v1",
       i.productId,
       i.environment,
       i.kind,

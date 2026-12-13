@@ -43,3 +43,22 @@ accept 1–2048 Unicode code points without normalization, rather than imposing 
 stricter byte limit after configuration loading. audience-boundaries.json supplies
 signed public test vectors for accepted ASCII/Unicode limits and wrong-audience
 rejection; its private signing key is not retained.
+
+## Private OpenFGA HTTP
+
+HTTPS is the default. For an operator-controlled private network, you may authorize plain HTTP for exactly one OpenFGA origin in runtime configuration:
+
+```json
+{
+  "openfga": {
+    "url": "http://openfga.internal:8080",
+    "storeId": "configured-store-id",
+    "modelId": "configured-model-id",
+    "privateHttpOrigin": "http://openfga.internal:8080"
+  }
+}
+```
+
+Use an HTTP origin with no path, query, fragment, credentials, or wildcard. The configured URL must equal that exact string, with an optional trailing slash. Explicit and omitted port spellings are distinct. TypeScript and Go connect directly, bypassing environment HTTP proxies, and reject redirects without forwarding the preshared key. The same scoped opt-in applies to runtime checks, setup, and operator routines that access OpenFGA. New setup plans use `openfgaPrivateHttpOrigin` in TypeScript and `OpenFGAPrivateHTTPOrigin` in Go. Plans that omit it retain their original setup journal fingerprint.
+
+The origin setting is a trust decision, not a route attestation. The operator must control where the hostname resolves and use an isolated network appropriate for carrying credentials. Keep the OpenFGA key enabled. ZITADEL issuer/discovery, token endpoints, OAuth redirect URIs, cookies, and unrelated HTTP clients remain subject to their own transport rules. This setting does not affect membership or grant authority.

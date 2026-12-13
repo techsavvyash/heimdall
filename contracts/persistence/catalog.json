@@ -32,6 +32,21 @@
       "version": 1,
       "path": "managed/0001.sql",
       "checksum": "3df4dc62f6271691c56ac605c51012a97301b98c70454af62984cf253c066c55"
+    },
+    {
+      "version": 2,
+      "path": "managed/0002.sql",
+      "checksum": "04e4119ec0cd01b2ffd07bf2d783dfaf3c6a2cd974fda287aa0cce4507ecc8e6"
+    },
+    {
+      "version": 3,
+      "path": "managed/0003.sql",
+      "checksum": "a16f75a1cd9fd8c4c759707123f4c9abc46fdb3ea487f54bbe9cf0df34a1eb46"
+    },
+    {
+      "version": 4,
+      "path": "managed/0004.sql",
+      "checksum": "f6702587c27382c2dba1162d3428059fe68a0ffe23ad1e67d78c5c4f9b091d8a"
     }
   ],
   "keys": [

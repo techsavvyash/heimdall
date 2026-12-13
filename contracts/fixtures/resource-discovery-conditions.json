@@ -1,0 +1,61 @@
+{
+  "checks": [
+    {
+      "name": "trusted item facts allow",
+      "amount": 5000,
+      "assertion": "inc_2",
+      "allowed": true,
+      "lookup": 1,
+      "load": 1,
+      "evaluate": 1
+    },
+    {
+      "name": "new facts can deny the same resource",
+      "amount": 15000,
+      "allowed": false,
+      "lookup": 1,
+      "load": 1,
+      "evaluate": 1
+    },
+    {
+      "name": "stale incarnation assertion denies",
+      "assertion": "inc_1",
+      "allowed": false,
+      "lookup": 1,
+      "load": 1,
+      "evaluate": 0
+    },
+    {
+      "name": "incarnation changes while loading",
+      "replace": true,
+      "allowed": false,
+      "lookup": 1,
+      "load": 1,
+      "evaluate": 1
+    },
+    {
+      "name": "callback failure is unavailable",
+      "failure": true,
+      "error": "unavailable",
+      "lookup": 1,
+      "load": 1,
+      "evaluate": 0
+    },
+    {
+      "name": "client ceiling precedes resource lookup",
+      "ceiling": true,
+      "allowed": false,
+      "lookup": 0,
+      "load": 0,
+      "evaluate": 0
+    },
+    {
+      "name": "cancelled callback cannot release a decision",
+      "cancel": true,
+      "error": "cancelled",
+      "lookup": 1,
+      "load": 1,
+      "evaluate": 0
+    }
+  ]
+}

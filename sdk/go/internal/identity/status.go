@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,13 +34,39 @@ type StatusConfig struct {
 	ProductID, Environment, PolicyVersion, ClientID string
 	FreshnessMs                                     *int64
 }
+type SessionCheck func(ctx context.Context, workspaceID string, authorized bool) error
+
 type Principal struct {
+	authenticatedAt              int64
+	execution                    *ExecutionIdentity
+	sessionCheck                 SessionCheck
 	identity                     Identity
 	product, environment, policy string
 	validatedAt, expiresAt       int64
 	owner                        *IdentityVerifier
 	enterprise                   *contract.EnterpriseEvidence
+	kind                         string
+	clientID                     string
+	grantedScopes                []string
 }
+
+// BindSession keeps live authorization state separate from cached identity evidence.
+func (v *IdentityVerifier) BindSession(p *Principal, check SessionCheck, authenticatedAt int64) (*Principal, error) {
+	if !v.Owns(p) || p.execution != nil || p.kind != "human" || p.clientID == "" || check == nil {
+		return nil, contract.ErrUnauthenticated
+	}
+	copy := *p
+	copy.sessionCheck = check
+	copy.authenticatedAt = authenticatedAt
+	return &copy, nil
+}
+func SessionAuthenticationTime(p *Principal) int64 {
+	if IsSessionBound(p) && p.execution == nil {
+		return p.authenticatedAt
+	}
+	return 0
+}
+func IsSessionBound(p *Principal) bool { return p != nil && p.sessionCheck != nil }
 
 // WithEnterpriseEvidence creates a session-local copy without modifying the cached bearer principal.
 func WithEnterpriseEvidence(p *Principal, evidence contract.EnterpriseEvidence) *Principal {
@@ -58,9 +86,14 @@ func (p *Principal) Identity() Identity { return p.identity }
 func (p *Principal) Scope() (product, environment, policy string) {
 	return p.product, p.environment, p.policy
 }
-func (p *Principal) Kind() string       { return "human" }
-func (p *Principal) ValidatedAt() int64 { return p.validatedAt }
-func (p *Principal) ExpiresAt() int64   { return p.expiresAt }
+
+// ClientID is set only when the signed and live client evidence agree.
+// GrantedScopes returns a copy of the scopes evidenced by this bound access token.
+func (p *Principal) GrantedScopes() []string { return slices.Clone(p.grantedScopes) }
+func (p *Principal) ClientID() string        { return p.clientID }
+func (p *Principal) Kind() string            { return p.kind }
+func (p *Principal) ValidatedAt() int64      { return p.validatedAt }
+func (p *Principal) ExpiresAt() int64        { return p.expiresAt }
 
 type cacheEntry struct {
 	principal *Principal
@@ -82,6 +115,7 @@ type IdentityVerifier struct {
 }
 
 var configToken = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 var statusContext = regexp.MustCompile(`^[A-Za-z0-9:_-]{1,256}$`)
 
 func NewIdentityVerifier(config StatusConfig, secret func(context.Context) (string, error), gate Gate, now func() time.Time) (*IdentityVerifier, error) {
@@ -118,6 +152,10 @@ func (v *IdentityVerifier) Owns(p *Principal) bool { return p != nil && p.owner 
 // CheckCurrent rechecks the durable deny gate and freshness of a verifier-owned
 // principal immediately before a privileged action.
 func (v *IdentityVerifier) CheckCurrent(ctx context.Context, p *Principal) error {
+	return v.CheckScope(ctx, p, "", false)
+}
+
+func (v *IdentityVerifier) CheckScope(ctx context.Context, p *Principal, workspaceID string, authorized bool) error {
 	if ctx == nil || !v.Owns(p) {
 		return contract.ErrInvalidArgument
 	}
@@ -130,9 +168,21 @@ func (v *IdentityVerifier) CheckCurrent(ctx context.Context, p *Principal) error
 	if e != nil {
 		return e
 	}
+	if err := v.checkTime(p, denied); err != nil {
+		return err
+	}
+	if p.sessionCheck != nil {
+		if _, err := boundedCall(ctx, func() (bool, error) { return false, p.sessionCheck(ctx, workspaceID, authorized) }, false); err != nil {
+			return err
+		}
+	}
 	if e = contract.CheckCancellation(ctx); e != nil {
 		return e
 	}
+	return v.checkTime(p, false)
+}
+
+func (v *IdentityVerifier) checkTime(p *Principal, denied bool) error {
 	now := v.now().UnixMilli()
 	if denied || now >= p.expiresAt {
 		return contract.ErrUnauthenticated
@@ -221,6 +271,22 @@ func (v *IdentityVerifier) request(ctx context.Context, path, method string, hea
 	return 200, data, nil
 }
 func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (*Principal, error) {
+	return v.verify(ctx, raw, contextKey, false, "")
+}
+
+func (v *IdentityVerifier) VerifyMembershipOperator(ctx context.Context, raw string) (*Principal, error) {
+	return v.verify(ctx, raw, "operator:membership_import", true, "")
+}
+
+// VerifyClient requires fresh client evidence, including on a previously seen JWT.
+func (v *IdentityVerifier) VerifyClient(ctx context.Context, raw, clientID string) (*Principal, error) {
+	if ctx == nil || !contract.ValidClientID(clientID) {
+		return nil, contract.ErrInvalidArgument
+	}
+	return v.verify(ctx, raw, "bearer", false, clientID)
+}
+
+func (v *IdentityVerifier) verify(ctx context.Context, raw, contextKey string, operator bool, expectedClient string) (*Principal, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := contract.CheckCancellation(ctx); err != nil {
@@ -233,11 +299,14 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	if err != nil {
 		return nil, err
 	}
+	if expectedClient != "" && token.clientID != expectedClient {
+		return nil, contract.ErrUnauthenticated
+	}
 	identity := Identity{token.Issuer(), token.Subject()}
 	encoded, _ := contract.EncodeIdentity(identity.Issuer, identity.Subject)
 	digestBytes := sha256.Sum256([]byte(raw))
 	digest := hex.EncodeToString(digestBytes[:])
-	keyBytes, _ := json.Marshal([]string{v.config.ProductID, v.config.Environment, v.config.PolicyVersion, encoded, digest, contextKey})
+	keyBytes, _ := json.Marshal([]string{v.config.ProductID, v.config.Environment, v.config.PolicyVersion, encoded, digest, contextKey, strconv.FormatBool(operator)})
 	hash := sha256.Sum256(keyBytes)
 	key := hex.EncodeToString(hash[:])
 	denied, err := boundedCall(ctx, func() (bool, error) { return v.gate.Check(ctx, identity) }, false)
@@ -249,7 +318,7 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	}
 	v.mu.Lock()
 	cached, ok := v.cache[key]
-	if ok && v.now().UnixMilli() >= cached.principal.validatedAt && v.now().UnixMilli() < cached.until {
+	if expectedClient == "" && ok && v.now().UnixMilli() >= cached.principal.validatedAt && v.now().UnixMilli() < cached.until {
 		v.mu.Unlock()
 		if e := contract.CheckCancellation(ctx); e != nil {
 			return nil, e
@@ -302,6 +371,9 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	if !active {
 		return deny("token_inactive")
 	}
+	if expectedClient != "" && data["client_id"] != expectedClient {
+		return nil, contract.ErrUnauthenticated
+	}
 	audOK := false
 	switch aud := data["aud"].(type) {
 	case string:
@@ -344,10 +416,17 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	if !ok || user["userId"] != identity.Subject {
 		return nil, contract.ErrUnavailable
 	}
-	if human, ok := user["human"].(map[string]any); !ok || human == nil {
+	human, _ := user["human"].(map[string]any)
+	machine, _ := user["machine"].(map[string]any)
+	_, hasHuman := user["human"]
+	_, hasMachine := user["machine"]
+	if strings.HasPrefix(identity.Subject, "heimdall_agent_") {
 		return deny("token_inactive")
 	}
-	if _, exists := user["machine"]; exists {
+	kind := "human"
+	if operator && machine != nil && !hasHuman {
+		kind = "machine"
+	} else if human == nil || hasMachine {
 		return deny("token_inactive")
 	}
 	if user["state"] == "USER_STATE_DELETED" {
@@ -381,10 +460,17 @@ func (v *IdentityVerifier) Verify(ctx context.Context, raw, contextKey string) (
 	if reason != "" {
 		return deny(reason)
 	}
-	principal := &Principal{identity, v.config.ProductID, v.config.Environment, v.config.PolicyVersion, started, expires, v, nil}
+	var grantedScopes []string
+	if expectedClient != "" {
+		grantedScopes, err = contract.GrantedScopes(data)
+		if err != nil {
+			return nil, err
+		}
+	}
+	principal := &Principal{grantedScopes: grantedScopes, identity: identity, product: v.config.ProductID, environment: v.config.Environment, policy: v.config.PolicyVersion, validatedAt: started, expiresAt: expires, owner: v, kind: kind, clientID: expectedClient}
 	until := min(started+v.freshness, expires)
 	v.mu.Lock()
-	if observation.reason == "" && v.now().UnixMilli() < until {
+	if expectedClient == "" && observation.reason == "" && v.now().UnixMilli() < until {
 		if len(v.cache) >= 1024 {
 			for existing := range v.cache {
 				delete(v.cache, existing)

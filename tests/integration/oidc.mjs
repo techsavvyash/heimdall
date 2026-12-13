@@ -1,3 +1,4 @@
+import { awaitCreatedHuman } from "../issuer/provisioning.mjs";
 import { coordinateSCIMDisable, verifyReferenceProduct } from "./reference-products.mjs";
 import assert from "node:assert/strict";
 import { verifyMixedSDKBuilds } from "./mixed-sdk-rollout.mjs";
@@ -170,6 +171,7 @@ async function sdkRuntime(client, c) {
             apiAudience: c.reference.apiAudience,
             user: c.subject,
             exportToken: c.token,
+            otherProductToken: c.reference.otherProductToken,
             recipient: c.reference.recipient,
             runId,
             otherWorkspace: observations.find((entry) => entry.onboarding)?.onboarding,
@@ -418,6 +420,7 @@ try {
     },
   });
   assert(user.id);
+  await awaitCreatedHuman(() => req("GET", `/v2/users/${user.id}`));
   const clients = [];
   for (const product of ["ledger", "support"]) {
     const redirectUri = railwayReference
@@ -632,6 +635,7 @@ try {
     sessions.push(result.sessionId);
     return result;
   }
+  if (!scimBrowser) await awaitCreatedHuman(() => req("GET", `/v2/users/${otherUser.id}`));
   let otherSession = await createOtherSession(otherUser.id);
   const tokens = [];
   const statusCases = [];
@@ -826,6 +830,9 @@ try {
       assert.equal(audiences.length, 1);
       statusCase.reference = {
         apiAudience: audiences[0],
+        ...(process.env.HEIMDALL_FUNCTIONAL_PORT && client.product === "support"
+          ? { otherProductToken: statusCases.find((entry) => entry.product === "ledger").token }
+          : {}),
         recipient: otherUser.id,
         ...(process.env.HEIMDALL_PROBE_COORDINATED_RESTORE === "1"
           ? {
@@ -844,7 +851,9 @@ try {
           : {}),
         authorize: async (location, recipient = false) => {
           const selected = recipient ? otherSession : session;
-          const login = await redirect(location);
+          // Browser navigation has already followed the authorization redirect.
+          const login = location instanceof URL ? location : await redirect(location);
+          assert.equal(login.origin, issuer);
           const id = login.searchParams.get("authRequest");
           assert(id);
           const result = await ok(

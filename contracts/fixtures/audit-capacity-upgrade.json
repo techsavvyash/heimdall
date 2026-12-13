@@ -9,7 +9,7 @@
       "checksum": "60366da3390b8255dcabc6d1308a4fdfe22f012ee2e7e93a4434afb19c40ab86"
     }
   ],
-  "schemaSQLChecksum": "b9f86e1ba31ec94822c9b5d463677926e9e824c6703808b7c7145d667c89f489",
+  "schemaSQLChecksum": "3ba2b7eb3784b3e270346a009a9e11e42aa92c626bc084761750f41d3bc8ecc6",
   "signatureChecksum": "ac3deb273159bb03187ea7a82e49927fe1948f2075d9cffed01563999e81410d",
   "limits": {
     "events": 100,

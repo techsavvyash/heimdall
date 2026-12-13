@@ -1,0 +1,106 @@
+{
+  "flows": [
+    { "name": "browser", "profile": "browser", "outcome": "completed" },
+    { "name": "native", "profile": "native", "outcome": "completed" },
+    { "name": "cli", "profile": "cli", "outcome": "completed" },
+    { "name": "wrong-verifier", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "wrong-redirect", "profile": "cli", "outcome": "unauthenticated" },
+    { "name": "wrong-state", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "wrong-client", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "wrong-browser", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "expired", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "cancel", "profile": "cli", "outcome": "cancelled" },
+    { "name": "cancel-in-flight", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "replay", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "concurrent-replay", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "wrong-signed-client", "profile": "browser", "outcome": "unauthenticated" },
+    { "name": "provider-inactive", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "unsupported-sms", "profile": "cli", "outcome": "forbidden" },
+    { "name": "registration-disabled", "profile": "browser", "outcome": "forbidden" },
+    { "name": "recovery-disabled", "profile": "browser", "outcome": "forbidden" },
+    { "name": "strict-saml", "profile": "browser", "outcome": "completed" },
+    { "name": "strict-oidc", "profile": "native", "outcome": "completed" },
+    { "name": "strict-fallback", "profile": "browser", "outcome": "forbidden" },
+    { "name": "strict-other-directory", "profile": "cli", "outcome": "unauthenticated" },
+    { "name": "strict-invitation-bypass", "profile": "browser", "outcome": "forbidden" },
+    { "name": "policy-changed", "profile": "native", "outcome": "unauthenticated" },
+    { "name": "late-scim-unmapped", "profile": "native", "outcome": "forbidden" }
+  ],
+  "admissions": [
+    { "name": "public", "mode": "public", "outcome": "eligible", "roles": [] },
+    { "name": "public-unverified", "mode": "public", "outcome": "forbidden", "roles": [] },
+    { "name": "invitation", "mode": "invitation-only", "outcome": "eligible", "roles": ["viewer"] },
+    {
+      "name": "invitation-wrong-workspace",
+      "mode": "invitation-only",
+      "outcome": "forbidden",
+      "roles": []
+    },
+    {
+      "name": "invitation-wrong-recipient",
+      "mode": "invitation-only",
+      "outcome": "forbidden",
+      "roles": []
+    },
+    { "name": "invitation-stale", "mode": "invitation-only", "outcome": "forbidden", "roles": [] },
+    { "name": "invitation-role", "mode": "invitation-only", "outcome": "forbidden", "roles": [] },
+    { "name": "domain", "mode": "verified-domain", "outcome": "eligible", "roles": ["viewer"] },
+    { "name": "domain-subdomain", "mode": "verified-domain", "outcome": "forbidden", "roles": [] },
+    { "name": "domain-expired", "mode": "verified-domain", "outcome": "forbidden", "roles": [] },
+    { "name": "scim", "mode": "scim-only", "outcome": "eligible", "roles": ["viewer"] },
+    { "name": "scim-other-organization", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
+    { "name": "scim-inactive", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
+    { "name": "scim-missing-activation", "mode": "scim-only", "outcome": "forbidden", "roles": [] },
+    { "name": "scim-unmapped", "mode": "scim-only", "outcome": "forbidden", "roles": [] }
+  ],
+  "scimGrantKeys": [
+    {
+      "name": "initial approved activation",
+      "activationId": "approved-1",
+      "externalId": "scim-user",
+      "roles": ["viewer"],
+      "idempotencyKey": "enrollment:535958e805bfa220da3a678fdbb4a218df6812282d3605ca5fe2a53a8a10ce91"
+    },
+    {
+      "name": "external ID update preserves the grant key",
+      "activationId": "approved-1",
+      "externalId": "corrected-user",
+      "roles": ["viewer"],
+      "idempotencyKey": "enrollment:535958e805bfa220da3a678fdbb4a218df6812282d3605ca5fe2a53a8a10ce91"
+    },
+    {
+      "name": "role policy edits preserve the grant key",
+      "activationId": "approved-1",
+      "externalId": "scim-user",
+      "roles": ["editor"],
+      "idempotencyKey": "enrollment:535958e805bfa220da3a678fdbb4a218df6812282d3605ca5fe2a53a8a10ce91"
+    },
+    {
+      "name": "a new approved activation receives a new key",
+      "activationId": "approved-2",
+      "externalId": "scim-user",
+      "roles": ["viewer"],
+      "idempotencyKey": "enrollment:86a1dca91df3253499dd1ea0ffbee9b3f87b9d2db459332c48c4cde4868fac0f"
+    }
+  ],
+  "passwordEmail": [
+    {
+      "name": "unverified public account cannot obtain code",
+      "registration": true,
+      "verified": false,
+      "outcome": "unauthenticated"
+    },
+    {
+      "name": "verified public account can obtain code",
+      "registration": true,
+      "verified": true,
+      "outcome": "redirect"
+    },
+    {
+      "name": "preexisting password-only directory keeps its own rules",
+      "registration": false,
+      "verified": false,
+      "outcome": "redirect"
+    }
+  ]
+}

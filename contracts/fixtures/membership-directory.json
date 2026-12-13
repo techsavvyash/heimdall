@@ -1,0 +1,37 @@
+{
+  "workspaceId": "north-directory",
+  "siblingWorkspaceId": "south-directory",
+  "reader": "a-reader",
+  "secondReader": "b-reader",
+  "agent": "c-logical-agent",
+  "ownerWithoutMemberTuple": "d-owner-only",
+  "foreignIssuer": "https://other.example.test",
+  "permission": "members.manage",
+  "displayNamePermission": "invoice.approve",
+  "limit": 1,
+  "expected": {
+    "a-reader": { "kind": "human", "roles": ["admin", "owner"], "displayName": "Reader" },
+    "b-reader": { "kind": "human", "roles": ["admin", "approver"], "displayName": "" },
+    "c-logical-agent": { "kind": "agent", "roles": ["viewer"] },
+    "d-owner-only": { "kind": "human", "roles": ["owner"] }
+  },
+  "errors": {
+    "copiedCursor": "invalid_argument",
+    "differentScope": "invalid_argument",
+    "changedFields": "invalid_argument",
+    "changedLimit": "invalid_argument",
+    "changedPolicy": "invalid_argument",
+    "tamperedCursor": "invalid_argument",
+    "expiredCursor": "invalid_argument",
+    "directoryDenied": "forbidden",
+    "profileDenied": "forbidden",
+    "blockedWorkspace": "forbidden",
+    "newSSOPolicy": "forbidden",
+    "revokedIdentity": "unauthenticated",
+    "graphOutage": "unavailable",
+    "profileOutage": "unavailable",
+    "noKind": "unavailable",
+    "auditOutage": "audit_unavailable",
+    "cancelled": "cancelled"
+  }
+}

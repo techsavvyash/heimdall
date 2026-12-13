@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { PostgresAudit } from "../src/internal/postgres/audit.js";
 import { validateAuditShape } from "../src/internal/audit-shape.js";
 import { validateAuditEvent } from "../src/internal/audit.js";
@@ -25,21 +26,55 @@ const bases = () =>
     string,
     Record<string, unknown>
   >;
+function snapshotChildren(permissions = ["invoice.read", "invoice.approve"]) {
+  const parentDecisionId = randomUUID();
+  const requestId = randomUUID();
+  const request = bases().request!;
+  return permissions.map((permission) => ({
+    ...request,
+    target: { type: "workspace", id: "tenant-1" },
+    action: permission,
+    permission,
+    eventId: randomUUID(),
+    decisionId: randomUUID(),
+    parentDecisionId,
+    requestId,
+    attributes: { workspaceRevision: "23" },
+  }));
+}
+
+function validate(event: Record<string, unknown>) {
+  validateAuditShape(event);
+  validateAuditEvent(event as Parameters<typeof validateAuditEvent>[0], "sdk", () => false);
+}
+
+test("the retained snapshot writer validates the whole group before admission", async () => {
+  const pool = new Pool();
+  const connect = vi.spyOn(pool, "connect");
+  const port = PostgresAudit.forRetainedRuntime(pool, "ledger", "production", [], validate);
+  const [first, second] = snapshotChildren();
+  try {
+    for (const invalid of [
+      { ...second, source: "product" },
+      { ...second, requestId: "another-snapshot" },
+      { ...second, eventId: first!.eventId },
+      { ...second, actor: null },
+    ])
+      await expect(
+        port.appendBatch([first!, invalid], new AbortController().signal),
+      ).rejects.toThrow("invalid_argument");
+    expect(connect).not.toHaveBeenCalled();
+  } finally {
+    await pool.end();
+  }
+});
+
 test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
   "strict v4 retained runtime operations",
   async () => {
     const pool = new Pool({ connectionString: process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL });
     const admin = new Pool({ connectionString: process.env.HEIMDALL_TEST_RETAINED_RUNTIME_ADMIN });
-    const port = PostgresAudit.forRetainedRuntime(
-      pool,
-      "ledger",
-      "production",
-      ["siem"],
-      (event) => {
-        validateAuditShape(event);
-        validateAuditEvent(event as Parameters<typeof validateAuditEvent>[0], "sdk", () => false);
-      },
-    );
+    const port = PostgresAudit.forRetainedRuntime(pool, "ledger", "production", ["siem"], validate);
     try {
       if (process.env.HEIMDALL_TEST_RETAINED_RUNTIME_REJECT === "1") {
         await assert.rejects(port.append(bases().ordinary!), { code: "unavailable" });
@@ -60,6 +95,13 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
         const receipt = await port.append(event);
         assert.deepEqual(await port.resolveReceipt(event), receipt);
         return;
+      }
+      if (process.env.HEIMDALL_TEST_RETAINED_RUNTIME_FRESH === "1") {
+        // The upgrade lab already migrated these two records from v3. The
+        // fresh managed lab starts empty and writes them through the same port.
+        const initial = bases();
+        await port.append(initial.ordinary!);
+        await port.append(initial.request!);
       }
       for (const c of fixture.cases) {
         if (c.before) await admin.query(c.before);
@@ -101,6 +143,111 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
         expect({ name: c.name, status }).toEqual({ name: c.name, status: c.expected });
         if (c.stable) assert.deepEqual((await admin.query(snapshot)).rows, before);
       }
+      const requested = snapshotChildren();
+      const batchSignal = new AbortController().signal;
+      const limits = await admin.query<{ row_limit: string }>(
+        "SELECT row_limit::text FROM heimdall_retention.capacity WHERE singleton",
+      );
+      const beforeBatch = (await admin.query(snapshot)).rows;
+      try {
+        // One decision fits. The second would overflow after event and delivery writes.
+        await admin.query(
+          `WITH changed AS (UPDATE heimdall_retention.capacity SET row_limit=used_rows+reserved_rows+4 WHERE singleton RETURNING row_limit)
+           UPDATE heimdall_retention.upgrade SET row_limit=(SELECT row_limit FROM changed)`,
+        );
+        await assert.rejects(port.appendBatch(requested, batchSignal), {
+          code: "audit_unavailable",
+        });
+      } finally {
+        await admin.query(
+          `WITH changed AS (UPDATE heimdall_retention.capacity SET row_limit=$1 WHERE singleton RETURNING row_limit)
+           UPDATE heimdall_retention.upgrade SET row_limit=(SELECT row_limit FROM changed)`,
+          [limits.rows[0]!.row_limit],
+        );
+      }
+      assert.deepEqual((await admin.query(snapshot)).rows, beforeBatch);
+
+      const receipts = await port.appendBatch(requested, batchSignal);
+      assert.deepEqual(await port.appendBatch(requested, batchSignal), receipts);
+      assert.deepEqual(
+        await Promise.all(requested.map((event) => port.resolveReceipt(event))),
+        receipts,
+      );
+      const completed = requested.map((event) => ({
+        ...event,
+        eventId: randomUUID(),
+        eventType: "heimdall.authorization.completed",
+        outcome: "allow",
+      }));
+      await assert.rejects(
+        port.appendBatch(
+          [completed[0]!, { ...completed[1]!, attributes: { workspaceRevision: "24" } }],
+          batchSignal,
+        ),
+        { code: "audit_unavailable" },
+      );
+      assert.equal((await port.readResolution(requested[0]!.decisionId))?.state, "pending");
+      const terminalReceipts = await port.appendBatch(completed, batchSignal);
+      assert.deepEqual(await port.appendBatch(completed, batchSignal), terminalReceipts);
+      assert.deepEqual(
+        await Promise.all(completed.map((event) => port.resolveReceipt(event))),
+        terminalReceipts,
+      );
+
+      // The v3 upgrade fixture intentionally uses a smaller byte budget.
+      if (process.env.HEIMDALL_TEST_RETAINED_RUNTIME_FRESH === "1") {
+        const oversized = snapshotChildren(
+          Array.from({ length: 257 }, (_, index) => "invoice.action_" + index),
+        );
+        await assert.rejects(port.appendBatch(oversized, batchSignal), {
+          code: "invalid_argument",
+        });
+        const oversizedIds = oversized.map((event) => event.eventId);
+        const rejectedRows = await admin.query(
+          "SELECT event_id FROM heimdall.audit_events WHERE product_id=$1 AND environment=$2 AND event_id=ANY($3::text[])",
+          ["ledger", "production", oversizedIds],
+        );
+        assert.deepEqual(rejectedRows.rows, []);
+
+        const maxRequests = oversized.slice(0, 256);
+        const maxRequested = await port.appendBatch(maxRequests, batchSignal);
+        assert.deepEqual(
+          maxRequested.map((receipt) => receipt.eventId),
+          maxRequests.map((event) => event.eventId),
+        );
+        const maxCompletions = [...maxRequests].reverse().map((event, index) => ({
+          ...event,
+          eventId: randomUUID(),
+          eventType: "heimdall.authorization.completed",
+          outcome: index % 2 === 0 ? "allow" : "deny",
+        }));
+        const maxCompleted = await port.appendBatch(maxCompletions, batchSignal);
+        assert.deepEqual(
+          maxCompleted.map((receipt) => receipt.eventId),
+          maxCompletions.map((event) => event.eventId),
+        );
+
+        // Read every receipt from the committed source and retained decision index.
+        const maxReceipts = [...maxRequested, ...maxCompleted];
+        const { rows: maxReadback } = await admin.query(
+          `SELECT e.product_id AS "productId", e.environment, e.event_id AS "eventId",
+           e.recorded_at::text AS "recordedAt", encode(e.payload_digest,'hex') AS "payloadDigest"
+         FROM unnest($3::text[]) WITH ORDINALITY AS batch(wanted_id, position)
+         JOIN heimdall.audit_events e ON e.product_id=$1 AND e.environment=$2 AND e.event_id=batch.wanted_id
+         JOIN heimdall_retention.event_identities i USING(product_id,environment,event_id)
+         JOIN heimdall_retention.decision_identities d USING(product_id,environment,decision_id)
+         WHERE i.payload_digest=e.payload_digest AND i.recorded_at=e.recorded_at
+           AND d.resolution='completed'
+           AND (i.kind='request' AND d.request_event_id=e.event_id AND d.requested_at=e.recorded_at
+             OR i.kind='terminal' AND d.terminal_event_id=e.event_id AND d.resolved_at=e.recorded_at)
+         ORDER BY batch.position`,
+          ["ledger", "production", maxReceipts.map((receipt) => receipt.eventId)],
+        );
+        assert.deepEqual(
+          maxReadback,
+          maxReceipts.map((receipt) => ({ ...receipt, recordedAt: String(receipt.recordedAt) })),
+        );
+      }
       await expect(port.append(bases().ordinary!, AbortSignal.abort())).rejects.toThrow(
         "cancelled",
       );
@@ -115,4 +262,5 @@ test.skipIf(!process.env.HEIMDALL_TEST_RETAINED_RUNTIME_URL)(
       await admin.end();
     }
   },
+  30_000,
 );

@@ -36,7 +36,7 @@ func TestLiveModelRollout(t *testing.T) {
 		}
 		cfg := deployment.Config()
 		binding := contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: cfg.TransportProfile}
-		p, err := New(Config{cfg.OpenFGA.URL, cfg.OpenFGA.StoreID, cfg.OpenFGA.ModelID, "production"}, deployment.Manifest(), binding, deployment.Artifact(), func(context.Context) (string, error) {
+		p, err := New(Config{cfg.OpenFGA.URL, cfg.OpenFGA.StoreID, cfg.OpenFGA.ModelID, "production", ""}, deployment.Manifest(), binding, deployment.Artifact(), func(context.Context) (string, error) {
 			return os.Getenv("HEIMDALL_PROBE_OPENFGA_KEY"), nil
 		})
 		if err != nil {

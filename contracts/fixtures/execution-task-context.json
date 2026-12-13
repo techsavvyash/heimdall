@@ -1,0 +1,330 @@
+{
+  "formatVersion": 1,
+  "contexts": {
+    "delegated": {
+      "executionId": "execution",
+      "mode": "delegated",
+      "actor": {
+        "kind": "agent",
+        "issuer": "https://issuer.example",
+        "subject": "heimdall_agent_11111111111111111111111111111111"
+      },
+      "authority": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "owner"
+      },
+      "clientId": "client",
+      "audience": "product",
+      "expiresAt": 4000,
+      "grantLineage": [
+        {
+          "id": "leaf",
+          "revision": 2
+        },
+        {
+          "id": "root",
+          "revision": 1
+        }
+      ]
+    },
+    "narrowed": {
+      "executionId": "execution",
+      "mode": "delegated",
+      "actor": {
+        "kind": "agent",
+        "issuer": "https://issuer.example",
+        "subject": "heimdall_agent_11111111111111111111111111111111"
+      },
+      "authority": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "owner"
+      },
+      "clientId": "client",
+      "audience": "product",
+      "expiresAt": 3900,
+      "grantLineage": [
+        {
+          "id": "leaf",
+          "revision": 2
+        },
+        {
+          "id": "root",
+          "revision": 2
+        }
+      ]
+    },
+    "instructed": {
+      "executionId": "execution",
+      "mode": "instructed",
+      "actor": {
+        "kind": "agent",
+        "issuer": "https://issuer.example",
+        "subject": "heimdall_agent_11111111111111111111111111111111"
+      },
+      "authority": {
+        "kind": "agent",
+        "issuer": "https://issuer.example",
+        "subject": "heimdall_agent_11111111111111111111111111111111"
+      },
+      "clientId": "client",
+      "audience": "product",
+      "expiresAt": 4000,
+      "grantLineage": [],
+      "initiator": {
+        "kind": "human",
+        "issuer": "https://issuer.example",
+        "subject": "requester"
+      },
+      "instructionId": "request"
+    },
+    "independent": {
+      "executionId": "execution",
+      "mode": "independent",
+      "actor": {
+        "kind": "agent",
+        "issuer": "https://issuer.example",
+        "subject": "heimdall_agent_11111111111111111111111111111111"
+      },
+      "authority": {
+        "kind": "agent",
+        "issuer": "https://issuer.example",
+        "subject": "heimdall_agent_11111111111111111111111111111111"
+      },
+      "clientId": "client",
+      "audience": "product",
+      "expiresAt": 4000,
+      "grantLineage": []
+    }
+  },
+  "cases": [
+    {
+      "name": "unchanged delegated task",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {},
+      "allowed": true
+    },
+    {
+      "name": "held task after ancestor narrowing",
+      "audited": "delegated",
+      "current": "narrowed",
+      "changes": {},
+      "allowed": false
+    },
+    {
+      "name": "fresh authentication sees narrower bounds",
+      "audited": "narrowed",
+      "current": "narrowed",
+      "changes": {},
+      "allowed": true
+    },
+    {
+      "name": "changed ancestor revision with original deadline",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "grantLineage": [
+          {
+            "id": "leaf",
+            "revision": 2
+          },
+          {
+            "id": "root",
+            "revision": 2
+          }
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed leaf revision",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "grantLineage": [
+          {
+            "id": "leaf",
+            "revision": 3
+          },
+          {
+            "id": "root",
+            "revision": 1
+          }
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "name": "substituted ancestor at same revision",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "grantLineage": [
+          {
+            "id": "leaf",
+            "revision": 2
+          },
+          {
+            "id": "other-root",
+            "revision": 1
+          }
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "name": "reordered ancestry",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "grantLineage": [
+          {
+            "id": "root",
+            "revision": 1
+          },
+          {
+            "id": "leaf",
+            "revision": 2
+          }
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "name": "removed ancestor",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "grantLineage": [
+          {
+            "id": "leaf",
+            "revision": 2
+          }
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed authority",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "authority": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "requester"
+        }
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed authority issuer",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "authority": {
+          "kind": "human",
+          "issuer": "https://other.example",
+          "subject": "owner"
+        }
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed actor",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "actor": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "requester"
+        }
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed execution",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "executionId": "other-execution"
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed mode",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "mode": "independent"
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed client",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "clientId": "other-client"
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed audience",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "audience": "other-product"
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed deadline",
+      "audited": "delegated",
+      "current": "delegated",
+      "changes": {
+        "expiresAt": 3999
+      },
+      "allowed": false
+    },
+    {
+      "name": "unchanged instructed task",
+      "audited": "instructed",
+      "current": "instructed",
+      "changes": {},
+      "allowed": true
+    },
+    {
+      "name": "changed initiator",
+      "audited": "instructed",
+      "current": "instructed",
+      "changes": {
+        "initiator": {
+          "kind": "human",
+          "issuer": "https://issuer.example",
+          "subject": "owner"
+        }
+      },
+      "allowed": false
+    },
+    {
+      "name": "changed instruction",
+      "audited": "instructed",
+      "current": "instructed",
+      "changes": {
+        "instructionId": "other-request"
+      },
+      "allowed": false
+    },
+    {
+      "name": "unchanged independent task",
+      "audited": "independent",
+      "current": "independent",
+      "changes": {},
+      "allowed": true
+    }
+  ]
+}

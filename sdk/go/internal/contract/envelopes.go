@@ -49,7 +49,7 @@ type RecordScope struct{ ProductID, Environment, Kind, RecordKey string }
 
 func recordAAD(s RecordScope, id string) ([]byte, error) {
 	if !validToken(s.ProductID, 64) || !validToken(s.Environment, 64) || !validToken(s.RecordKey, 128) ||
-		(s.Kind != "session" && s.Kind != "login") {
+		(s.Kind != "session" && s.Kind != "login" && s.Kind != "membership_cursor") {
 		return nil, ErrInvalidArgument
 	}
 	return []byte(strings.Join([]string{"heimdall.record.v1", id, s.ProductID, s.Environment, s.Kind, s.RecordKey}, "|")), nil
@@ -74,6 +74,17 @@ func NewRecordCipher(active string, keys map[string][]byte) (*RecordCipher, erro
 	}
 	return &RecordCipher{ring: r}, nil
 }
+
+// SignInKey isolates the short-lived flow envelope from encrypted session records.
+func (r *RecordCipher) SignInKey(product, environment string) ([]byte, error) {
+	if r == nil || !validToken(product, 64) || !validToken(environment, 64) {
+		return nil, ErrInvalidArgument
+	}
+	mac := hmac.New(sha256.New, r.ring.keys[r.ring.active])
+	mac.Write([]byte(strings.Join([]string{"heimdall.sign-in.v1", product, environment}, "|")))
+	return mac.Sum(nil), nil
+}
+
 func (r *RecordCipher) ActiveFingerprint() string {
 	fingerprint, _ := RecordKeyFingerprint(r.ring.keys[r.ring.active])
 	return fingerprint

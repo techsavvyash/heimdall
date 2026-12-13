@@ -3,11 +3,17 @@ import { open, lstat, readFile, link, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { Pool } from "pg";
+import { sdkVersion } from "./internal/version.js";
 import { HeimdallError } from "./internal/errors.js";
 import { readSetupStatus, setupProduct } from "./provisioning/index.js";
 import type { ProductSetupPlan } from "./provisioning/index.js";
 
 async function run() {
+  if (process.argv[2] === "--version") {
+    if (process.argv.length !== 3) throw new HeimdallError("invalid_argument");
+    process.stdout.write(sdkVersion + "\n");
+    return;
+  }
   if (process.argv[2] === "--status") {
     const [, , , productId, environment, ...extra] = process.argv;
     const database = process.env.HEIMDALL_SETUP_DATABASE_URL;

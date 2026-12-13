@@ -17,6 +17,36 @@
     { "name": "federated missing authentication time", "error": "unauthenticated" },
     { "name": "federated wrong subject", "error": "unauthenticated" }
   ],
+  "registeredAudienceCases": [
+    {
+      "name": "registered siblings",
+      "claims": ["ledger-web", "ledger-mobile", "ledger-cli", "ledger-project", "zitadel-api"],
+      "registrations": ["ledger-mobile", "ledger-cli"],
+      "authorizedParty": "ledger-web",
+      "error": ""
+    },
+    {
+      "name": "unregistered sibling",
+      "claims": ["ledger-web", "ledger-mobile", "other-product"],
+      "registrations": ["ledger-mobile", "ledger-cli"],
+      "authorizedParty": "ledger-web",
+      "error": "unauthenticated"
+    },
+    {
+      "name": "registered wrong authorized party",
+      "claims": ["ledger-web", "ledger-mobile"],
+      "registrations": ["ledger-mobile"],
+      "authorizedParty": "ledger-mobile",
+      "error": "unauthenticated"
+    },
+    {
+      "name": "registered sibling without relying party audience",
+      "claims": ["ledger-mobile", "ledger-project"],
+      "registrations": ["ledger-mobile"],
+      "authorizedParty": "ledger-web",
+      "error": "unauthenticated"
+    }
+  ],
   "cases": [
     { "name": "valid", "error": "" },
     { "name": "project and client audiences", "error": "" },

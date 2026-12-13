@@ -191,7 +191,15 @@ func (o *OperationRecords) Get(ctx context.Context, id string, actor contract.Id
 	return o.read(ctx, o.db, id, hash, false)
 }
 func (o *OperationRecords) FindIntent(ctx context.Context, intent contract.Intent, key string) (*ManagedOperation, error) {
-	digests, err := contract.IntentDigests(intent, key)
+	return o.findIntent(ctx, intent, key, contract.IntentDigests)
+}
+
+func (o *OperationRecords) FindMembershipImport(ctx context.Context, intent contract.Intent, key string) (*ManagedOperation, error) {
+	return o.findIntent(ctx, intent, key, contract.MembershipImportDigests)
+}
+
+func (o *OperationRecords) findIntent(ctx context.Context, intent contract.Intent, key string, digest func(contract.Intent, string) (contract.IntentDigest, error)) (*ManagedOperation, error) {
+	digests, err := digest(intent, key)
 	if err != nil {
 		return nil, err
 	}
@@ -206,12 +214,16 @@ func (o *OperationRecords) FindIntent(ctx context.Context, intent contract.Inten
 	return record, err
 }
 func (o *OperationRecords) Create(ctx context.Context, intentJSON []byte, key string, a OperationAllocation) (*ManagedOperation, error) {
-	return o.begin(ctx, intentJSON, key, a, true, "")
+	return o.begin(ctx, intentJSON, key, a, true, false, "")
 }
 func (o *OperationRecords) BeginMembership(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, expectedRevision string) (*ManagedOperation, error) {
-	return o.begin(ctx, intentJSON, key, a, false, expectedRevision)
+	return o.begin(ctx, intentJSON, key, a, false, false, expectedRevision)
 }
-func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, creating bool, expectedRevision string) (*ManagedOperation, error) {
+
+func (o *OperationRecords) BeginMembershipImport(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, expectedRevision string) (*ManagedOperation, error) {
+	return o.begin(ctx, intentJSON, key, a, false, true, expectedRevision)
+}
+func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key string, a OperationAllocation, creating, importing bool, expectedRevision string) (*ManagedOperation, error) {
 	if ctx == nil {
 		return nil, contract.ErrInvalidArgument
 	}
@@ -224,7 +236,11 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	if e != nil {
 		return nil, e
 	}
-	d, e := contract.IntentDigests(i, key)
+	digest := contract.IntentDigests
+	if importing {
+		digest = contract.MembershipImportDigests
+	}
+	d, e := digest(i, key)
 	if e != nil {
 		return nil, e
 	}
@@ -233,12 +249,11 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	if (creating && i.Kind != "create_workspace") || (!creating && (i.Kind == "create_workspace" || i.WorkspaceID != a.WorkspaceID || !revisionValid)) || i.ProductID != b.ProductID || i.Environment != b.Environment || i.ManifestVersion != b.ManifestVersion || !valid(a.WorkspaceID, 128) || !valid(a.OperationID, 128) || a.OccurredAt < 0 || a.RecordedAt < a.OccurredAt || a.RecordedAt > maxSafe {
 		return nil, contract.ErrInvalidArgument
 	}
-	eventType, action := "heimdall.membership.intent", i.Kind
+	eventType, action := "heimdall."+contract.OperationFamily(i.Kind)+".intent", i.Kind
 	if creating {
 		action = "workspace.create"
-	}
-	if i.Kind == "transfer_owner" {
-		eventType = "heimdall.ownership.intent"
+	} else if importing {
+		action = "membership.import"
 	}
 	event := map[string]any{"schemaVersion": float64(1), "eventId": a.EventID, "eventType": eventType, "eventVersion": float64(1), "occurredAt": float64(a.OccurredAt), "recordedAt": float64(a.RecordedAt), "productId": b.ProductID, "environment": b.Environment, "tenantId": a.WorkspaceID, "actor": map[string]any{"kind": "user", "issuer": i.Actor.Issuer, "subject": i.Actor.Subject}, "target": map[string]any{"type": "workspace", "id": a.WorkspaceID}, "action": action, "outcome": "requested", "requestId": a.RequestID, "source": "sdk", "sdkVersion": contract.SDKVersion, "attributes": map[string]any{}, "operationId": a.OperationID, "modelId": b.ModelID, "manifestVersion": float64(b.ManifestVersion), "policyVersion": a.PolicyVersion}
 	if e = validateOperationAudit(event); e != nil {
@@ -258,19 +273,28 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 		return existing, nil
 	}
 	var result *ManagedOperation
+	directory := directoryEnrollmentFromContext(ctx)
+	directoryAdmitted := directory == nil
 	_, e = o.audit.appendWith(ctx, event, func(ctx context.Context, tx *sql.Tx) error {
 		if creating {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO heimdall_managed.workspaces(product_id,environment,workspace_id,name,lifecycle,mutation_blocked,created_at,updated_at) VALUES($1,$2,$3,$4,'pending',true,$5,$5)", b.ProductID, b.Environment, a.WorkspaceID, i.Name, a.RecordedAt); err != nil {
 				return err
 			}
 		} else {
+			if directory != nil {
+				if err := directory.admit(ctx, tx, i, key); err != nil {
+					return err
+				}
+				directoryAdmitted = true
+			}
 			var row workspaceRow
 			err := tx.QueryRowContext(ctx, `UPDATE heimdall_managed.workspaces SET mutation_blocked=true,updated_at=$5
             WHERE product_id=$1 AND environment=$2 AND workspace_id=$3 AND revision=$4::bigint
-            AND lifecycle='active' AND NOT mutation_blocked AND updated_at<=$5
+            AND (lifecycle='active' OR ($6::boolean AND lifecycle='suspended'))
+            AND NOT mutation_blocked AND updated_at<=$5
             RETURNING NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off' AS primary,
              product_id,environment,workspace_id,name,lifecycle,mutation_blocked,revision::text,created_at::text,updated_at::text`,
-				b.ProductID, b.Environment, a.WorkspaceID, expectedRevision, a.RecordedAt).Scan(&row.Primary, &row.Product, &row.Environment, &row.Workspace, &row.Name, &row.Lifecycle, &row.Blocked, &row.Revision, &row.Created, &row.Updated)
+				b.ProductID, b.Environment, a.WorkspaceID, expectedRevision, a.RecordedAt, i.Kind == "retire_workspace").Scan(&row.Primary, &row.Product, &row.Environment, &row.Workspace, &row.Name, &row.Lifecycle, &row.Blocked, &row.Revision, &row.Created, &row.Updated)
 			if errors.Is(err, sql.ErrNoRows) {
 				return contract.ErrConflict
 			}
@@ -305,7 +329,7 @@ func (o *OperationRecords) begin(ctx context.Context, intentJSON []byte, key str
 	if errors.Is(e, contract.ErrOutcomeUnknown) {
 		return nil, contract.NewError(contract.OutcomeUnknown, a.OperationID)
 	}
-	if errors.Is(e, contract.ErrConflict) {
+	if directoryAdmitted && errors.Is(e, contract.ErrConflict) {
 		won, err := o.read(ctx, o.db, d.KeyDigest, actorHash, true)
 		if err != nil {
 			return nil, err

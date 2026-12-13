@@ -106,13 +106,6 @@ func NewDirectoryEnrollment(db *sql.DB, product, environment string, options pro
 			return empty, contract.ErrInvalidArgument
 		}
 		digest := sha256.Sum256(bytes.TrimSuffix(key.Bytes(), []byte("\n")))
-		observed, err := reader.Read(ctx, input.Subject)
-		if err != nil {
-			return empty, err
-		}
-		if observed.State != "active" || observed.ExternalID == "" {
-			return empty, contract.ErrForbidden
-		}
 		plan := []any{actorKey}
 		if expected == nil {
 			for _, role := range roles {
@@ -121,21 +114,37 @@ func NewDirectoryEnrollment(db *sql.DB, product, environment string, options pro
 		} else {
 			plan = append(plan, roles, expected)
 		}
-		if err := records.RecordDirectoryEnrollment(ctx, issuer, org, input.Subject, input.WorkspaceID, input.RuleID, plan, revision); err != nil {
+		idempotencyKey := "directory-enroll:" + hex.EncodeToString(digest[:])
+		admission, err := records.CaptureDirectoryEnrollment(ctx, internal.DirectoryEnrollmentPlan{
+			Issuer: issuer, OrganizationID: org, Subject: input.Subject, WorkspaceID: input.WorkspaceID,
+			RuleID: input.RuleID, ActorKey: actorKey, Key: idempotencyKey, Plan: plan, Roles: desired,
+			Existing: expected != nil, ReactivationRevision: revision,
+		})
+		if err != nil {
+			return empty, err
+		}
+		observed, err := reader.Read(ctx, input.Subject)
+		if err != nil {
+			return empty, err
+		}
+		if observed.State != "active" || observed.ExternalID == "" {
+			return empty, contract.ErrForbidden
+		}
+		if err := records.RecordDirectoryEnrollment(ctx, admission); err != nil {
 			return empty, err
 		}
 		mutation := heimdall.MembershipRolesInput{
 			MembershipInput: heimdall.MembershipInput{
 				Target:              heimdall.Identity{Issuer: issuer, Subject: input.Subject},
-				IdempotencyKey:      "directory-enroll:" + hex.EncodeToString(digest[:]),
+				IdempotencyKey:      idempotencyKey,
 				ExpectedDirectRoles: expected,
 			}, Roles: desired,
 		}
 		var result heimdall.MembershipStatus
 		if expected == nil {
-			result, err = memberships.Add(ctx, actor, mutation)
+			result, err = memberships.Add(admission.Context(ctx), actor, mutation)
 		} else {
-			result, err = memberships.AssignRoles(ctx, actor, mutation)
+			result, err = memberships.AssignRoles(admission.Context(ctx), actor, mutation)
 		}
 		if err != nil {
 			return empty, err

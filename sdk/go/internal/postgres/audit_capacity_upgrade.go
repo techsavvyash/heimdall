@@ -143,7 +143,7 @@ func checkAuditCapacitySchema(ctx context.Context, tx *sql.Tx) error {
 		return databaseError(ctx)
 	}
 	var matches bool
-	if e := tx.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::integer BETWEEN 170000 AND 179999 AND current_setting('session_replication_role')='origin' AND actual.value=$1::jsonb FROM ("+auditCapacitySchemaSQL+") actual", auditCapacitySchemaJSON).Scan(&matches); e != nil {
+	if e := tx.QueryRowContext(ctx, "SELECT current_setting('session_replication_role')='origin' AND actual.value=$1::jsonb FROM ("+auditCapacitySchemaSQL+") actual", auditCapacitySchemaJSON).Scan(&matches); e != nil {
 		return databaseError(ctx)
 	}
 	if !matches {

@@ -1,3 +1,4 @@
+import { ownershipKinds } from "../operations.js";
 import { managedReadQuery } from "./readiness.js";
 import type { Pool, PoolClient } from "pg";
 import { HeimdallError, checkCancellation } from "../errors.js";
@@ -87,10 +88,11 @@ export function decodeExportRow(
       !/^[a-f0-9]{64}(?![\s\S])/.test(String(out.modelHash)) ||
       ![
         "create_workspace",
+        "retire_workspace",
         "add_member",
         "remove_member",
         "assign_roles",
-        "transfer_owner",
+        ...ownershipKinds,
       ].includes(String(out.kind)) ||
       ![
         "pending",

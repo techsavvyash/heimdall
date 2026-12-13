@@ -51,7 +51,7 @@ func InspectModelRollout(ctx context.Context, current, candidate ModelRolloutDep
 	endpoint, err := url.Parse(a.OpenFGA.URL)
 	if err != nil || (endpoint.Path != "" && endpoint.Path != "/") ||
 		a.ProductID != b.ProductID || a.Environment != b.Environment || a.Issuer != b.Issuer || a.Audience != b.Audience ||
-		a.ZitadelProjectID != b.ZitadelProjectID || a.OpenFGA.URL != b.OpenFGA.URL ||
+		a.ZitadelProjectID != b.ZitadelProjectID || a.OpenFGA.URL != b.OpenFGA.URL || a.OpenFGA.PrivateHTTPOrigin != b.OpenFGA.PrivateHTTPOrigin ||
 		a.OpenFGA.StoreID != b.OpenFGA.StoreID || a.OpenFGA.ModelID == b.OpenFGA.ModelID ||
 		b.ManifestVersion <= a.ManifestVersion || profile != nextProfile {
 		return report, contract.ErrInvalidArgument
@@ -59,7 +59,7 @@ func InspectModelRollout(ctx context.Context, current, candidate ModelRolloutDep
 	for _, deployment := range []*configuration.Deployment{old, next} {
 		c := deployment.Config()
 		pinned, err := modelbinding.New(
-			modelbinding.Config{URL: c.OpenFGA.URL, StoreID: c.OpenFGA.StoreID, ModelID: c.OpenFGA.ModelID, Profile: profile},
+			modelbinding.Config{URL: c.OpenFGA.URL, PrivateHTTPOrigin: c.OpenFGA.PrivateHTTPOrigin, StoreID: c.OpenFGA.StoreID, ModelID: c.OpenFGA.ModelID, Profile: profile},
 			deployment.Manifest(),
 			contract.Binding{ProductID: c.ProductID, ManifestVersion: c.ManifestVersion, ClientKey: c.ClientKey, TransportProfile: profile},
 			deployment.Artifact(),

@@ -141,3 +141,40 @@ it("rejects changed role and permission mappings", () => {
         ),
     ).toThrow("invalid_argument");
 });
+
+it("authenticates to the exact private origin and refuses redirects", async () => {
+  const destination = await server(cases[0]!.response);
+  const origin = createServer((req, response) => {
+    expect(req.headers.authorization).toBe("Bearer secret");
+    if (req.url?.endsWith("/check")) {
+      response.writeHead(307, { location: destination.url });
+      response.end();
+      return;
+    }
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(cases[0]!.response));
+  });
+  await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+  close.push(
+    () =>
+      new Promise<void>((resolve) => {
+        origin.close(() => resolve());
+        origin.closeAllConnections();
+      }),
+  );
+  const address = origin.address();
+  if (!address || typeof address === "string") throw new Error();
+  const url = `http://127.0.0.1:${address.port}`;
+  const pinned = new PinnedModel(
+    { ...config(url), profile: "production", privateHttpOrigin: url },
+    fixture.manifest,
+    fixture.binding,
+    fixture.expected,
+    async () => "secret",
+  );
+  expect((await pinned.verify()).modelHash).toBe(fixture.expected.modelHash);
+  await expect(pinned.checkMembership("user:a", "acme", AbortSignal.timeout(2000))).rejects.toThrow(
+    "unavailable",
+  );
+  expect(destination.requests).toEqual([]);
+});

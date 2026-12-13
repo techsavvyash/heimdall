@@ -1,3 +1,4 @@
+import { validateSnapshotAuditBatch } from "../audit-batch.js";
 import { validateAuditRetirement, type AuditRetirementRequest } from "../audit-retire.js";
 import { validateAuditHold, type AuditHoldRequest } from "../audit-hold.js";
 import { classifyAuditRetention, defaultAuditRetentionMs } from "../audit-retention.js";
@@ -75,6 +76,7 @@ export class PostgresAudit {
     audit.retainedRuntime = true;
     return Object.freeze({
       append: audit.appendRetained.bind(audit),
+      appendBatch: audit.appendRetainedBatch.bind(audit),
       pending: audit.pending.bind(audit),
       beginAttempt: audit.beginAttempt.bind(audit),
       deferAttempt: audit.deferAttempt.bind(audit),
@@ -535,28 +537,44 @@ export class PostgresAudit {
       signal,
     );
   }
+  private async readIdentitySources(client: PoolClient, ids: string[]) {
+    const { rows } = await client.query<{
+      event_id: string;
+      event: Record<string, unknown>;
+      at: string;
+      digest: string;
+      count: number;
+      routing: string[];
+    }>(
+      `SELECT e.event_id,e.event,e.recorded_at::text AS at,encode(e.payload_digest,'hex') AS digest,c.delivery_rows AS count,
+         ARRAY(SELECT sink_id FROM heimdall.audit_deliveries d WHERE d.product_id=e.product_id AND d.environment=e.environment AND d.event_id=e.event_id ORDER BY sink_id COLLATE "C") AS routing
+       FROM heimdall.audit_events e JOIN heimdall_capacity.event_charges c USING(product_id,environment,event_id)
+       WHERE e.product_id=$1 AND e.environment=$2 AND e.event_id=ANY($3::text[]) AND octet_length(e.event::text)<=1500000
+         AND c.envelope_bytes=octet_length(e.event::text)`,
+      [this.productId, this.environment, ids],
+    );
+    if (rows.length !== ids.length) throw new HeimdallError("audit_unavailable");
+    return new Map(
+      rows.map((row) => [
+        row.event_id,
+        {
+          event: this.decodeStored(row.event, row.event_id, Number(row.at), row.digest),
+          digest: row.digest,
+          routing: row.routing,
+          deliveryRows: Number(row.count),
+        },
+      ]),
+    );
+  }
+
   private async retainIdentityGroupTx(
     client: PoolClient,
     tenantId: string | null,
     resolution: string,
     ids: string[],
   ) {
-    const sources = [];
-    for (const id of ids) {
-      const result = await client.query(
-        "SELECT e.event,e.recorded_at::text AS at,encode(e.payload_digest,'hex') AS digest,c.delivery_rows AS count,ARRAY(SELECT sink_id FROM heimdall.audit_deliveries d WHERE d.product_id=e.product_id AND d.environment=e.environment AND d.event_id=e.event_id ORDER BY sink_id COLLATE \"C\") AS routing FROM heimdall.audit_events e JOIN heimdall_capacity.event_charges c USING(product_id,environment,event_id) WHERE e.product_id=$1 AND e.environment=$2 AND e.event_id=$3 AND octet_length(e.event::text)<=1500000 AND c.envelope_bytes=octet_length(e.event::text)",
-        [this.productId, this.environment, id],
-      );
-      const row = result.rows[0];
-      if (!row) throw new HeimdallError("audit_unavailable");
-      const event = this.decodeStored(row.event, id, Number(row.at), row.digest);
-      sources.push({
-        event,
-        digest: row.digest,
-        routing: row.routing,
-        deliveryRows: Number(row.count),
-      });
-    }
+    const sourceMap = await this.readIdentitySources(client, ids);
+    const sources = ids.map((id) => sourceMap.get(id)!);
     const identities = buildRetentionIdentities(
       { productId: this.productId, environment: this.environment, tenantId },
       resolution,
@@ -1186,6 +1204,208 @@ WITH selected AS MATERIALIZED (
       },
       signal,
     );
+  }
+
+  private async appendRetainedBatch(
+    events: readonly Record<string, unknown>[],
+    signal: AbortSignal,
+  ) {
+    validateSnapshotAuditBatch(events);
+    const prepared = events.map((event) => this.prepare(event));
+    validateSnapshotAuditBatch(prepared.map((event) => event.snapshot));
+    const request = prepared[0]!.snapshot.eventType === "heimdall.authorization.requested";
+    const tenantId = prepared[0]!.snapshot.tenantId as string;
+    const scope = [this.productId, this.environment];
+    return transaction(
+      this.pool,
+      async (client) => {
+        await this.lockRetainedCapacity(client);
+        const decisions = (
+          await client.query<{ decision_id: string; request_event_id: string; resolution: string }>(
+            "SELECT decision_id,request_event_id,resolution FROM heimdall_retention.decision_identities WHERE product_id=$1 AND environment=$2 AND decision_id=ANY($3::text[])",
+            [...scope, prepared.map((event) => event.snapshot.decisionId)],
+          )
+        ).rows;
+        const byDecision = new Map(decisions.map((row) => [row.decision_id, row]));
+        const ids = [
+          ...new Set([
+            ...prepared.map((event) => event.eventId),
+            ...decisions
+              .filter((row) => row.resolution === "pending")
+              .map((row) => row.request_event_id),
+          ]),
+        ];
+        // The admission and both capacity locks are held. Use the same retained
+        // readback checks without querying catalog readiness again for every ID.
+        const history = (
+          await client.query<RetainedRow & { lookup_id: string }>(snapshotHistorySQL, [
+            ...scope,
+            ids,
+          ])
+        ).rows;
+        if (history.length !== ids.length) throw new HeimdallError("audit_unavailable");
+        const byEvent = new Map(
+          history.map((row) => [
+            row.lookup_id,
+            this.decodeRetainedRow(row, tenantId, row.lookup_id, false),
+          ]),
+        );
+        const newRows = prepared.flatMap((event) => {
+          const existing = byEvent.get(event.eventId);
+          if (existing) {
+            if (
+              existing.identity.digest !== event.originalDigest ||
+              existing.identity.recordedAt !== event.recordedAt
+            )
+              throw new HeimdallError("conflict");
+            return [];
+          }
+          const prior = byDecision.get(event.snapshot.decisionId as string);
+          if (request) {
+            if (prior) throw new HeimdallError("conflict");
+            return [
+              {
+                event,
+                binding: bindAuditDecision(this.productId, this.environment, [event.snapshot]),
+              },
+            ];
+          }
+          if (!prior) throw new HeimdallError("audit_unavailable");
+          if (prior.resolution !== "pending") throw new HeimdallError("conflict");
+          const original = byEvent.get(prior.request_event_id);
+          if (!original || original.state !== "live" || original.identity.tenantId !== tenantId)
+            throw new HeimdallError("audit_unavailable");
+          const binding = bindAuditDecision(this.productId, this.environment, [
+            original.event,
+            event.snapshot,
+          ]);
+          return [{ event, binding }];
+        });
+        if (newRows.length > 0)
+          await this.insertSnapshotChildren(client, tenantId, request, newRows);
+
+        return prepared.map((event) => ({
+          productId: this.productId,
+          environment: this.environment,
+          eventId: event.eventId,
+          recordedAt: event.recordedAt,
+          payloadDigest: event.originalDigest,
+        }));
+      },
+      signal,
+    );
+  }
+
+  private async insertSnapshotChildren(
+    client: PoolClient,
+    tenantId: string,
+    request: boolean,
+    rows: readonly {
+      event: ReturnType<PostgresAudit["prepare"]>;
+      binding: ReturnType<typeof bindAuditDecision>;
+    }[],
+  ) {
+    const scope = [this.productId, this.environment];
+    const ids = rows.map(({ event }) => event.eventId);
+    const bindings = JSON.stringify(rows.map(({ binding }) => binding));
+    const write = async (sql: string, args: unknown[], expected = rows.length) => {
+      const result = await capacityWrite(client, sql, [...scope, ...args]);
+      if (result.rowCount !== expected) throw new HeimdallError("audit_unavailable");
+    };
+    await write(
+      "INSERT INTO heimdall.audit_events(product_id,environment,event_id,payload_digest,recorded_at,event) SELECT $1,$2,event_id,decode(digest,'hex'),recorded_at,event::jsonb FROM unnest($3::text[],$4::text[],$5::bigint[],$6::text[]) batch(event_id,digest,recorded_at,event)",
+      [
+        ids,
+        rows.map(({ event }) => event.originalDigest),
+        rows.map(({ event }) => event.recordedAt),
+        rows.map(({ event }) => event.storedEnvelope),
+      ],
+    );
+    if (this.sinks.length > 0)
+      await write(
+        "INSERT INTO heimdall.audit_deliveries(product_id,environment,event_id,sink_id) SELECT $1,$2,event_id,sink_id FROM unnest($3::text[]) event_id CROSS JOIN unnest($4::text[]) sink_id",
+        [ids, this.sinks],
+        ids.length * this.sinks.length,
+      );
+    if (request) {
+      await write(
+        `INSERT INTO heimdall.audit_decisions(product_id,environment,decision_id,request_event_id,requested_at)
+         SELECT $1,$2,b."decisionId",b."requestEventId",b."requestedAt" FROM ${snapshotBindingsSQL}`,
+        [bindings],
+      );
+    } else {
+      await write(
+        `UPDATE heimdall.audit_decisions d SET resolution='completed',terminal_event_id=b."terminalEventId",resolved_at=b."resolvedAt"
+         FROM ${snapshotBindingsSQL}
+         WHERE d.product_id=$1 AND d.environment=$2 AND d.decision_id=b."decisionId"
+           AND d.request_event_id=b."requestEventId" AND d.requested_at=b."requestedAt"
+           AND d.resolution='pending' AND d.terminal_event_id IS NULL AND d.resolved_at IS NULL`,
+        [bindings],
+      );
+      // The existing reservation pays for completion. Release it before charging.
+      await write(
+        `UPDATE heimdall_capacity.reservations r SET resolution='completed',terminal_event_id=b."terminalEventId"
+         FROM ${snapshotBindingsSQL}
+         WHERE r.product_id=$1 AND r.environment=$2 AND r.decision_id=b."decisionId"
+           AND r.request_event_id=b."requestEventId" AND r.resolution='pending'
+           AND r.terminal_event_id IS NULL AND r.recovery_event_id IS NULL`,
+        [bindings],
+      );
+    }
+    await write(
+      "INSERT INTO heimdall_capacity.event_charges(product_id,environment,event_id) SELECT $1,$2,event_id FROM unnest($3::text[]) event_id",
+      [ids],
+    );
+    if (request)
+      await write(
+        `INSERT INTO heimdall_capacity.reservations(product_id,environment,decision_id,request_event_id)
+         SELECT $1,$2,b."decisionId",b."requestEventId" FROM ${snapshotBindingsSQL}`,
+        [bindings],
+      );
+    const sourceIds = request
+      ? ids
+      : [...ids, ...rows.map(({ binding }) => binding.requestEventId)];
+    const sources = await this.readIdentitySources(client, sourceIds);
+    const resolution = request ? "pending" : "completed";
+    const identities = rows.map(({ event, binding }) => {
+      const current = sources.get(event.eventId)!;
+      if (
+        current.digest !== event.originalDigest ||
+        current.event.recordedAt !== event.recordedAt ||
+        JSON.stringify(current.routing) !== JSON.stringify(this.sinks)
+      )
+        throw new HeimdallError("audit_unavailable");
+      const members = request ? [current] : [sources.get(binding.requestEventId)!, current];
+      return buildRetentionIdentities(
+        { productId: this.productId, environment: this.environment, tenantId },
+        resolution,
+        members,
+      ).find((identity) => identity.eventId === event.eventId)!;
+    });
+    // The retained identity triggers recheck binding to the exact live source,
+    // measured charge, sink routing and reservation. Existing originals stay immutable.
+    await write(
+      `INSERT INTO heimdall_retention.event_identities(product_id,environment,event_id,tenant_id,recorded_at,payload_digest,kind,decision_id,routing)
+       SELECT $1,$2,b."eventId",$4,b."recordedAt",decode(b.digest,'hex'),b.kind,b."decisionId",b.routing
+       FROM jsonb_to_recordset($3::jsonb) b("eventId" text,"recordedAt" bigint,digest text,kind text,"decisionId" text,routing jsonb)`,
+      [JSON.stringify(identities), tenantId],
+    );
+    if (request) {
+      await write(
+        `INSERT INTO heimdall_retention.decision_identities(product_id,environment,decision_id,tenant_id,request_event_id,requested_at,resolution)
+         SELECT $1,$2,b."decisionId",$4,b."requestEventId",b."requestedAt",'pending' FROM ${snapshotBindingsSQL}`,
+        [bindings, tenantId],
+      );
+    } else {
+      await write(
+        `UPDATE heimdall_retention.decision_identities d
+         SET resolution='completed',terminal_event_id=b."terminalEventId",resolved_at=b."resolvedAt"
+         FROM ${snapshotBindingsSQL}
+         WHERE d.product_id=$1 AND d.environment=$2 AND d.decision_id=b."decisionId" AND d.tenant_id=$4
+           AND d.request_event_id=b."requestEventId" AND d.requested_at=b."requestedAt" AND d.resolution='pending'`,
+        [bindings, tenantId],
+      );
+    }
   }
 
   // Trusted collector calls this after validating a complete source window.
@@ -2042,6 +2262,15 @@ const eligibilityReadSQL = retainedReadSQL.replace(
   "e.event AS payload",
   "CASE WHEN octet_length(e.event::text)<=1500000 THEN e.event ELSE NULL END AS payload",
 );
+const snapshotBindingsSQL = `jsonb_to_recordset($3::jsonb)
+  b("decisionId" text,"requestEventId" text,"requestedAt" bigint,"terminalEventId" text,"resolvedAt" bigint)`;
+const snapshotHistorySQL = `SELECT batch.lookup_id, history.*
+  FROM unnest($3::text[]) batch(lookup_id)
+  CROSS JOIN LATERAL (${eligibilityReadSQL
+    .replace(capacitySQL, "SELECT true AS ready")
+    .replaceAll("$5", "$1")
+    .replaceAll("$6", "$2")
+    .replaceAll("$7", "batch.lookup_id")}) history`;
 const retentionEligibilitySQL = `SELECT to_jsonb(root) AS root,
  CASE WHEN root.identity->>'kind'='ordinary' THEN 'ordinary' ELSE d.resolution END AS resolution,
  coalesce(group_rows.members,'[]'::jsonb) AS members,

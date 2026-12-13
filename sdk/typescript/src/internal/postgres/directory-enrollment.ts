@@ -10,7 +10,7 @@ import { encodeIdentity } from "../identity-encoding.js";
 import type { Heimdall, Principal } from "../../runtime.js";
 import { transaction } from "./query.js";
 import { lockRetentionAdmission } from "./readiness.js";
-import { IdentityRecords } from "./identity.js";
+import { DirectoryEnrollmentCall } from "./directory-enrollment-admission.js";
 import { validReactivationRevision } from "./directory-reactivation.js";
 
 export function createDirectoryEnrollment(
@@ -25,7 +25,6 @@ export function createDirectoryEnrollment(
     ![productId, environment].every((value) => providerId(value) && value.length <= 64)
   )
     throw new HeimdallError("invalid_argument");
-  const records = IdentityRecords.retainedRecords(pool, productId, environment);
   return async function enroll(
     runtime: Pick<Heimdall, "tenant">,
     actor: Principal,
@@ -70,8 +69,6 @@ export function createDirectoryEnrollment(
       input.expectedDirectRoles === undefined ? undefined : [...input.expectedDirectRoles].sort();
     const desired = [...new Set([...(expected ?? []), ...roles])].sort();
     if (desired.length > 128) throw new HeimdallError("invalid_argument");
-    const identity = encodeIdentity(issuer, subject);
-    const hash = createHash("sha256").update(identity).digest();
     const key = [productId, environment, issuer, organizationId, subject, workspaceId, ruleId];
     const actorKey = encodeIdentity(issuer, actor.subject);
     const plan = JSON.stringify(
@@ -82,6 +79,25 @@ export function createDirectoryEnrollment(
       createHash("sha256")
         .update(JSON.stringify(revision === undefined ? key : [...key, revision]))
         .digest("hex");
+    const call = await DirectoryEnrollmentCall.capture(
+      pool,
+      {
+        productId,
+        environment,
+        issuer,
+        organizationId,
+        subject,
+        workspaceId,
+        ruleId,
+        revision: revision ?? "0",
+        actorKey,
+        kind: expected === undefined ? "add_member" : "assign_roles",
+        roles: desired,
+        key: idempotencyKey,
+        plan,
+      },
+      signal,
+    );
     const observed = await reader.read(subject, signal);
     if (observed.state !== "active" || observed.externalId === undefined)
       throw new HeimdallError("forbidden");
@@ -90,22 +106,7 @@ export function createDirectoryEnrollment(
       pool,
       async (client) => {
         await lockRetentionAdmission(client);
-        await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [records.lock(hash)]);
-        const result = await client.query(
-          `INSERT INTO heimdall_directory.enrollments(product_id,environment,issuer,organization_id,subject,workspace_id,rule_id,plan,reactivation_revision)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8::jsonb,$10::bigint
-        WHERE ($10::bigint=0 AND NOT EXISTS (
-          SELECT 1 FROM heimdall.identity_denials WHERE product_id=$1 AND environment=$2 AND identity_hash=$9))
-        OR EXISTS (
-          SELECT 1 FROM heimdall_directory.deactivations d JOIN heimdall.identity_denials n USING(product_id,environment,identity_hash)
-          WHERE d.product_id=$1 AND d.environment=$2 AND d.issuer=$3 AND d.organization_id=$4 AND d.identity_hash=$9
-            AND d.revision=$10::bigint AND d.completed AND NOT d.reactivation_released
-            AND n.reason='inactive' AND n.observed_at<d.reactivation_started_at)
-        ON CONFLICT(product_id,environment,issuer,organization_id,subject,workspace_id,rule_id,reactivation_revision)
-        DO UPDATE SET plan=EXCLUDED.plan WHERE enrollments.plan=EXCLUDED.plan`,
-          [...key, plan, hash, revision ?? "0"],
-        );
-        if (result.rowCount !== 1) throw new HeimdallError("conflict");
+        await call.record(client);
       },
       signal,
     );
@@ -113,11 +114,11 @@ export function createDirectoryEnrollment(
     const mutation = { target: { issuer, subject }, roles: desired, idempotencyKey };
     const result =
       expected === undefined
-        ? await memberships.add(actor, mutation, { signal })
+        ? await memberships.add(actor, mutation, call)
         : await memberships.assignRoles(
             actor,
             { ...mutation, expectedDirectRoles: expected },
-            { signal },
+            call,
           );
     if (result.status === "confirmed") {
       await transaction(

@@ -1,0 +1,7 @@
+{
+  "extraMembers": 42,
+  "batchSize": 20,
+  "memberRole": "viewer",
+  "permission": "invoice.read",
+  "fault": "lost_response"
+}

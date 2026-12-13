@@ -15,10 +15,12 @@ type RoleRelations struct {
 	Delegate   string `json:"delegate"`
 }
 type TenantModel struct {
-	Model       map[string]any           `json:"model"`
-	ModelHash   string                   `json:"modelHash"`
-	Roles       map[string]RoleRelations `json:"roles"`
-	Permissions map[string]string        `json:"permissions"`
+	Model       map[string]any             `json:"model"`
+	ModelHash   string                     `json:"modelHash"`
+	Roles       map[string]RoleRelations   `json:"roles"`
+	Permissions map[string]string          `json:"permissions"`
+	Resources   map[string]ResourceMapping `json:"resources,omitempty"`
+	RolePolicy  *RolePolicyMapping         `json:"rolePolicy,omitempty"`
 }
 
 func modelRef(relation string) map[string]any {
@@ -50,6 +52,11 @@ func CompileTenantModel(manifest Manifest, binding Binding) (TenantModel, error)
 		metadata[r.Assignment] = direct
 		relations[r.Effective] = modelIntersect(modelRef("member"), modelRef(r.Assignment))
 	}
+	fixed, mapping, err := compileRolePolicy(manifest, result.Roles)
+	if err != nil {
+		return TenantModel{}, err
+	}
+	result.RolePolicy = mapping
 	permissions := slices.Clone(manifest.Permissions)
 	sort.Strings(permissions)
 	for index, permission := range permissions {
@@ -57,8 +64,22 @@ func CompileTenantModel(manifest Manifest, binding Binding) (TenantModel, error)
 		result.Permissions[permission] = relation
 		grants := []any{}
 		for _, role := range names {
-			if slices.Contains(manifest.Roles[role], permission) {
+			if slices.Contains(manifest.Roles[role], permission) || slices.Contains(fixed[role], permission) {
 				grants = append(grants, modelRef(result.Roles[role].Assignment))
+			}
+		}
+		if mapping != nil {
+			for _, role := range names {
+				if adjustment, ok := mapping.Adjustments[role][permission]; ok {
+					relations[adjustment.Relation] = map[string]any{"this": map[string]any{}}
+					metadata[adjustment.Relation] = directRoleRelation("workspace", adjustment.Assignment)
+					grants = append(grants, modelRef(adjustment.Relation))
+				}
+			}
+			if custom, ok := mapping.CustomPermissions[permission]; ok {
+				relations[custom] = map[string]any{"this": map[string]any{}}
+				metadata[custom] = directRoleRelation("workspace_role", "member")
+				grants = append(grants, modelRef(custom))
 			}
 		}
 		relations[relation] = modelIntersect(modelRef("member"), modelUnion(grants))
@@ -75,7 +96,12 @@ func CompileTenantModel(manifest Manifest, binding Binding) (TenantModel, error)
 		relations[result.Roles[target].Delegate] = modelIntersect(modelRef("member"), modelUnion(grants))
 	}
 
-	result.Model = map[string]any{"schema_version": "1.1", "type_definitions": []any{map[string]any{"type": "user"}, map[string]any{"type": "workspace", "relations": relations, "metadata": map[string]any{"relations": metadata}}}}
+	types, resources := compileResources(manifest.Resources, result.Permissions, []any{map[string]any{"type": "user"}, map[string]any{"type": "workspace", "relations": relations, "metadata": map[string]any{"relations": metadata}}})
+	if mapping != nil && len(mapping.CustomPermissions) != 0 {
+		types = append(types, customRoleTypes()...)
+	}
+	result.Resources = resources
+	result.Model = map[string]any{"schema_version": "1.1", "type_definitions": types}
 	encoded, err := json.Marshal(result.Model)
 	if err != nil {
 		return TenantModel{}, err

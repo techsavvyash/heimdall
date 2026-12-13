@@ -14,7 +14,7 @@ type retainedManagedAudit struct{ audit *RetainedRuntimeAudit }
 func (a retainedManagedAudit) appendWith(ctx context.Context, event map[string]any, mutate func(context.Context, *sql.Tx) error) (contract.AuditReceipt, error) {
 	return a.audit.appendWith(ctx, event, func(ctx context.Context, tx *sql.Tx) error {
 		var ready bool
-		if e := tx.QueryRowContext(ctx, managedOnlyReadinessSQL, managedChecksum).Scan(&ready); e != nil || !ready {
+		if e := tx.QueryRowContext(ctx, managedWriteReadinessSQL, managedChecksum).Scan(&ready); e != nil || !ready {
 			return databaseError(ctx)
 		}
 		return mutate(ctx, tx)

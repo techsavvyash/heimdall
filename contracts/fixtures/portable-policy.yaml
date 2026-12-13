@@ -1,0 +1,47 @@
+schemaVersion: 1
+attributes:
+  actor.limit: { type: integer, source: resolver, maxAge: 2s }
+  authority.limit: { type: integer, source: resolver }
+  actor.label: { type: string, source: perCall }
+  initiator.approved: { type: boolean, source: perCall }
+  resource.amount: { type: integer, source: perCall }
+  workspace.span: { type: duration, source: perCall }
+permissions:
+  approve:
+    allOf:
+      - workspace: expense.approve
+      - role: { name: reviewer, subject: actor }
+      - not: { relation: creator }
+      - lessThanOrEqual: [{ attribute: resource.amount }, { attribute: actor.limit }]
+      - lessThanOrEqual: [{ attribute: resource.amount }, { attribute: actor.limit }]
+      - greaterThan: [{ attribute: authority.limit }, { attribute: actor.limit }]
+      - in:
+          - attribute: actor.label
+          - literal:
+              type: { setOf: string }
+              value: ["🙂", "é", editor, editor, "é", "\u2028", "<"]
+  bounds:
+    allOf:
+      - greaterThanOrEqual:
+          [{ attribute: resource.amount }, { literal: { type: integer, value: -9007199254740991 } }]
+      - lessThanOrEqual:
+          [{ attribute: resource.amount }, { literal: { type: integer, value: 9007199254740991 } }]
+  expiry:
+    unexpired:
+      deadline:
+        - literal: { type: timestamp, value: 2026-12-12T00:00:00Z }
+        - literal: { type: duration, value: 1s }
+  expiry_dynamic:
+    unexpired:
+      deadline:
+        - now: true
+        - attribute: workspace.span
+  initiated:
+    equal: [{ attribute: initiator.approved }, { literal: { type: boolean, value: true } }]
+  negation:
+    anyOf:
+      - workspace: expense.approve
+      - not:
+          equal: [{ attribute: resource.amount }, { literal: { type: integer, value: 0 } }]
+  relation:
+    relation: creator

@@ -1,3 +1,4 @@
+import { v06FoundationChecksum } from "./v06-readiness.js";
 import type { Pool, PoolClient } from "pg";
 import { HeimdallError } from "../errors.js";
 import { query } from "./query.js";
@@ -21,8 +22,48 @@ export async function checkReadiness(pool: Pool, signal?: AbortSignal): Promise<
 }
 
 export const managedChecksum = "3df4dc62f6271691c56ac605c51012a97301b98c70454af62984cf253c066c55";
-// Both schema families are observed in one statement snapshot, never two pool reads.
-const managedSQL = `SELECT base.ready AND managed.ready AS ready FROM (${sql}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$2")}) managed`;
+const managedOwnershipChecksum = "04e4119ec0cd01b2ffd07bf2d783dfaf3c6a2cd974fda287aa0cce4507ecc8e6";
+const managedOwnershipSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall_managed.schema_metadata)=1
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=2 AND state='ready'
+   AND reader_min=2 AND reader_max=2 AND writer_min=2 AND writer_max=2)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=2
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='${managedOwnershipChecksum}') AS ready`;
+const managedRetirementChecksum =
+  "a16f75a1cd9fd8c4c759707123f4c9abc46fdb3ea487f54bbe9cf0df34a1eb46";
+const managedRetirementSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall_managed.schema_metadata)=1
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=3 AND state='ready'
+   AND reader_min=3 AND reader_max=3 AND writer_min=3 AND writer_max=3)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=3
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='${managedOwnershipChecksum}')
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=3 AND checksum='${managedRetirementChecksum}') AS ready`;
+const managedLegacySQL = sql.replaceAll("heimdall.", "heimdall_managed.");
+const managedOnlySQL = `SELECT legacy.ready OR upgraded.ready OR retired.ready AS ready FROM (${managedLegacySQL}) legacy CROSS JOIN (${managedOwnershipSQL}) upgraded CROSS JOIN (${managedRetirementSQL}) retired`;
+export const managedGenerationChecksum =
+  "f6702587c27382c2dba1162d3428059fe68a0ffe23ad1e67d78c5c4f9b091d8a";
+const managedGenerationSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND current_setting('session_replication_role') IN ('origin','local')
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=4 AND state='ready'
+   AND reader_min=6 AND reader_max=6 AND writer_min=6 AND writer_max=6)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=4
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='${managedOwnershipChecksum}')
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=3 AND checksum='${managedRetirementChecksum}')
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=4 AND checksum='${managedGenerationChecksum}')
+ AND to_regclass('heimdall_managed.membership_generations') IS NOT NULL
+ AND EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('heimdall_managed.operations')
+   AND tgname='membership_generation_writer' AND tgenabled IN ('O','A')
+   AND tgfoid=to_regprocedure('heimdall_managed.apply_membership_generation()'))
+ AND EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('heimdall.identity_denials')
+   AND tgname='membership_generation_denial' AND tgenabled IN ('O','A')
+   AND tgfoid=to_regprocedure('heimdall_managed.apply_membership_identity_denial()')) AS ready`;
+const managedSQL = `SELECT base.ready AND managed.ready AS ready FROM (${sql}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$2")}) managed`;
 export async function checkManagedReadiness(pool: Pool, signal?: AbortSignal): Promise<void> {
   const rows = await query<{ ready: boolean }>(
     pool,
@@ -54,7 +95,7 @@ export async function checkAuditReadiness(pool: Pool, signal?: AbortSignal): Pro
   if (rows.length !== 1 || rows[0]?.ready !== true) throw new HeimdallError("unavailable");
 }
 
-const managedAuditSQL = `SELECT base.ready AND managed.ready AS ready FROM (${auditSQL}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$3")}) managed`;
+const managedAuditSQL = `SELECT base.ready AND managed.ready AS ready FROM (${auditSQL}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$3")}) managed`;
 export async function checkManagedAuditReadiness(pool: Pool, signal?: AbortSignal): Promise<void> {
   const rows = await query<{ ready: boolean }>(
     pool,
@@ -104,7 +145,7 @@ export async function checkCapacityReadiness(pool: Pool, signal?: AbortSignal): 
   );
   if (rows.length !== 1 || rows[0]?.ready !== true) throw new HeimdallError("unavailable");
 }
-const managedCapacitySQL = `SELECT base.ready AND managed.ready AS ready FROM (${capacitySQL}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$5")}) managed`;
+const managedCapacitySQL = `SELECT base.ready AND managed.ready AS ready FROM (${capacitySQL}) base CROSS JOIN (${managedOnlySQL.replaceAll("$1", "$5")}) managed`;
 export async function checkManagedCapacityReadiness(
   pool: Pool,
   signal?: AbortSignal,
@@ -133,15 +174,26 @@ export const retentionChecksums = [
   "bd1388b8758ffbba64b8bc823383737f920ea1cc187aae6fd4c806f1947a62ef",
   "ef8d91118660fe24e0f0ad10bca5cdd4c9d8f02796eecf5263c9603bd8f22ad2",
 ];
-export const retentionSQL = `SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
- AND (SELECT count(*) FROM heimdall.schema_metadata)=1
- AND ((EXISTS(SELECT 1 FROM heimdall.schema_metadata WHERE singleton AND database_version=4 AND state='ready' AND reader_min=4 AND reader_max=4 AND writer_min=4 AND writer_max=4)
+// Shared audit and managed-state operations may run on both sides of the
+// cutover. Authentication always selects one exact reader protocol.
+const legacyProtocol = `((EXISTS(SELECT 1 FROM heimdall.schema_metadata WHERE singleton AND database_version=4 AND state='ready' AND reader_min=4 AND reader_max=4 AND writer_min=4 AND writer_max=4)
  AND (SELECT count(*) FROM heimdall.migrations)=4)
  OR (EXISTS(SELECT 1 FROM heimdall.schema_metadata WHERE singleton AND database_version=5 AND state='ready' AND reader_min=5 AND reader_max=5 AND writer_min=5 AND writer_max=5)
  AND (SELECT count(*) FROM heimdall.migrations)=5
  AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=5 AND checksum='b6f5f89911249318a85da849686db43d99db10e8c80d87c60ca67cd1091bb072')
  AND to_regclass('heimdall_retention.hold_release_capacity') IS NOT NULL
- AND to_regclass('heimdall_retention.hold_release_reservations') IS NOT NULL))
+ AND to_regclass('heimdall_retention.hold_release_reservations') IS NOT NULL))`;
+const boundProtocol = `(EXISTS(SELECT 1 FROM heimdall.schema_metadata WHERE singleton AND database_version=6 AND state='ready' AND reader_min=6 AND reader_max=6 AND writer_min=6 AND writer_max=6)
+ AND (SELECT count(*) FROM heimdall.migrations)=6
+ AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=5 AND checksum='b6f5f89911249318a85da849686db43d99db10e8c80d87c60ca67cd1091bb072')
+ AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=6 AND checksum='${v06FoundationChecksum}')
+ AND to_regclass('heimdall_retention.hold_release_capacity') IS NOT NULL
+ AND to_regclass('heimdall_retention.hold_release_reservations') IS NOT NULL
+ AND to_regclass('heimdall_bindings.session_records') IS NOT NULL
+ AND to_regprocedure('heimdall_sign_in.apply(jsonb)') IS NOT NULL)`;
+export const legacyRetentionSQL = `SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall.schema_metadata)=1
+ AND ${legacyProtocol}
  AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=1 AND checksum=$1)
  AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=2 AND checksum=$2)
  AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=3 AND checksum=$3)
@@ -158,6 +210,14 @@ export const retentionSQL = `SELECT NOT pg_is_in_recovery() AND current_setting(
  AND EXISTS(SELECT 1 FROM heimdall.migrations WHERE version=4 AND checksum=$6)
  AND EXISTS(SELECT 1 FROM heimdall_retention.backfill WHERE singleton AND phase='complete' AND after_product IS NULL AND after_environment IS NULL AND after_id IS NULL) AS ready`;
 
+export const retentionSQL = legacyRetentionSQL.replace(
+  legacyProtocol,
+  `(${legacyProtocol} OR ${boundProtocol})`,
+);
+export const boundRetentionSQL = legacyRetentionSQL.replace(
+  legacyProtocol,
+  `(${boundProtocol} AND heimdall_v06.ready('${v06FoundationChecksum}',6,6))`,
+);
 export const retentionArgs = [
   sessionChecksum,
   decisionChecksum,
@@ -167,10 +227,28 @@ export const retentionArgs = [
   retentionChecksums[0],
 ];
 export async function checkRetentionReadiness(pool: Pool, signal?: AbortSignal): Promise<void> {
-  const rows = await query<{ ready: boolean }>(pool, retentionSQL, retentionArgs, false, signal);
+  const rows = await query<{ ready: boolean }>(
+    pool,
+    legacyRetentionSQL,
+    retentionArgs,
+    false,
+    signal,
+  );
   if (rows.length !== 1 || rows[0]?.ready !== true) throw new HeimdallError("unavailable");
 }
-export const managedRetentionSQL = `SELECT base.ready AND managed.ready AS ready FROM (${retentionSQL}) base CROSS JOIN (${sql.replaceAll("heimdall.", "heimdall_managed.").replaceAll("$1", "$7")}) managed`;
+const managedRuntimeGenerationReady = `generations.ready AND EXISTS(
+ SELECT 1 FROM heimdall.schema_metadata WHERE singleton AND state='ready'
+  AND database_version=6 AND reader_min=6 AND reader_max=6 AND writer_min=6 AND writer_max=6)`;
+const managedRuntimeReadinessSources = `FROM (${managedOnlySQL.replaceAll("$1", "$7")}) legacy
+ CROSS JOIN (${managedGenerationSQL.replaceAll("$1", "$7")}) generations
+ CROSS JOIN (${retentionSQL}) base`;
+const managedRetentionSQL = `SELECT base.ready AND (legacy.ready OR (${managedRuntimeGenerationReady})) AS ready ${managedRuntimeReadinessSources}`;
+export const managedWriteReadinessSQL = `SELECT CASE
+ WHEN base.ready AND (${managedRuntimeGenerationReady})
+ THEN set_config('heimdall.managed_writer_protocol','6',true)='6'
+ ELSE base.ready AND legacy.ready END AS ready ${managedRuntimeReadinessSources}`;
+export const membershipGenerationReadinessSQL = `SELECT base.ready AND generations.ready AS ready
+ FROM (${boundRetentionSQL}) base CROSS JOIN (${managedGenerationSQL.replaceAll("$1", "$7")}) generations`;
 export async function checkManagedRetentionReadiness(
   pool: Pool,
   signal?: AbortSignal,

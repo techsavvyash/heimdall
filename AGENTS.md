@@ -29,6 +29,14 @@ Quartz and the TypeScript SDK share the root pnpm workspace and lockfile. The ve
 - `pnpm run check:package` verifies the built TypeScript tarball in an isolated consumer, including its declaration and principal type boundary.
 - `pnpm run check` runs all workspace checks and builds Quartz. This is the pre-push and CI gate.
 - Use `pnpm run format` and `gofmt -w sdk/go` to apply formatting. Hooks only check files.
+- `pnpm run check:boundaries` tests and enforces the TypeScript SDK's public import boundary. Workspace consumers import only subpaths declared in `sdk/typescript/package.json`; internal relative imports remain available within the SDK package. Add public subpaths to that export map before importing them from consumers.
+- Lint and Knip cover JavaScript tests under `tests/`, including `functional`, `issuer` and `acceptance` suites.
+
+## Review and evidence
+
+- Record the exact commands and tool versions used for evidence. Sanitize command output before saving it: redact passwords, tokens, cookies, private keys, connection strings and unnecessary personal data. Never commit secret values or local environment files.
+- Contributors do not approve their own changes. The integrator reviews and retests delegated changes on the combined branch and owns deployment decisions.
+- Where delegation is authorized and supported, use smaller non-Astra models for implementation work. The integrator performs the final review.
 
 ## Implementation rules
 

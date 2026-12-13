@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parseDeployment } from "../internal/configuration.js";
 import { HeimdallError, checkCancellation } from "../internal/errors.js";
 import { PinnedModel } from "../internal/model-binding.js";
-import { providerRequest } from "./provider-request.js";
+import { openFGAProviderRequest } from "./provider-request.js";
 
 type Deployment = { configJSON: string; manifestJSON: string };
 
@@ -26,13 +26,14 @@ export async function inspectModelRollout(
     a.audience !== b.audience ||
     a.zitadelProjectId !== b.zitadelProjectId ||
     a.openfga.url !== b.openfga.url ||
+    a.openfga.privateHttpOrigin !== b.openfga.privateHttpOrigin ||
     a.openfga.storeId !== b.openfga.storeId ||
     a.openfga.modelId === b.openfga.modelId ||
     b.manifestVersion <= a.manifestVersion ||
     profile !== (b.transportProfile ?? "production")
   )
     throw new HeimdallError("invalid_argument");
-  providerRequest(a.openfga.url, token, profile, signal);
+  openFGAProviderRequest(a.openfga.url, token, profile, signal, a.openfga.privateHttpOrigin);
   checkCancellation(signal);
 
   for (const { config, manifest, artifact } of [old, next]) {

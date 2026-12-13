@@ -1,0 +1,56 @@
+{
+  "cases": [
+    { "name": "confirmed", "outcome": "confirmed", "decision": "allow", "policy": "succeeded" },
+    {
+      "name": "denied",
+      "engineError": "forbidden",
+      "outcome": "forbidden",
+      "decision": "deny",
+      "policy": "failed",
+      "reason": "forbidden"
+    },
+    {
+      "name": "conflicting input",
+      "engineError": "conflict",
+      "outcome": "conflict",
+      "decision": "unavailable",
+      "policy": "failed",
+      "reason": "conflict"
+    },
+    {
+      "name": "unknown commit",
+      "engineError": "outcome_unknown",
+      "outcome": "outcome_unknown",
+      "decision": "unavailable",
+      "policy": "failed",
+      "reason": "outcome_unknown"
+    },
+    {
+      "name": "cancellation overlapping dispatched commit",
+      "cancel": true,
+      "engineError": "outcome_unknown",
+      "outcome": "outcome_unknown",
+      "policy": "failed",
+      "reason": "outcome_unknown"
+    },
+    {
+      "name": "authorization request audit failure",
+      "failAudit": "heimdall.authorization.requested",
+      "outcome": "audit_unavailable"
+    },
+    {
+      "name": "authorization completion audit failure after commit",
+      "failAudit": "heimdall.authorization.completed",
+      "outcome": "outcome_unknown",
+      "decision": "allow",
+      "policy": "succeeded"
+    },
+    {
+      "name": "policy completion audit failure after commit",
+      "failAudit": "heimdall.policy.completed",
+      "outcome": "outcome_unknown",
+      "decision": "allow",
+      "policy": "succeeded"
+    }
+  ]
+}

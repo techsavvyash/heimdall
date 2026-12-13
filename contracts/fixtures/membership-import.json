@@ -1,0 +1,10 @@
+{
+  "operator": "membership-import-operator",
+  "target": "membership-import-user",
+  "missingWorkspace": "missing-import-workspace",
+  "initialRoles": ["viewer"],
+  "replacementRoles": ["approver"],
+  "allowedPermission": "invoice.read",
+  "deniedPermission": "invoice.approve",
+  "writeFault": "lost_before_apply"
+}

@@ -113,7 +113,9 @@ The [[shared-sdk-contract]] now contains a v0.1 API proposal for review. Its sto
 - [x] Retire legacy root documentation, environment files, credentials, keys, test payloads and screenshots.
 - [ ] Release the TypeScript tarball on GitHub and the versioned Go module when both pass the agreed initial scope.
 - [ ] Add further languages only when requested, using the shared conformance fixtures.
-- [ ] Design custom roles, service identities and resource sharing when their use cases are selected.
+- [ ] Ship the [[review/delivery/adoption|Docker Compose stack and Helm chart]] with seed replay, Kubernetes upgrade and paired SDK smoke tests.
+- [ ] Implement and verify [[review/authorization/roles|both workspace role controls]] in TS and Go, including all four configurations, isolation, migration and recovery.
+- [ ] Design service identities and resource sharing when their use cases are selected.
 
 **Where:** Package metadata, CI workflows, Quartz integration docs and future language directories.
 

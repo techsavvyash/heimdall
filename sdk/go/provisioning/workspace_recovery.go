@@ -44,12 +44,17 @@ func RecoverWorkspaceCreation(ctx context.Context, db *sql.DB, configJSON, manif
 
 // RecoverMembership completes an audited add, role replacement or removal under operator quiescence.
 func RecoverMembership(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions) (WorkspaceRecoveryResult, error) {
-	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "add_member", "assign_roles", "remove_member")
+	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "add_member", "assign_roles", "remove_member", "grant_owner", "revoke_owner", "remove_owner", "import_owner")
 }
 
 // RecoverOwnershipTransfer finishes the recorded transfer after verifying writer quiescence.
 func RecoverOwnershipTransfer(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions) (WorkspaceRecoveryResult, error) {
 	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "transfer_owner")
+}
+
+// RecoverWorkspaceRetirement finishes a recorded retirement after verifying writer quiescence.
+func RecoverWorkspaceRetirement(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions) (WorkspaceRecoveryResult, error) {
+	return recoverOperation(ctx, db, configJSON, manifestJSON, options, "retire_workspace")
 }
 
 func recoverOperation(ctx context.Context, db *sql.DB, configJSON, manifestJSON []byte, options WorkspaceRecoveryOptions, kinds ...string) (WorkspaceRecoveryResult, error) {
@@ -138,14 +143,19 @@ func recoverOperation(ctx context.Context, db *sql.DB, configJSON, manifestJSON 
 			profile = "production"
 		}
 		manifest := d.Manifest()
-		model, modelErr := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, StoreID: binding.StoreID, ModelID: binding.ModelID, Profile: profile},
+		model, modelErr := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: binding.StoreID, ModelID: binding.ModelID, Profile: profile},
 			manifest, contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile},
 			d.Artifact(), func(context.Context) (string, error) { return options.RecoveryToken, nil })
 		err = modelErr
-		if err == nil {
+		if err == nil && op.Intent.Kind == "retire_workspace" {
+			status = "retired"
+			err = model.PurgeWorkspace(ctx, op.WorkspaceID, id)
+		} else if err == nil {
 			var apply func(context.Context, string) error
 			if op.Intent.Kind == "transfer_owner" {
 				apply, err = model.PlanOwnershipTransfer(ctx, manifest.OwnerRole, op.Intent, true)
+			} else if contract.IsOwnerChange(op.Intent.Kind) {
+				apply, err = model.PlanOwnerChange(ctx, manifest.OwnerRole, op.Intent, true)
 			} else {
 				apply, err = model.PlanMembershipRecovery(ctx, manifest.OwnerRole, op.Intent)
 			}

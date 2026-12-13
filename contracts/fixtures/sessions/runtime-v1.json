@@ -1,0 +1,45 @@
+{
+  "deployment": {
+    "productId": "editor",
+    "environment": "test",
+    "issuer": "https://issuer.example",
+    "audience": "test-project"
+  },
+  "clients": {
+    "web": { "absoluteMs": 3600000, "idleMs": 1800000 },
+    "mobile": { "absoluteMs": 7200000, "idleMs": 3600000 },
+    "cli": { "absoluteMs": 3600000, "idleMs": 900000 }
+  },
+  "workspace": {
+    "authenticationAge": { "minMs": 1000, "maxMs": 3600000 },
+    "idle": { "minMs": 1000, "maxMs": 3600000 }
+  },
+  "policyCases": [
+    { "name": "explicit absence", "expectedRevision": 0 },
+    {
+      "name": "valid bounded override",
+      "rule": { "revision": 1, "authenticationAgeMs": 1000, "idleMs": 3600000 },
+      "expectedRevision": 1
+    },
+    {
+      "name": "out of range lower bound",
+      "rule": { "revision": 2, "idleMs": 999 },
+      "error": "unavailable"
+    },
+    {
+      "name": "out of range upper bound",
+      "rule": { "revision": 2, "authenticationAgeMs": 3600001 },
+      "error": "unavailable"
+    },
+    {
+      "name": "explicit absence after earlier overrides uses a revision",
+      "rule": { "revision": 3 },
+      "expectedRevision": 3
+    },
+    {
+      "name": "revision zero is reserved for initial absence",
+      "rule": { "revision": 0 },
+      "error": "unavailable"
+    }
+  ]
+}

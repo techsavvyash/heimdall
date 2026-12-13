@@ -9,6 +9,7 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/identity"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/modelbinding"
+	"github.com/techsavvyash/heimdall/sdk/go/internal/outbound"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/postgres"
 	"maps"
 	"net/http"
@@ -44,8 +45,13 @@ type RuntimeStorage struct {
 	Ready       func(context.Context) error
 	Identity    IdentityGate
 	AppendAudit func(context.Context, map[string]any) (AuditReceipt, error)
-	Browser     *BrowserStorage
-	Managed     *ManagedStorage
+	// AppendAuditBatch atomically appends up to 256 requested or completed
+	// workspace snapshot children and returns durable receipts in input order.
+	// When omitted, the SDK commits each child with AppendAudit.
+	AppendAuditBatch func(context.Context, []map[string]any) ([]AuditReceipt, error)
+	Browser          *BrowserStorage
+	BoundSessions    *postgres.BoundSessionStore
+	Managed          *ManagedStorage
 }
 type Credentials struct {
 	ClientSecret, OpenFGAKey func(context.Context) (string, error)
@@ -54,15 +60,29 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
-	TenantSSOPolicy             TenantSSOPolicySource
-	AuthorizeManagedExport      ManagedExportPolicy
-	AuthorizeWorkspaceCreation  WorkspaceCreationPolicy
-	AuthorizeWorkspaceLifecycle WorkspaceLifecyclePolicy
-	PolicyVersion               string
-	IdentityFreshnessMs         *int64
-	Credentials                 Credentials
-	Storage                     RuntimeStorage
-	SessionStorage              *SessionStoreOptions
+	ResourceManagement *ResourceManagementOptions
+	ResourcePolicies   map[string]ResourcePolicy
+	// PermissionBatchSize is the per-request OpenFGA limit. Zero selects 50.
+	PermissionBatchSize int
+	// ClientPolicies enables client limits on direct human sessions without task infrastructure.
+	ClientPolicies               []ClientPolicy
+	RolePolicy                   *WorkspaceRolePolicyOptions
+	Authority                    *AuthorityOptions
+	Identity                     *IdentityOptions
+	ResourceAccess               ResourceAccess
+	TenantSSOPolicy              TenantSSOPolicySource
+	AuthorizeManagedExport       ManagedExportPolicy
+	AuthorizeWorkspaceCreation   WorkspaceCreationPolicy
+	AuthorizeMembershipImport    MembershipImportPolicy
+	MembershipDirectory          *MembershipDirectoryOptions
+	AuthorizeOwnerImport         MembershipImportPolicy
+	AuthorizeWorkspaceLifecycle  WorkspaceLifecyclePolicy
+	AuthorizeWorkspaceRetirement WorkspaceRetirementPolicy
+	PolicyVersion                string
+	IdentityFreshnessMs          *int64
+	Credentials                  Credentials
+	Storage                      RuntimeStorage
+	SessionStorage               *SessionStoreOptions
 }
 type ManagedStorage struct {
 	ExportReader *postgres.ManagedExport
@@ -92,15 +112,23 @@ type Sessions interface {
 }
 
 type Client struct {
-	managedExport      *managedExportRuntime
-	onboarding         *WorkspaceOnboarding
-	membership         *membershipRuntime
-	workspaceLifecycle WorkspaceLifecyclePolicy
-	discovery          *discoveryRuntime
-	authentication     *auditflow.Authentication
-	createSessions     func(context.Context, SessionOptions) (Sessions, error)
-	tenantCheck        func(context.Context, string, *Principal, string) (bool, error)
-	tenantRoles        func(context.Context, string, *Principal) ([]string, error)
+	records             *recordAccess
+	outboundGuard       func(string) (outbound.Scope, outbound.Authorize[*Principal])
+	snapshot            *auditflow.SnapshotSource
+	rolesRuntime        *rolePolicyRuntime
+	authority           *authorityRuntime
+	bound               *boundIdentity
+	managedExport       *managedExportRuntime
+	onboarding          *WorkspaceOnboarding
+	membership          *membershipRuntime
+	workspaceLifecycle  WorkspaceLifecyclePolicy
+	workspaceRetirement WorkspaceRetirementPolicy
+	discovery           *discoveryRuntime
+	authentication      *auditflow.Authentication
+	createSessions      func(context.Context, SessionOptions) (Sessions, error)
+	tenantCheck         func(context.Context, string, *Principal, string) (bool, error)
+	resourceCheck       func(context.Context, ResourceRef, *Principal, string, string) (bool, error)
+	tenantRoles         func(context.Context, string, *Principal) ([]string, error)
 }
 
 // VerifyEnterpriseProviderTest checks fresh login evidence for an administrator's candidate test.
@@ -150,7 +178,47 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		return nil, err
 	}
 	cfg := deployment.Config()
+	batchSize := options.PermissionBatchSize
+	if batchSize == 0 {
+		batchSize = 50
+	}
+	if batchSize < 1 || batchSize > 50 {
+		return nil, ErrInvalidArgument
+	}
 	storage := options.Storage
+	// A bound store must never construct a legacy reader.
+	if (storage.BoundSessions != nil) != (options.Identity != nil) || (options.Identity != nil && (storage.Browser != nil || options.SessionStorage != nil)) {
+		return nil, ErrInvalidArgument
+	}
+	if options.Identity != nil {
+		options.Identity, err = captureIdentity(options.Identity)
+		if err != nil {
+			return nil, err
+		}
+	}
+	authority, registry, err := captureAuthority(options, deployment.Manifest())
+	if err != nil {
+		return nil, err
+	}
+	options.Authority = authority
+	resourceConfig, err := captureResourceAccess(options, deployment.Manifest(), deployment.Artifact(), registry != nil)
+	if err != nil {
+		return nil, err
+	}
+	previousRoleModels, err := capturePreviousRolePolicyModels(deployment, options.RolePolicy, options.Credentials.OpenFGAKey)
+	if err != nil {
+		return nil, err
+	}
+	if (options.RolePolicy != nil) != (deployment.Artifact().RolePolicy != nil) {
+		return nil, ErrInvalidArgument
+	}
+	if options.RolePolicy != nil {
+		role := *options.RolePolicy
+		if registry == nil || storage.BoundSessions == nil || storage.Managed == nil || storage.Managed.Operations == nil || storage.Managed.Workspace == nil || role.Authorize == nil || role.AuthorizeMaintenance == nil || role.AuthorizeGrant == nil || role.VerifyQuiescence == nil {
+			return nil, ErrInvalidArgument
+		}
+		options.RolePolicy = &role
+	}
 	freshness := int64(60000)
 	if options.IdentityFreshnessMs != nil {
 		freshness = *options.IdentityFreshnessMs
@@ -188,6 +256,10 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if profile == "" {
 		profile = "production"
 	}
+	directory, err := newMembershipDirectory(options.MembershipDirectory, deployment.Manifest().Permissions, cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
 	metadata, err := identity.DiscoverOIDC(ctx, cfg.Issuer, profile)
 	if err != nil {
 		return nil, err
@@ -195,7 +267,7 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if metadata.IntrospectionEndpoint != strings.TrimSuffix(cfg.Issuer, "/")+"/oauth/v2/introspect" {
 		return nil, ErrUnavailable
 	}
-	model, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, StoreID: cfg.OpenFGA.StoreID, ModelID: cfg.OpenFGA.ModelID, Profile: profile}, deployment.Manifest(), contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile}, deployment.Artifact(), options.Credentials.OpenFGAKey)
+	model, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: cfg.OpenFGA.StoreID, ModelID: cfg.OpenFGA.ModelID, Profile: profile}, deployment.Manifest(), contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile}, deployment.Artifact(), options.Credentials.OpenFGAKey)
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +313,11 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	if err != nil {
 		return nil, err
 	}
+	if storage.AppendAuditBatch != nil {
+		if err := authentication.EnableAuditBatch(storage.AppendAuditBatch); err != nil {
+			return nil, err
+		}
+	}
 	var managed *ManagedStorage
 	if storage.Managed != nil {
 		if storage.Managed.Allows == nil || storage.Managed.Source == nil {
@@ -249,10 +326,16 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		snapshot := *storage.Managed
 		managed = &snapshot
 	}
-	client := &Client{authentication: authentication, workspaceLifecycle: options.AuthorizeWorkspaceLifecycle, discovery: &discoveryRuntime{
+	client := &Client{authentication: authentication, workspaceLifecycle: options.AuthorizeWorkspaceLifecycle, workspaceRetirement: options.AuthorizeWorkspaceRetirement, discovery: &discoveryRuntime{
 		scope:   contract.CursorScope{ProductID: cfg.ProductID, Environment: cfg.Environment, ModelID: cfg.OpenFGA.ModelID},
 		version: cfg.ManifestVersion, auth: authentication, model: model, managed: managed,
 	}}
+	policy := policyAdministration{authentication, model, cfg, options.PolicyVersion}
+	if options.RolePolicy != nil {
+		if err := policy.enableRoles(ctx, client, managed, options.Storage.BoundSessions.DB, options.RolePolicy, deployment.Artifact(), previousRoleModels); err != nil {
+			return nil, err
+		}
+	}
 	if options.AuthorizeManagedExport != nil {
 		if managed == nil || managed.ExportReader == nil {
 			return nil, ErrInvalidArgument
@@ -271,7 +354,15 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			return nil, ErrInvalidArgument
 		}
 		if managed.Workspace != nil {
-			client.membership = &membershipRuntime{deployment.Manifest().OwnerRole, gate, model, managed.Workspace}
+			client.membership = &membershipRuntime{
+				ownerRole: deployment.Manifest().OwnerRole, authorizeImport: options.AuthorizeMembershipImport,
+				multipleOwners: deployment.Manifest().MultipleOwners, authorizeOwnerImport: options.AuthorizeOwnerImport,
+				gate: gate, model: model, workspace: managed.Workspace, directory: directory,
+				boundIdentity: storage.BoundSessions != nil,
+			}
+			if client.rolesRuntime != nil {
+				client.membership.requireRoleBinding = client.rolesRuntime.RequireBinding
+			}
 		}
 		client.onboarding = &WorkspaceOnboarding{
 			config: configJSON, manifest: manifestJSON,
@@ -281,14 +372,15 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 	} else if options.AuthorizeWorkspaceCreation != nil {
 		return nil, ErrInvalidArgument
 	}
-	if options.AuthorizeWorkspaceLifecycle != nil && client.membership == nil {
+	if (options.AuthorizeWorkspaceLifecycle != nil || directory != nil) && client.membership == nil {
 		return nil, ErrInvalidArgument
 	}
+	client.snapshot = &auditflow.SnapshotSource{Model: cfg.OpenFGA.ModelID, Version: cfg.ManifestVersion, BatchSize: batchSize, Actions: slices.Clone(deployment.Manifest().Permissions), State: snapshotState(managed), Batch: model.CheckBatch}
 	client.tenantCheck = func(ctx context.Context, tenant string, actor *Principal, permission string) (bool, error) {
 		if _, err := verified.Permission(permission); err != nil {
 			return false, err
 		}
-		return authentication.CheckPermission(ctx, actor, tenant, permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, func(ctx context.Context) (bool, error) {
+		return authentication.CheckBusiness(ctx, actor, tenant, permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, func(ctx context.Context) (bool, error) {
 			id := actor.Identity()
 			user, err := contract.EncodeIdentity(id.Issuer, id.Subject)
 			if err != nil {
@@ -302,6 +394,39 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			}
 			return model.Check(ctx, user, tenant, permission)
 		})
+	}
+
+	if resourceConfig != nil {
+		client.records, err = policy.enableResources(ctx, resourceConfig, options.Storage.BoundSessions.DB, managed, deployment.Artifact())
+		if err != nil {
+			return nil, err
+		}
+		client.resourceCheck = client.records.simple
+	}
+	if access := options.ResourceAccess; access != nil {
+		client.resourceCheck = func(ctx context.Context, target ResourceRef, actor *Principal, permission, parent string) (bool, error) {
+			if !model.ResourcePermission(target.Type, permission) {
+				return false, ErrInvalidArgument
+			}
+			return authentication.CheckResourcePermission(ctx, actor, target.WorkspaceID, "resource_"+target.Type, target.ID, target.Type+"."+permission, cfg.OpenFGA.ModelID, cfg.ManifestVersion, parent, func(ctx context.Context) (bool, error) {
+				if managed != nil {
+					allowed, err := managed.Allows(ctx, target.WorkspaceID)
+					if err != nil || !allowed {
+						return false, err
+					}
+				}
+				allowed, err := access(ctx, target)
+				if err != nil || !allowed {
+					return false, err
+				}
+				id := actor.Identity()
+				user, err := contract.EncodeIdentity(id.Issuer, id.Subject)
+				if err != nil {
+					return false, err
+				}
+				return model.CheckResource(ctx, user, target.WorkspaceID, target.Type, target.ID, permission)
+			})
+		}
 	}
 	roleNames := slices.Sorted(maps.Keys(deployment.Manifest().Roles))
 	client.tenantRoles = func(ctx context.Context, tenant string, actor *Principal) ([]string, error) {
@@ -402,6 +527,28 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 			return browser, nil
 		}
 	}
+	if options.Identity != nil {
+		client.bound, err = newBoundIdentity(ctx, client, options, cfg, profile, metadata, deployment.Manifest())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if authority == nil && registry != nil {
+		if err = client.authentication.EnableClients(registry); err != nil {
+			return nil, err
+		}
+	}
+	if authority != nil {
+		if client.records != nil {
+			client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed, client.records.live)
+		} else {
+			client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	policy.bindGuard(client, managed, registry, deployment.Artifact(), client.records.prerequisite)
 	return client, nil
 }
 

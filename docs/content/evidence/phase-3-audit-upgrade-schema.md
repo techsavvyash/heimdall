@@ -44,9 +44,11 @@ application database.
 Internal trigger names contain generated object IDs and are omitted; their
 constraint, function and execution configuration remain compared. A fixed local
 search path and name-based definitions make the comparison independent of database
-object IDs and connection search paths. PostgreSQL must be major 17 and the
-session must use origin replication mode. Only pinned 17.11 has executed evidence;
-other catalog output is not silently accepted. Relevant catalog semantics are in
+object IDs and connection search paths. The verifier requires origin replication
+mode and a matching structural signature. It normalizes validated and enforced
+table `NOT NULL` catalog entries because the column signature checks nullability.
+An unvalidated or unenforced constraint still fails verification. The migration
+CI runs on pinned PostgreSQL 17 and 18 images. Relevant catalog semantics are in
 [PostgreSQL trigger documentation](https://www.postgresql.org/docs/17/catalog-pg-trigger.html)
 and [index documentation](https://www.postgresql.org/docs/17/catalog-pg-index.html).
 

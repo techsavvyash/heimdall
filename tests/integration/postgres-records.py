@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import subprocess
 import time
 import uuid
@@ -11,7 +12,10 @@ import uuid
 from pg_commit_loss import CommitLossProxy
 
 ROOT = Path(__file__).resolve().parents[2]
-IMAGE = "postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac"
+IMAGE = os.environ.get(
+    "HEIMDALL_PROBE_POSTGRES_IMAGE",
+    "postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac",
+)
 name = "heimdall-records-" + uuid.uuid4().hex
 password = secrets.token_hex(24)
 env = dict(os.environ, POSTGRES_PASSWORD=password)
@@ -22,7 +26,7 @@ def run(args, **kwargs):
 
 try:
     postgres_options = ["-c", "shared_preload_libraries=pg_stat_statements"] if measure else []
-    run(["docker", "run", "--detach", "--name", name, "-e", "POSTGRES_PASSWORD", "--tmpfs", "/var/lib/postgresql/data:rw,size=256m", "-p", "127.0.0.1::5432", IMAGE, *postgres_options], env=env, stdout=subprocess.DEVNULL)
+    run(["docker", "run", "--detach", "--name", name, "-e", "POSTGRES_PASSWORD", "-e", "PGDATA=/var/lib/postgresql/heimdall", "--tmpfs", "/var/lib/postgresql:rw,size=256m", "-p", "127.0.0.1::5432", IMAGE, *postgres_options], env=env, stdout=subprocess.DEVNULL)
     for _ in range(60):
         ready = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if ready.returncode == 0:
@@ -122,6 +126,14 @@ try:
         "BEGIN IF OLD.environment LIKE 'directory-rollback-%' THEN RAISE EXCEPTION 'injected session deletion failure'; END IF; RETURN OLD; END; $$; "
         "CREATE TRIGGER reject_directory_delete BEFORE DELETE ON heimdall.records FOR EACH ROW EXECUTE FUNCTION public.reject_directory_delete();",
         capture_output=True, text=True)
+    directory_env = dict(runtime_env, HEIMDALL_TEST_DIRECTORY_DB=runtime_dsn + "&options=-c%20role%3Dheimdall_public_runtime")
+    run(["pnpm", "--filter", "@techsavvyash/heimdall-sdk", "exec", "vitest", "run",
+         "test/postgres-directory-enrollment-admission.test.ts"], env=directory_env)
+    subprocess.run(["go", "test", "-race", "-count=1", "./internal/postgres", "-run", "^TestDirectoryEnrollmentAdmissionPostgres$"],
+                   cwd=ROOT / "sdk/go", env=directory_env, check=True)
+    print(json.dumps({"directoryEnrollmentAdmission": ["typescript", "go"], "result": "passed"}), flush=True)
+    if os.environ.get("HEIMDALL_PROBE_DIRECTORY_ADMISSION_ONLY") == "1":
+        raise SystemExit(0)
     operator = os.environ.get("HEIMDALL_PROBE_OPERATOR_QUICKSTART") == "1"
     existing = os.environ.get("HEIMDALL_PROBE_EXISTING_WORKSPACES") == "1"
     federation = os.environ.get("HEIMDALL_PROBE_FEDERATION_SWITCH") == "1"
@@ -190,7 +202,6 @@ try:
                     dict(delivery_env, HEIMDALL_REFERENCE_SUPPORT_BINARY=binary), elastic_start)), flush=True)
         else:
             print(json.dumps(verify_live_identity_siem(delivery_env, elastic_start)), flush=True)
-    directory_env = dict(runtime_env, HEIMDALL_TEST_DIRECTORY_DB=runtime_dsn + "&options=-c%20role%3Dheimdall_public_runtime")
     if os.environ.get("HEIMDALL_PROBE_SCIM_WORKER") == "true":
         run(["node", "tests/integration/scim.mjs"], env=directory_env)
     run(["pnpm", "--filter", "@techsavvyash/heimdall-sdk", "exec", "vitest", "run", "test/postgres-directory-deactivation.test.ts"], env=directory_env)
@@ -202,6 +213,14 @@ try:
     print(json.dumps({"run": name, "directoryDeactivation": ["typescript", "go"], "result": "passed"}), flush=True)
     subprocess.run(["go", "test", "-race", "-count=1", ".", "-run", "TestPublicPostgresRuntime|TestPublicManagedRuntime|TestPublicManagedOnboarding|TestPostgresFactory"], cwd=ROOT / "sdk/go", env=runtime_env, check=True)
     if os.environ.get("HEIMDALL_PROBE_PINNED_ADMIN") == "1":
+        ownership_migration = ["go", "run", "./cmd/heimdall-migrate", "--upgrade-managed-ownership",
+                               "--writers-drained", "--sql", str(ROOT / "contracts/persistence/managed/0002.sql")]
+        for _ in range(2):
+            subprocess.run(ownership_migration, cwd=ROOT / "sdk/go", env=runtime_env, check=True)
+        retirement_migration = ["go", "run", "./cmd/heimdall-migrate", "--upgrade-managed-retirement",
+                                "--writers-drained", "--sql", str(ROOT / "contracts/persistence/managed/0003.sql")]
+        for migration in (retirement_migration, retirement_migration, ownership_migration):
+            subprocess.run(migration, cwd=ROOT / "sdk/go", env=runtime_env, check=True)
         from pinned_openfga import pinned_openfga
         with pinned_openfga(ROOT) as provider:
             pinned_env = dict(runtime_env, **provider)
@@ -254,6 +273,13 @@ try:
             schemas += "\n" + (ROOT / "examples" / "enterprise-provider.sql").read_text().replace(':"product_schema"', product)
             schemas += f"\nGRANT SELECT,INSERT,UPDATE ON {product}.sso_candidates,{product}.sso_publications TO heimdall_public_runtime;"
         schemas += "\nCREATE ROLE heimdall_reference_export NOLOGIN;\n" + (ROOT / "tests/integration/reference-export-grants.sql").read_text()
+        if os.environ.get("HEIMDALL_FUNCTIONAL_PORT"):
+            # Dedicated logins keep bootstrap authority out of the products.
+            app_password, export_password = secrets.token_hex(24), secrets.token_hex(24)
+            schemas += f"""
+                CREATE ROLE browser_product LOGIN PASSWORD '{app_password}' IN ROLE heimdall_public_runtime;
+                CREATE ROLE browser_export LOGIN PASSWORD '{export_password}' IN ROLE heimdall_reference_export;
+            """
         if existing:
             for product in ("ledger", "support"):
                 schemas += "\n" + (ROOT / "examples/existing-workspaces.sql").read_text().replace(':"product_schema"', product)
@@ -273,6 +299,12 @@ try:
             reference_env = dict(env, HEIMDALL_PROBE_SDK_RUNTIME="1",
                                  HEIMDALL_REFERENCE_DATABASE_URL=application_dsn,
                                  HEIMDALL_REFERENCE_SUPPORT_BINARY=binary)
+            if os.environ.get("HEIMDALL_FUNCTIONAL_PORT"):
+                reference_env.update(
+                    HEIMDALL_REFERENCE_OPERATOR_RUNTIME_DB=application_dsn.replace(
+                        f"postgres:{password}@", f"browser_product:{app_password}@"),
+                    HEIMDALL_REFERENCE_OPERATOR_EXPORT_DB=application_dsn.replace(
+                        f"postgres:{password}@", f"browser_export:{export_password}@"))
             restore = os.environ.get("HEIMDALL_PROBE_COORDINATED_RESTORE") == "1"
             incomplete_restore = os.environ.get("HEIMDALL_PROBE_INCOMPLETE_RESTORE") == "1"
             if incomplete_restore and not restore:
@@ -423,12 +455,23 @@ try:
                 reference_env["HEIMDALL_SCIM_SIEM_ORGANIZATION_FILE"] = str(org_file)
             try:
                 probe = "federation-switch.mjs" if federation else "oidc.mjs"
-                reference = subprocess.run(["node", f"tests/integration/{probe}"], cwd=ROOT, env=reference_env,
-                                           capture_output=True, text=True, timeout=360 if federation else 240)
+                # Keep the probe's product servers in its own process group so an
+                # interrupted run cannot leave an old backend serving test traffic.
+                with subprocess.Popen(["node", f"tests/integration/{probe}"], cwd=ROOT, env=reference_env,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                      start_new_session=True) as driver:
+                    try:
+                        stdout, stderr = driver.communicate(timeout=360 if federation else 240)
+                        reference = subprocess.CompletedProcess(driver.args, driver.returncode, stdout, stderr)
+                    finally:
+                        try:
+                            os.killpg(driver.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
                 if reference.returncode != 0:
                     if federation:
                         raise RuntimeError("Local federation verification failed: " + reference.stderr[-2400:])
-                    diagnostics = re.findall(r"(?:AssertionError \[ERR_ASSERTION\]:[^\n]+|(?:oidc|reference-(?:products|restore))\.mjs:\d+:\d+|OIDC probe run: [a-f0-9-]+|Restore (?:database|audit delivery) command failed(?: \([a-z_/]+\))?)", reference.stderr)
+                    diagnostics = re.findall(r"(?:AssertionError \[ERR_ASSERTION\]:[^\n]+|(?:oidc|browser|reference-(?:products|restore))\.mjs:\d+:\d+|OIDC probe run: [a-f0-9-]+|Restore (?:database|audit delivery) command failed(?: \([a-z_/]+\))?)", reference.stderr)
                     raise RuntimeError("Reference product verification failed: " + " | ".join(diagnostics)[:1000])
                 if scim_siem:
                     from live_identity_siem import run as verify_live_identity_siem
@@ -464,6 +507,14 @@ try:
                 assert {item["product"] for item in products if item.get("adapterCost")} == {"ledger", "support"}
             if previous:
                 assert {item["product"] for item in products if item.get("mixedPersistence")} == {"ledger", "support"}
+            if os.environ.get("HEIMDALL_FUNCTIONAL_PORT"):
+                assert [item.get("effect") for item in products if item["product"] == "ledger"] == [
+                    {"sharedSession": True, "scopedAccess": True, "logoutRefused": True}
+                ]
+                expected = {"beforeGrant": 403, "authorized": 204, "afterRemoval": 403,
+                            "unchangedRow": True, "survivingRead": 200}
+                assert {item["product"]: item.get("browser") for item in products} == {
+                    "ledger": expected, "support": dict(expected, foreignToken=401)}
             if revocation_race:
                 assert {item["product"] for item in products if item.get("revocationRace")} == {"ledger", "support"}
             if existing:

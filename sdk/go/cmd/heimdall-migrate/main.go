@@ -18,11 +18,23 @@ import (
 
 func main() { os.Exit(run()) }
 func run() int {
-	sqlPath := flag.String("sql", "", "path to the checksum-pinned selected migration 0001.sql")
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		if len(os.Args) != 2 {
+			return 2
+		}
+		fmt.Fprintln(os.Stdout, contract.SDKVersion)
+		return 0
+	}
+	sqlPath := flag.String("sql", "", "path to the checksum-pinned selected migration")
 	initialize := flag.Bool("initialize-session-schema", false, "explicitly authorize installation in the selected application database")
+	managedOwnership := flag.Bool("upgrade-managed-ownership", false, "upgrade managed storage for multiple owners")
+	managedRetirement := flag.Bool("upgrade-managed-retirement", false, "upgrade managed storage for workspace retirement")
+	managedGenerations := flag.Bool("upgrade-managed-generations", false, "activate managed membership generations on a ready v0.6 database")
 	managed := flag.Bool("initialize-managed-schema", false, "install managed schema after verifying session/audit readiness")
+	rolePolicy := flag.Bool("initialize-rolepolicy-schema", false, "install role policy storage on a drained managed generation database")
+	resources := flag.Bool("initialize-resources-schema", false, "install resource storage on a drained managed generation database")
 	setup := flag.Bool("initialize-setup-schema", false, "install the independent operator setup journal")
-	status := flag.String("status", "", "read-only compatibility status: session, managed, setup, audit-v2, managed-v2, audit-v3, managed-v3, audit-v4, managed-v4, audit-v5 or managed-v5")
+	status := flag.String("status", "", "read-only compatibility status: session, managed, setup, audit-v2, managed-v2, audit-v3, managed-v3, audit-v4, managed-v4, audit-v5, managed-v5, rolepolicy or resources")
 	prepare := flag.Bool("prepare-audit-upgrade", false, "prepare audit v2 tables without activating runtime readiness")
 	capacity := flag.Bool("prepare-capacity-upgrade", false, "prepare offline audit-capacity ledger without activating runtime readiness")
 	retention := flag.Bool("prepare-retention-upgrade", false, "prepare offline retained identities and metadata quota; never activate runtime readiness")
@@ -47,6 +59,7 @@ func run() int {
 	prepareMode := *prepare || *capacity || *retention || *holdRelease || *retirementIndex
 	activateMode := *activate || *capacityActivate || *retentionActivate || *holdReleaseActivate
 	backfillMode := *backfill || *capacityBackfill || *retentionBackfill
+	managedUpgrade := *managedOwnership || *managedRetirement || *managedGenerations || *rolePolicy || *resources
 	batchSet := false
 	capacitySet := false
 	retentionSet := false
@@ -105,13 +118,28 @@ func run() int {
 	if *setup {
 		modes++
 	}
+	if *managedOwnership {
+		modes++
+	}
+	if *managedRetirement {
+		modes++
+	}
+	if *managedGenerations {
+		modes++
+	}
 	if *managed {
+		modes++
+	}
+	if *rolePolicy {
+		modes++
+	}
+	if *resources {
 		modes++
 	}
 	if *status != "" {
 		modes++
 	}
-	if (*retention && (*directory == "" || !*drained || *sqlPath != "" || *retentionRows < 1 || *retentionRows > 1099511627775 || *retentionBytes < 8192 || *retentionBytes > 9007199254740991)) || (!*retention && retentionSet) || (*capacity && (*directory == "" || !*drained || *sqlPath != "" || *capacityEvents < 1 || *capacityEvents > 9007199254740991 || *capacityBytes < 1 || *capacityBytes > 9007199254740991 || *capacityDeliveries < 1 || *capacityDeliveries > 9007199254740991)) || (!*capacity && capacitySet) || (activateMode && (!*drained || *directory != "" || *sqlPath != "")) || (backfillMode && (!*drained || *directory != "" || *sqlPath != "" || *batch < 1 || *batch > 100)) || (!backfillMode && batchSet) || modes != 1 || dsn == "" || flag.NArg() != 0 || (prepareMode && (*directory == "" || !*drained || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && (*directory != "" || *drained)) || (*status != "" && (*status != "session" && *status != "managed" && *status != "setup" && *status != "audit-v2" && *status != "managed-v2" && *status != "audit-v3" && *status != "managed-v3" && *status != "audit-v4" && *status != "managed-v4" && *status != "audit-v5" && *status != "managed-v5" || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && *status == "" && *sqlPath == "") {
+	if (managedUpgrade && !*drained) || (*retention && (*directory == "" || !*drained || *sqlPath != "" || *retentionRows < 1 || *retentionRows > 1099511627775 || *retentionBytes < 8192 || *retentionBytes > 9007199254740991)) || (!*retention && retentionSet) || (*capacity && (*directory == "" || !*drained || *sqlPath != "" || *capacityEvents < 1 || *capacityEvents > 9007199254740991 || *capacityBytes < 1 || *capacityBytes > 9007199254740991 || *capacityDeliveries < 1 || *capacityDeliveries > 9007199254740991)) || (!*capacity && capacitySet) || (activateMode && (!*drained || *directory != "" || *sqlPath != "")) || (backfillMode && (!*drained || *directory != "" || *sqlPath != "" || *batch < 1 || *batch > 100)) || (!backfillMode && batchSet) || modes != 1 || dsn == "" || flag.NArg() != 0 || (prepareMode && (*directory == "" || !*drained || *sqlPath != "")) || (!prepareMode && !backfillMode && !activateMode && (*directory != "" || (*drained && !managedUpgrade))) || !validStatus(*status) || (*status != "" && *sqlPath != "") || (!prepareMode && !backfillMode && !activateMode && *status == "" && *sqlPath == "") {
 		fmt.Fprintln(os.Stderr, "select one initialization, status, drained upgrade preparation, backfill or activation mode with its required inputs")
 		return 2
 	}
@@ -184,6 +212,18 @@ func run() int {
 	var step *postgres.AuditUpgradeStep
 	var capacityStep *postgres.CapacityBackfillProgress
 	switch {
+	case *rolePolicy:
+		family = "rolepolicy"
+		err = postgres.MigrateRolePolicy(ctx, db, migration, *drained)
+	case *resources:
+		family = "resources"
+		err = postgres.MigrateResources(ctx, db, migration, *drained)
+	case *status == "rolepolicy":
+		family = "rolepolicy"
+		err = postgres.CheckRolePolicyReadiness(ctx, db)
+	case *status == "resources":
+		family = "resources"
+		err = postgres.CheckResourcesReadiness(ctx, db)
 	case *setup:
 		family = "setup"
 		err = postgres.MigrateSetup(ctx, db, migration)
@@ -233,6 +273,12 @@ func run() int {
 		err = postgres.CheckManagedReadiness(ctx, db)
 	case *status == "session":
 		err = postgres.CheckReadiness(ctx, db)
+	case *managedGenerations:
+		err = postgres.UpgradeManagedMembershipGenerations(ctx, db, migration)
+	case *managedRetirement:
+		err = postgres.UpgradeManagedRetirement(ctx, db, migration)
+	case *managedOwnership:
+		err = postgres.UpgradeManagedOwnership(ctx, db, migration)
 	case *managed:
 		family = "managed"
 		err = postgres.MigrateManaged(ctx, db, migration)
@@ -254,6 +300,12 @@ func run() int {
 		if json.NewEncoder(os.Stdout).Encode(step) != nil {
 			return 1
 		}
+	} else if *managedGenerations {
+		fmt.Println("managed membership generations ready; reader and writer protocol 6 required")
+	} else if *managedRetirement {
+		fmt.Println("managed retirement schema v3 ready")
+	} else if *managedOwnership {
+		fmt.Println("managed ownership schema v2 ready")
 	} else if *holdReleaseActivate || *status == "audit-v5" {
 		fmt.Println("audit schema v5 ready")
 	} else if *status == "managed-v5" {
@@ -284,6 +336,16 @@ func run() int {
 		fmt.Println(family + " schema v1 ready")
 	}
 	return 0
+}
+
+func validStatus(status string) bool {
+	switch status {
+	case "", "session", "managed", "setup", "audit-v2", "managed-v2", "audit-v3",
+		"managed-v3", "audit-v4", "managed-v4", "audit-v5", "managed-v5", "rolepolicy", "resources":
+		return true
+	default:
+		return false
+	}
 }
 
 // This initial CLI validates reserved built-in events only; custom history is

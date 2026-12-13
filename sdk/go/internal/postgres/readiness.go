@@ -27,7 +27,29 @@ func CheckReadiness(ctx context.Context, db *sql.DB) error {
 
 const managedChecksum = "3df4dc62f6271691c56ac605c51012a97301b98c70454af62984cf253c066c55"
 
-var managedOnlyReadinessSQL = strings.ReplaceAll(readinessSQL, "heimdall.", "heimdall_managed.")
+const managedOwnershipChecksum = "04e4119ec0cd01b2ffd07bf2d783dfaf3c6a2cd974fda287aa0cce4507ecc8e6"
+const managedOwnershipReadinessSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall_managed.schema_metadata)=1
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=2 AND state='ready'
+   AND reader_min=2 AND reader_max=2 AND writer_min=2 AND writer_max=2)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=2
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='` + managedOwnershipChecksum + `') AS ready`
+
+const managedRetirementChecksum = "a16f75a1cd9fd8c4c759707123f4c9abc46fdb3ea487f54bbe9cf0df34a1eb46"
+const managedRetirementReadinessSQL = `SELECT NOT pg_is_in_recovery()
+ AND current_setting('transaction_read_only')='off'
+ AND (SELECT count(*) FROM heimdall_managed.schema_metadata)=1
+ AND EXISTS(SELECT 1 FROM heimdall_managed.schema_metadata WHERE singleton AND database_version=3 AND state='ready'
+   AND reader_min=3 AND reader_max=3 AND writer_min=3 AND writer_max=3)
+ AND (SELECT count(*) FROM heimdall_managed.migrations)=3
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=1 AND checksum=$1)
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=2 AND checksum='` + managedOwnershipChecksum + `')
+ AND EXISTS(SELECT 1 FROM heimdall_managed.migrations WHERE version=3 AND checksum='` + managedRetirementChecksum + `') AS ready`
+
+var managedLegacyReadinessSQL = strings.ReplaceAll(readinessSQL, "heimdall.", "heimdall_managed.")
+var managedOnlyReadinessSQL = "SELECT legacy.ready OR upgraded.ready OR retired.ready AS ready FROM (" + managedLegacyReadinessSQL + ") legacy CROSS JOIN (" + managedOwnershipReadinessSQL + ") upgraded CROSS JOIN (" + managedRetirementReadinessSQL + ") retired"
 var managedReadinessSQL = "SELECT base.ready AND managed.ready AS ready FROM (" + readinessSQL + ") base CROSS JOIN (" + strings.ReplaceAll(managedOnlyReadinessSQL, "$1", "$2") + ") managed"
 
 // CheckManagedReadiness observes both families in one primary statement snapshot.

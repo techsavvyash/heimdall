@@ -1,0 +1,5 @@
+{
+  "baseRole": "admin",
+  "testedPermission": "invoice.approve",
+  "grantFault": "lost_before_apply"
+}

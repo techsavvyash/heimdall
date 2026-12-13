@@ -1,4 +1,5 @@
 import { verifyRestoredReference } from "./reference-restore.mjs";
+import { monitorReferenceStartup, referenceProbe } from "./reference-readiness.mjs";
 import { request as httpRequest } from "node:http";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -87,6 +88,7 @@ export async function verifyReferenceProduct(input, authorize) {
     runId,
     otherWorkspace,
     exportToken,
+    otherProductToken,
     federation,
     scim,
     roleAssignments,
@@ -95,7 +97,17 @@ export async function verifyReferenceProduct(input, authorize) {
     restoreIdentity,
   } = input;
   const ledger = config.productId === "ledger";
-  const port = ledger ? 18640 : 18641;
+  const functional = Boolean(process.env.HEIMDALL_FUNCTIONAL_PORT);
+  const port = functional
+    ? Number(
+        ledger
+          ? process.env.HEIMDALL_FUNCTIONAL_LEDGER_PORT
+          : process.env.HEIMDALL_FUNCTIONAL_SUPPORT_PORT,
+      )
+    : ledger
+      ? 18640
+      : 18641;
+  assert(Number.isInteger(port) && port > 0 && port <= 65535);
   const remote = process.env.HEIMDALL_REFERENCE_RAILWAY === "1";
   const existing = process.env.HEIMDALL_PROBE_EXISTING_WORKSPACES === "1";
   const measure = process.env.HEIMDALL_PROBE_ADAPTER_COST === "1";
@@ -253,6 +265,7 @@ export async function verifyReferenceProduct(input, authorize) {
       : Buffer.alloc(32, 7);
   const variables = {
     PORT: String(port),
+    ...(!remote ? { HEIMDALL_REFERENCE_LOOPBACK: "1", HEIMDALL_VERIFICATION_RUN: runId } : {}),
     ...(exportDB ? { HEIMDALL_EXPORT_DATABASE_URL: exportDB } : {}),
     DATABASE_URL: runtimeDB,
     HEIMDALL_KEY_DATABASE_URL: runtimeDB,
@@ -300,19 +313,37 @@ export async function verifyReferenceProduct(input, authorize) {
     HEIMDALL_CURSOR_KEY: randomBytes(32).toString("base64"),
     HEIMDALL_ZITADEL_API_AUDIENCE: apiAudience,
   };
-  let child;
+  let child, startup, browser;
+  if (functional) {
+    assert(grantNamedMembership);
+    assert(!remote && !federation && !scim && !existing && !setupDirectory && !previousEntry);
+    assert.equal(process.env.HEIMDALL_PROBE_REVOCATION_RACE, "1");
+    assert.equal(process.env.HEIMDALL_PROBE_BUSINESS_WRITE, "1");
+  }
   const stop = async () => {
-    if (child && child.exitCode === null && child.signalCode === null) {
+    if (child && !startup.exited()) {
       const stopped = once(child, "exit");
       child.kill();
       await stopped;
     }
   };
   const start = (overrides = {}, [executable, args] = cmd) => {
+    // Only forward execution and certificate settings. The provisioning
+    // driver also has administrative database and Login API credentials.
+    const inherited = setupDirectory
+      ? {}
+      : Object.fromEntries(
+          Object.entries(process.env).filter(([name]) =>
+            /^(HOME|PATH|LANG|TMPDIR|SSL_CERT_FILE|NODE_EXTRA_CA_CERTS|GODEBUG|GOFLAGS|GOTOOLCHAIN|GOPATH|GOCACHE|GOMODCACHE|HEIMDALL_REFERENCE_SUPPORT_BINARY)$/.test(
+              name,
+            ),
+          ),
+        );
     child = spawn(executable, args, {
-      stdio: "ignore",
-      env: { ...(setupDirectory ? {} : process.env), ...variables, ...overrides },
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...inherited, ...variables, ...overrides },
     });
+    startup = monitorReferenceStartup(child);
   };
   let publishPolicies;
   if (remote) {
@@ -433,23 +464,26 @@ export async function verifyReferenceProduct(input, authorize) {
           request.end(options.body);
         });
   async function waitForDeployment(expectedRun) {
+    let lastHTTP = "not-probed";
     for (let attempt = 0; attempt < (remote ? 180 : watch ? 150 : 50); attempt++) {
-      if (child && child.exitCode !== null) break;
+      if (startup?.exited()) break;
       const response = await request("/healthz").catch(() => null);
-      if (response?.ok) {
-        const health = await response.json().catch(() => null);
-        if (
-          health?.ready &&
-          (!remote || (health.verificationRun === expectedRun && health.deployment))
-        ) {
-          return health.deployment;
-        }
-      } else {
-        await response?.body?.cancel();
+      const health = response?.ok ? await response.json().catch(() => null) : null;
+      const observation = referenceProbe(response, health, expectedRun, functional, remote);
+      lastHTTP = observation.category;
+      if (lastHTTP === "http-2xx-ready") {
+        startup?.stopRecording();
+        return observation.deployment;
       }
+      if (!response?.ok) await response?.body?.cancel();
       await new Promise((resolve) => setTimeout(resolve, remote ? 2000 : 200));
     }
-    assert.fail("Reference backend failed readiness");
+    const product = ledger ? "Ledger" : "Support";
+    const outcome = startup?.exited() ? "exited" : "timeout";
+    const hint = startup?.stopRecording() ?? "not-captured";
+    assert.fail(
+      `Reference backend failed readiness (${product}, ${outcome}, last HTTP ${lastHTTP}, startup ${hint})`,
+    );
   }
   try {
     const deployment = await waitForDeployment(runId);
@@ -805,6 +839,37 @@ export async function verifyReferenceProduct(input, authorize) {
     }
     const cookie = await signIn();
     const headers = { cookie };
+    const checkEffect = async (loggedOut) => {
+      const { verifyBrowser } =
+        await import("../../sdk/typescript/test/fixtures/effect-browser.mjs");
+      await verifyBrowser({
+        configJSON: variables.HEIMDALL_CONFIG,
+        manifestJSON: variables.HEIMDALL_MANIFEST,
+        policyVersion: variables.HEIMDALL_POLICY_VERSION,
+        credentials: {
+          clientSecret: async () => clientSecret,
+          openfgaKey: async () => variables.HEIMDALL_OPENFGA_KEY,
+        },
+        cookie,
+        sessionOptions: {
+          callbackUrl: callback,
+          returnTo: "/workspaces",
+          zitadelAPIAudience: apiAudience,
+        },
+        databaseURL: runtimeDB,
+        keyId: variables.HEIMDALL_RECORD_KEY_ID,
+        key: recordKey,
+        expected: {
+          subject: user,
+          workspace: "acme",
+          other: "globex",
+          role: manifest.ownerRole,
+          permission: "invoice.read",
+        },
+        loggedOut,
+      });
+    };
+    if (functional && ledger) await checkEffect(false);
     const snapshot = async () =>
       JSON.parse(
         await executeSQL(`SELECT json_build_object(
@@ -1051,6 +1116,13 @@ export async function verifyReferenceProduct(input, authorize) {
     const rolesPath = `/workspaces/${workspace.workspaceId}/roles`;
     const resourcePath = `/workspaces/${workspace.workspaceId}/${collection}`;
     const recipientHeaders = { cookie: recipientCookie };
+    const browserPath = resourcePath + "/release-resource/" + action;
+    const resourceVersion = async () => {
+      const value = await executeSQL(`SELECT xmin::text FROM ${businessTable}
+        WHERE workspace_id='${workspace.workspaceId}' AND ${businessId}_id='release-resource';`);
+      assert.match(value, /^\d+$/, "Missing or ambiguous resource version");
+      return value;
+    };
     const expectDenied = async (response, status) => {
       assert.equal(response.status, status);
       await response.body?.cancel();
@@ -1172,6 +1244,19 @@ export async function verifyReferenceProduct(input, authorize) {
           ? `INSERT INTO ledger.invoices(workspace_id,invoice_id,total_cents) VALUES ('${workspace.workspaceId}','release-resource',125);`
           : `INSERT INTO support.tickets(workspace_id,ticket_id,summary) VALUES ('${workspace.workspaceId}','release-resource','Release resource');`,
       );
+      if (functional) {
+        const { openRecipient } = await import("../functional/browser.mjs");
+        browser = await openRecipient({ origin, issuer: config.issuer, authorize });
+        await browser.read(
+          `/workspaces/globex/${collection}`,
+          collection,
+          businessId + "_id",
+          "globex-" + businessId,
+        );
+        const before = await resourceVersion();
+        await browser.write(browserPath, 403);
+        assert.equal(await resourceVersion(), before, "Pre-grant browser write changed the row");
+      }
     }
     const gateScope = `product_id='${schema}' AND environment='verification' AND workspace_id='${workspace.workspaceId}'`;
     const gateCount = measure
@@ -1565,10 +1650,25 @@ export async function verifyReferenceProduct(input, authorize) {
         await executeSQL(`DROP TRIGGER probe_reject_business_audit_${schema} ON heimdall.audit_events;
           DROP FUNCTION ${schema}.probe_reject_business_audit();`);
       }
-      await expectDenied(
-        await writeResource(workspace.workspaceId, "release-resource", recipientCookie),
-        204,
-      );
+      if (browser) {
+        const before = await resourceVersion();
+        await browser.write(browserPath, 204);
+        assert.notEqual(
+          await resourceVersion(),
+          before,
+          "Successful browser write left row unchanged",
+        );
+        assert.equal(
+          await executeSQL(`SELECT ${resultColumn} FROM ${businessTable}
+            WHERE workspace_id='${workspace.workspaceId}' AND ${businessId}_id='release-resource';`),
+          recipient,
+          "Successful browser write assigned the wrong identity",
+        );
+      } else
+        await expectDenied(
+          await writeResource(workspace.workspaceId, "release-resource", recipientCookie),
+          204,
+        );
       await expectDenied(
         await writeResource(workspace.workspaceId, "release-resource", recipientCookie),
         204,
@@ -1662,16 +1762,36 @@ export async function verifyReferenceProduct(input, authorize) {
         const [allowed, ...extra] = await observed();
         assert.equal(extra.length, 0);
         assert.equal(allowed?.outcome, "allow");
+        const beforeRemoval = browser && (await resourceVersion());
         removed = await remove();
         assert.equal(removed.status, 200);
         assert.equal((await removed.clone().json()).status, "confirmed");
+        // Make the very next request with the same browser session, without
+        // waiting for another writer or polling for graph convergence.
+        if (browser) {
+          await browser.write(browserPath, 403);
+          await browser.read(
+            `/workspaces/globex/${collection}`,
+            collection,
+            businessId + "_id",
+            "globex-" + businessId,
+          );
+        }
         assert.deepEqual(await readMemberRelations(recipient, workspace.workspaceId), []);
         await lock.query("COMMIT");
         await expectDenied(await writing, 204);
-        await expectDenied(
-          await writeResource(workspace.workspaceId, "revocation-race", recipientCookie),
-          403,
-        );
+        if (browser) {
+          assert.equal(
+            await resourceVersion(),
+            beforeRemoval,
+            "Denied browser write changed the row",
+          );
+        } else {
+          await expectDenied(
+            await writeResource(workspace.workspaceId, "revocation-race", recipientCookie),
+            403,
+          );
+        }
         const after = await observed();
         assert.deepEqual(after.map(({ outcome }) => outcome).sort(), ["allow", "deny"]);
         assert(after.some(({ id, outcome }) => id === allowed.id && outcome === "allow"));
@@ -1975,6 +2095,15 @@ export async function verifyReferenceProduct(input, authorize) {
       const inventoryId = runId + "-" + schema + "-inventory";
       const pageId = runId + "-" + schema + "-page";
       await expectDenied(await request(exportPath + "&operation=" + pageId), 401);
+      if (functional && !ledger) {
+        assert(otherProductToken && otherProductToken !== exportToken);
+        await expectDenied(
+          await request(exportPath + "&operation=" + pageId, {
+            headers: { authorization: "Bearer " + otherProductToken },
+          }),
+          401,
+        );
+      }
       await expectDenied(
         await request("/managed-export?kind=operations&operation=" + pageId, {
           headers: authHeader,
@@ -2062,8 +2191,12 @@ export async function verifyReferenceProduct(input, authorize) {
     const replay = await request("/workspaces", { headers });
     assert.equal(replay.status, 401);
     await replay.body?.cancel();
+    if (functional && ledger) await checkEffect(true);
     return {
       product: schema,
+      ...(functional && ledger
+        ? { effect: { sharedSession: true, scopedAccess: true, logoutRefused: true } }
+        : {}),
       ...(remote ? { deployment } : {}),
       session: "issued and logged out",
       discovery: "Acme",
@@ -2072,6 +2205,18 @@ export async function verifyReferenceProduct(input, authorize) {
       ...(measure ? { adapterCost } : {}),
       ...(mixedPersistence ? { mixedPersistence } : {}),
       ...(revocationRace ? { revocationRace } : {}),
+      ...(browser
+        ? {
+            browser: {
+              beforeGrant: 403,
+              authorized: 204,
+              afterRemoval: 403,
+              unchangedRow: true,
+              survivingRead: 200,
+              ...(!ledger ? { foreignToken: 401 } : {}),
+            },
+          }
+        : {}),
       ...(businessWrite
         ? {
             businessWrite: {
@@ -2132,6 +2277,7 @@ export async function verifyReferenceProduct(input, authorize) {
       otherTenant: 403,
     };
   } finally {
+    await browser?.close();
     if (federation && remote) {
       const names = ["HEIMDALL_FEDERATION_CREDENTIAL", "HEIMDALL_TENANT_SSO_POLICIES"];
       if (federation.providerSetup) {

@@ -40,7 +40,7 @@ class KeyRing {
 type RecordScope = {
   productId: string;
   environment: string;
-  kind: "session" | "login";
+  kind: "session" | "login" | "membership_cursor";
   recordKey: string;
 };
 
@@ -49,7 +49,7 @@ function aad(scope: RecordScope, keyId: string): Buffer {
     !token(scope.productId, 64) ||
     !token(scope.environment, 64) ||
     !token(scope.recordKey) ||
-    !["session", "login"].includes(scope.kind)
+    !["session", "login", "membership_cursor"].includes(scope.kind)
   ) {
     throw new HeimdallError("invalid_argument");
   }
@@ -84,6 +84,13 @@ export class RecordCipher {
   private readonly ring: KeyRing;
   constructor(activeKeyId: string, keys: Readonly<Record<string, Uint8Array>>) {
     this.ring = new KeyRing(activeKeyId, keys);
+  }
+  signInKey(productId: string, environment: string) {
+    if (!token(productId, 64) || !token(environment, 64))
+      throw new HeimdallError("invalid_argument");
+    return createHmac("sha256", this.ring.get(this.ring.active)!)
+      .update(["heimdall.sign-in.v1", productId, environment].join("|"), "ascii")
+      .digest();
   }
   activeFingerprint(): string {
     return recordKeyFingerprint(this.ring.get(this.ring.active)!);

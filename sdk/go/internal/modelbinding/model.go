@@ -3,6 +3,8 @@ package modelbinding
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"io"
@@ -14,12 +16,13 @@ import (
 	"unicode/utf8"
 )
 
-type Config struct{ URL, StoreID, ModelID, Profile string }
+type Config struct{ URL, StoreID, ModelID, Profile, PrivateHTTPOrigin string }
 type PinnedModel struct {
-	config     Config
-	compiled   contract.TenantModel
-	credential func(context.Context) (string, error)
-	client     *http.Client
+	config            Config
+	compiled          contract.TenantModel
+	credential        func(context.Context) (string, error)
+	client            *http.Client
+	membershipContext MembershipContext
 }
 type Verified struct {
 	storeID, modelID string
@@ -45,7 +48,7 @@ var credentialValue = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
 // New requires manifest and binding to have passed structural schema validation.
 func New(config Config, manifest contract.Manifest, binding contract.Binding, artifact contract.TenantModel, credential func(context.Context) (string, error)) (*PinnedModel, error) {
-	if contract.ValidateEndpoint(config.URL, config.Profile) != nil || !identifier.MatchString(config.StoreID) || !identifier.MatchString(config.ModelID) || credential == nil {
+	if contract.ValidateOpenFGAEndpoint(config.URL, config.Profile, config.PrivateHTTPOrigin) != nil || !identifier.MatchString(config.StoreID) || !identifier.MatchString(config.ModelID) || credential == nil {
 		return nil, contract.ErrInvalidArgument
 	}
 	compiled, e := contract.CompileTenantModel(manifest, binding)
@@ -56,8 +59,20 @@ func New(config Config, manifest contract.Manifest, binding contract.Binding, ar
 	if e != nil || len(raw) > 1048576 {
 		return nil, contract.ErrInvalidArgument
 	}
-	return &PinnedModel{config, compiled, credential, &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &PinnedModel{config: config, compiled: compiled, credential: credential, client: HTTPClient(config.PrivateHTTPOrigin != "")}, nil
 }
+
+var privateTransport = &http.Transport{MaxIdleConns: 32, IdleConnTimeout: 90 * time.Second}
+
+// HTTPClient bypasses environment proxies for an already validated private origin.
+func HTTPClient(privateHTTP bool) *http.Client {
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if privateHTTP {
+		client.Transport = privateTransport
+	}
+	return client
+}
+
 func cloneObject(value any) (map[string]any, bool) {
 	original, ok := value.(map[string]any)
 	if !ok {
@@ -84,6 +99,24 @@ func userset(value any) (any, bool) {
 		}
 		node["computedUserset"] = computed
 	}
+	if child, exists := node["tupleToUserset"]; exists {
+		tuple, ok := cloneObject(child)
+		if !ok {
+			return nil, false
+		}
+		for _, name := range []string{"tupleset", "computedUserset"} {
+			part, ok := cloneObject(tuple[name])
+			if !ok {
+				return nil, false
+			}
+			if _, exists := part["object"]; !exists {
+				part["object"] = ""
+			}
+			tuple[name] = part
+		}
+		node["tupleToUserset"] = tuple
+	}
+
 	for _, name := range []string{"union", "intersection"} {
 		if value, exists := node[name]; exists {
 			operation, ok := cloneObject(value)
@@ -242,7 +275,7 @@ func (p *PinnedModel) Check(ctx context.Context, user, workspace, permission str
 	if !ok {
 		return false, contract.ErrInvalidArgument
 	}
-	return p.checkRelation(ctx, user, workspace, relation)
+	return p.checkObject(ctx, user, "workspace:"+workspace, relation, "", workspace)
 }
 
 func (p *PinnedModel) CheckMembership(ctx context.Context, user, workspace string) (bool, error) {
@@ -258,11 +291,47 @@ func (p *PinnedModel) CheckRole(ctx context.Context, user, workspace, role strin
 }
 
 func (p *PinnedModel) checkRelation(ctx context.Context, user, workspace, relation string) (bool, error) {
-	body, err := json.Marshal(map[string]any{
+	return p.checkObject(ctx, user, "workspace:"+workspace, relation, "", "")
+}
+
+func (p *PinnedModel) ResourcePermission(kind, permission string) bool {
+	_, ok := p.compiled.Resources[kind].Permissions[permission]
+	return ok
+}
+
+func (p *PinnedModel) CheckResource(ctx context.Context, user, workspace, kind, id, permission string) (bool, error) {
+	mapping := p.compiled.Resources[kind]
+	relation, ok := mapping.Permissions[permission]
+	if !ok {
+		return false, contract.ErrInvalidArgument
+	}
+	digest := sha256.Sum256([]byte(workspace + ":" + id))
+	return p.checkObject(ctx, user, mapping.Type+":"+hex.EncodeToString(digest[:]), relation, workspace, workspace)
+}
+
+func (p *PinnedModel) checkObject(ctx context.Context, user, object, relation, parent, workspace string) (bool, error) {
+	input := map[string]any{
 		"authorization_model_id": p.config.ModelID,
-		"tuple_key":              map[string]string{"user": user, "object": "workspace:" + workspace, "relation": relation},
+		"tuple_key":              map[string]string{"user": user, "object": object, "relation": relation},
 		"consistency":            "HIGHER_CONSISTENCY",
-	})
+	}
+	var tuples []contract.GraphTuple
+	if parent != "" {
+		tuples = append(tuples, contract.GraphTuple{User: "workspace:" + parent, Object: object, Relation: "parent"})
+	}
+	if workspace != "" {
+		extra, err := p.membership(ctx, user, workspace)
+		if err != nil {
+			return false, err
+		}
+		if extra != nil {
+			tuples = append(tuples, *extra)
+		}
+	}
+	if len(tuples) > 0 {
+		input["contextual_tuples"] = map[string]any{"tuple_keys": tuples}
+	}
+	body, err := json.Marshal(input)
 	if err != nil {
 		return false, contract.ErrUnavailable
 	}
@@ -270,8 +339,8 @@ func (p *PinnedModel) checkRelation(ctx context.Context, user, workspace, relati
 	if err != nil {
 		return false, err
 	}
-	var reply map[string]any
-	if json.Unmarshal(raw, &reply) != nil {
+	reply, err := contract.DecodeObjectJSON(raw)
+	if err != nil {
 		return false, contract.ErrUnavailable
 	}
 	allowed, ok := reply["allowed"].(bool)

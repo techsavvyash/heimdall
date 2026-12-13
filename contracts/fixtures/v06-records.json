@@ -1,0 +1,344 @@
+[
+  {
+    "name": "stale expected revision",
+    "record": "registered client",
+    "code": "conflict",
+    "expected": {
+      "revision": 1
+    }
+  },
+  {
+    "name": "future expected revision",
+    "record": "registered client",
+    "code": "conflict",
+    "expected": {
+      "revision": 3
+    }
+  },
+  {
+    "name": "zero expected revision",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "revision": 0
+    }
+  },
+  {
+    "name": "unsafe expected revision",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "revision": 9007199254740992
+    }
+  },
+  {
+    "name": "selecting another product fails",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "scope": {
+        "productId": "support",
+        "environment": "test"
+      }
+    }
+  },
+  {
+    "name": "selecting another environment fails",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "scope": {
+        "productId": "ledger",
+        "environment": "production"
+      }
+    }
+  },
+  {
+    "name": "selecting another workspace fails",
+    "record": "workspace policy revision",
+    "code": "invalid_argument",
+    "expected": {
+      "scope": {
+        "productId": "ledger",
+        "environment": "test",
+        "workspaceId": "south"
+      }
+    }
+  },
+  {
+    "name": "selecting another ID fails",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "id": "another"
+    }
+  },
+  {
+    "name": "selecting another kind fails",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "kind": "credential"
+    }
+  },
+  {
+    "name": "family client must be in the same product",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "support",
+          "environment": "test"
+        },
+        "id": "browser"
+      }
+    }
+  },
+  {
+    "name": "family client must be in the same environment",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "client": {
+        "formatVersion": 1,
+        "kind": "client",
+        "scope": {
+          "productId": "ledger",
+          "environment": "production"
+        },
+        "id": "browser"
+      }
+    }
+  },
+  {
+    "name": "family principal must be in the same deployment",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "support",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      }
+    }
+  },
+  {
+    "name": "issuer is exact and case-sensitive",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "issuer": "https://identity.example.test/issuer"
+    }
+  },
+  {
+    "name": "principal encodings must be canonical",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:Z"
+      }
+    }
+  },
+  {
+    "name": "family deadline is exclusive and follows start",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "expiresAt": 1
+    }
+  },
+  {
+    "name": "session start cannot precede authentication",
+    "record": "human session family with safe integer endpoints",
+    "code": "invalid_argument",
+    "patch": {
+      "startedAt": 0,
+      "authenticatedAt": 1
+    }
+  },
+  {
+    "name": "credential agent is product scoped",
+    "record": "active agent credential",
+    "code": "invalid_argument",
+    "patch": {
+      "agent": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "support",
+          "environment": "test"
+        },
+        "id": "worker"
+      }
+    }
+  },
+  {
+    "name": "same grant ID in another workspace fails",
+    "record": "delegated execution",
+    "code": "invalid_argument",
+    "patch": {
+      "grant": {
+        "formatVersion": 1,
+        "kind": "grant",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test",
+          "workspaceId": "south"
+        },
+        "id": "grant_a"
+      }
+    }
+  },
+  {
+    "name": "same instruction ID in another workspace fails",
+    "record": "instructed execution",
+    "code": "invalid_argument",
+    "patch": {
+      "instruction": {
+        "formatVersion": 1,
+        "kind": "instruction",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test",
+          "workspaceId": "south"
+        },
+        "id": "instruction_a"
+      }
+    }
+  },
+  {
+    "name": "delegated authority cannot revert to executor",
+    "record": "delegated execution",
+    "code": "invalid_argument",
+    "patch": {
+      "authority": {
+        "formatVersion": 1,
+        "kind": "agent",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "worker"
+      }
+    }
+  },
+  {
+    "name": "independent authority must be executor",
+    "record": "independent execution",
+    "code": "invalid_argument",
+    "patch": {
+      "authority": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      }
+    }
+  },
+  {
+    "name": "instructed authority must be executor",
+    "record": "instructed execution",
+    "code": "invalid_argument",
+    "patch": {
+      "authority": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "ledger",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      }
+    }
+  },
+  {
+    "name": "membership target must be in the same product",
+    "record": "removed human membership generation",
+    "code": "invalid_argument",
+    "patch": {
+      "principal": {
+        "formatVersion": 1,
+        "kind": "human",
+        "scope": {
+          "productId": "support",
+          "environment": "test"
+        },
+        "id": "user:WyJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdC9Jc3N1ZXIiLCJNaXJhIFx1ZDgzZVx1ZGRlOSJd"
+      }
+    }
+  },
+  {
+    "name": "duplicate object member is rejected",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":1,\"revision\":2,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "equivalent escaped key is also a duplicate",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revisio\\u006e\":1,\"revision\":2,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "duplicate nested scope member is rejected",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"production\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":2,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "fraction rounded to boundary is rejected",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "expected": {
+      "revision": 9007199254740991
+    },
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":9007199254740991.1,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "fraction rounded to a small integer is rejected",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":2.0000000000000001,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "scientific notation rejected before conversion",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":2e0,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "negative zero rejected before conversion",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":-0,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}"
+  },
+  {
+    "name": "malformed Unicode escape rejected",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":2,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"\\ud800\",\"state\":\"active\"}"
+  },
+  {
+    "name": "second JSON value rejected",
+    "record": "registered client",
+    "code": "invalid_argument",
+    "raw": "{\"formatVersion\":1,\"kind\":\"client\",\"scope\":{\"productId\":\"ledger\",\"environment\":\"test\"},\"id\":\"browser\",\"revision\":2,\"issuer\":\"https://identity.example.test/Issuer\",\"providerClientId\":\"123@project\",\"audience\":\"app\",\"state\":\"active\"}null"
+  }
+]

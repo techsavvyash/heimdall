@@ -91,12 +91,12 @@ func checkHoldReleaseCatalog(ctx context.Context, tx *sql.Tx, allowIndex bool) (
 		return false, databaseError(ctx)
 	}
 	var actual string
-	var supported, indexed bool
-	if e := tx.QueryRowContext(ctx, retirementIndexCatalogSQL, allowIndex).Scan(&actual, &supported, &indexed); e != nil {
+	var originReplication, indexed bool
+	if e := tx.QueryRowContext(ctx, retirementIndexCatalogSQL, allowIndex).Scan(&actual, &originReplication, &indexed); e != nil {
 		return false, databaseError(ctx)
 	}
 	digest := sha256.Sum256([]byte(actual))
-	if !supported || hex.EncodeToString(digest[:]) != holdReleaseCatalogChecksum {
+	if !originReplication || hex.EncodeToString(digest[:]) != holdReleaseCatalogChecksum {
 		return false, contract.ErrAuditUnavailable
 	}
 	return indexed, nil

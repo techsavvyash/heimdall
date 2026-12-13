@@ -84,9 +84,38 @@
           "not": {
             "pattern": "[^A-Za-z0-9_-]"
           }
+        },
+        "privateHttpOrigin": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 2048,
+          "pattern": "^http://(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$",
+          "not": {
+            "pattern": "[^a-z0-9.:/\\[\\]-]"
+          }
         }
       },
-      "required": ["url", "storeId", "modelId"]
+      "required": ["url", "storeId", "modelId"],
+      "allOf": [
+        {
+          "if": {
+            "required": ["privateHttpOrigin"],
+            "properties": {
+              "privateHttpOrigin": {
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "url": {
+                "pattern": "^http://(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?/?$",
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
     },
     "manifestVersion": {
       "type": "integer",
@@ -136,13 +165,25 @@
             "type": "string"
           },
           "openfga": {
-            "properties": {
-              "url": {
-                "pattern": "^https://",
-                "type": "string"
+            "type": "object",
+            "anyOf": [
+              {
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https://"
+                  }
+                }
+              },
+              {
+                "required": ["privateHttpOrigin"],
+                "properties": {
+                  "privateHttpOrigin": {
+                    "type": "string"
+                  }
+                }
               }
-            },
-            "type": "object"
+            ]
           }
         }
       }

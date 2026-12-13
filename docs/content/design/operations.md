@@ -43,6 +43,8 @@ The agreed guarantee covers new decisions after a confirmed revocation, subject 
 
 ## Model rollout
 
+A private OpenFGA listener can use HTTP when the deployment explicitly pins one exact origin with `openfga.privateHttpOrigin`. Keep the listener private and its preshared key enabled. This exception applies to the OpenFGA connection. The issuer and callback use the existing HTTPS defaults. See the [runtime configuration contract](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.3.0/contracts/runtime-configuration.md#private-openfga-http).
+
 Each SDK deployment pins the store ID, authorization model ID and manifest version. OpenFGA models are immutable and callers using different models can read the same tuples. Heimdall's compiler assigns relation names in sorted role and permission order. A new name that sorts before an existing name can reuse an existing relation and give an old tuple a different meaning. [OpenFGA immutable models](https://openfga.dev/docs/getting-started/immutable-models)
 
 For an additive rollout on the same store, compare the compiled role and permission mappings and the policy for existing permissions before publishing. Keep every existing relation bound to the same business meaning throughout the overlap and add new roles and permissions at the end of their respective sort orders. A change that reuses a relation needs a separate migration plan with an isolated store or a coordinated cutover. The append-only procedure below covers the tested case where new roles grant new permissions and existing policy is preserved.

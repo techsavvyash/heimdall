@@ -68,8 +68,24 @@ func ValidateAuditShape(value map[string]any) error {
 		return ErrInvalidArgument
 	}
 	switch actor["kind"] {
-	case "user":
-		_, ok = auditFields(actor, []string{"kind", "issuer", "subject"}, nil)
+	case "user", "agent":
+		if assignment, present := actor["assignment"]; present {
+			_, ok = auditFields(actor, []string{"kind", "issuer", "subject", "assignment"}, nil)
+			if !assignmentAuditShape(assignment, actor["kind"]) {
+				return ErrInvalidArgument
+			}
+		} else {
+			_, ok = auditFields(actor, []string{"kind", "issuer", "subject"}, []string{"execution", "clientId"})
+			if v, present := actor["clientId"]; present {
+				c, _ := v.(string)
+				if actor["kind"] != "user" || !ValidClientID(c) {
+					return ErrInvalidArgument
+				}
+			}
+			if x, exists := actor["execution"]; (actor["kind"] == "agent" || exists) && !executionAuditShape(x) {
+				return ErrInvalidArgument
+			}
+		}
 		if !ok || !auditText(actor["issuer"], 2048, nil) || !auditText(actor["subject"], 1024, nil) {
 			return ErrInvalidArgument
 		}

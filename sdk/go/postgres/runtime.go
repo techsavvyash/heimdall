@@ -16,8 +16,16 @@ type StorageOptions struct {
 	ExportDB               *sql.DB
 	ProductID, Environment string
 	// AuditSinks fixes initial routing. An empty list stores events without delivery rows.
-	AuditSinks []string
-	Sessions   *SessionStorageOptions
+	AuditSinks    []string
+	Sessions      *SessionStorageOptions
+	BoundSessions *BoundSessionKeys
+}
+
+// BoundSessionKeys selects the backend-managed session protocol. Older session
+// readers and this profile are mutually exclusive on a database.
+type BoundSessionKeys struct {
+	ActiveKeyID string
+	Keys        map[string][]byte
 }
 
 type SessionStorageOptions struct {
@@ -29,7 +37,20 @@ type SessionStorageOptions struct {
 // NewStorage performs no I/O and never closes the caller's pool.
 func NewStorage(db *sql.DB, options StorageOptions) (heimdall.RuntimeStorage, error) {
 	empty := heimdall.RuntimeStorage{}
-	identities, err := internal.NewRetainedRuntimeIdentityRecords(db, options.ProductID, options.Environment)
+	var bound *internal.BoundSessionStore
+	newRecords := internal.NewRetainedRuntimeIdentityRecords
+	if keys := options.BoundSessions; keys != nil {
+		if options.Sessions != nil {
+			return empty, heimdall.ErrInvalidArgument
+		}
+		cipher, err := contract.NewRecordCipher(keys.ActiveKeyID, keys.Keys)
+		if err != nil {
+			return empty, err
+		}
+		bound = &internal.BoundSessionStore{DB: db, Cipher: cipher}
+		newRecords = internal.NewBoundIdentityRecords
+	}
+	identities, err := newRecords(db, options.ProductID, options.Environment)
 	if err != nil {
 		return empty, err
 	}
@@ -73,10 +94,13 @@ func NewStorage(db *sql.DB, options StorageOptions) (heimdall.RuntimeStorage, er
 		browser = &heimdall.BrowserStorage{Login: internal.NewBrowserLoginRecords(records, nil), Sessions: store}
 	}
 	return heimdall.RuntimeStorage{
-		ProductID: options.ProductID, Environment: options.Environment, Browser: browser,
+		ProductID: options.ProductID, Environment: options.Environment, Browser: browser, BoundSessions: bound,
 		Ready: func(ctx context.Context) error {
 			if ctx == nil {
 				return heimdall.ErrInvalidArgument
+			}
+			if bound != nil {
+				return bound.Ready(ctx)
 			}
 			if err := internal.CheckRetentionReadiness(ctx, db); err != nil {
 				return err
@@ -100,6 +124,7 @@ func NewStorage(db *sql.DB, options StorageOptions) (heimdall.RuntimeStorage, er
 				return gate.Invalidate(ctx, value)
 			},
 		},
+		AppendAuditBatch: audit.AppendSnapshotBatch,
 		AppendAudit: func(ctx context.Context, event map[string]any) (heimdall.AuditReceipt, error) {
 			if ctx == nil {
 				return heimdall.AuditReceipt{}, heimdall.ErrInvalidArgument
@@ -173,6 +198,10 @@ func NewManagedStorage(db *sql.DB, options StorageOptions) (heimdall.RuntimeStor
 			record, err := workspaces.Get(ctx, id)
 			if err != nil || record == nil {
 				return false, err
+			}
+			// An unsettled write cannot establish which permissions are currently in force.
+			if storage.BoundSessions != nil && record.MutationBlocked {
+				return false, heimdall.ErrUnavailable
 			}
 			result, err := contract.WorkspaceGate(&record.WorkspaceRecord, contract.WorkspaceScope{
 				ProductID: options.ProductID, Environment: options.Environment, WorkspaceID: id,

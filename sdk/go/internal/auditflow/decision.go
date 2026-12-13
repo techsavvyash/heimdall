@@ -12,9 +12,11 @@ import (
 )
 
 type Append func(context.Context, map[string]any) (contract.AuditReceipt, error)
+type AppendBatch func(context.Context, []map[string]any) ([]contract.AuditReceipt, error)
 type Decision struct {
 	product, environment string
 	append               Append
+	appendBatch          AppendBatch
 	validate             func(map[string]any) error
 	now                  func() time.Time
 }
@@ -27,7 +29,7 @@ func New(product, environment string, append Append, validate func(map[string]an
 	if now == nil {
 		now = time.Now
 	}
-	return &Decision{product, environment, append, validate, now}, nil
+	return &Decision{product: product, environment: environment, append: append, validate: validate, now: now}, nil
 }
 func snapshot(event map[string]any) (map[string]any, error) {
 	if _, e := contract.AuditDigest(event); e != nil {
@@ -98,8 +100,11 @@ func (d *Decision) commit(event map[string]any) error {
 	if e != nil {
 		return contract.ErrAuditUnavailable
 	}
-	expected := contract.AuditReceipt{ProductID: event["productId"].(string), Environment: event["environment"].(string), EventID: event["eventId"].(string), RecordedAt: int64(event["recordedAt"].(float64)), PayloadDigest: digest}
-	return contract.ValidateAuditReceipt(expected, receipt)
+	return contract.ValidateAuditReceipt(auditReceipt(event, digest), receipt)
+}
+
+func auditReceipt(event map[string]any, digest string) contract.AuditReceipt {
+	return contract.AuditReceipt{ProductID: event["productId"].(string), Environment: event["environment"].(string), EventID: event["eventId"].(string), RecordedAt: int64(event["recordedAt"].(float64)), PayloadDigest: digest}
 }
 
 // Run accepts trusted SDK metadata, never a browser-supplied actor. Evaluate must be read-only.
@@ -134,6 +139,29 @@ func (d *Decision) run(ctx context.Context, input map[string]any, evaluate func(
 	if failure == nil {
 		failure = contract.CheckCancellation(operation)
 	}
+	if e = d.finish(request, value, failure); e != nil {
+		return false, e
+	}
+	if e = contract.CheckCancellation(operation); e != nil {
+		return false, e
+	}
+	return value, nil
+}
+
+// finish records the same terminal result for an individual decision and a
+// decision belonging to a batch. Completed items survive later batch failures.
+func (d *Decision) finish(request map[string]any, value bool, failure error) error {
+	completed, outcome, err := d.terminal(request, value, failure)
+	if err != nil {
+		return err
+	}
+	if err := d.commit(completed); err != nil {
+		return err
+	}
+	return outcome
+}
+
+func (d *Decision) terminal(request map[string]any, value bool, failure error) (map[string]any, error, error) {
 	outcome := "deny"
 	if value {
 		outcome = "allow"
@@ -158,11 +186,11 @@ func (d *Decision) run(ctx context.Context, input map[string]any, evaluate func(
 	}
 	completed, e := snapshot(request)
 	if e != nil {
-		return false, contract.ErrAuditUnavailable
+		return nil, nil, contract.ErrAuditUnavailable
 	}
 	id := make([]byte, 16)
 	if _, e = rand.Read(id); e != nil {
-		return false, contract.ErrAuditUnavailable
+		return nil, nil, contract.ErrAuditUnavailable
 	}
 	completed["eventId"] = hex.EncodeToString(id)
 	completed["eventType"] = "heimdall.authorization.completed"
@@ -175,14 +203,5 @@ func (d *Decision) run(ctx context.Context, input map[string]any, evaluate func(
 		errors.As(failure, &known)
 		completed["reasonCode"] = string(known.Code)
 	}
-	if e = d.commit(completed); e != nil {
-		return false, e
-	}
-	if failure != nil {
-		return false, failure
-	}
-	if e = contract.CheckCancellation(operation); e != nil {
-		return false, e
-	}
-	return value, nil
+	return completed, failure, nil
 }

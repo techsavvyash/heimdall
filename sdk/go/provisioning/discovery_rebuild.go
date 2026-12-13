@@ -100,7 +100,7 @@ func RebuildDiscovery(ctx context.Context, db *sql.DB, configJSON, manifestJSON 
 	if profile == "" {
 		profile = "production"
 	}
-	model, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, StoreID: next.StoreID, ModelID: next.ModelID, Profile: profile},
+	model, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: next.StoreID, ModelID: next.ModelID, Profile: profile},
 		d.Manifest(), contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile},
 		artifact, func(context.Context) (string, error) { return options.OpenFGAToken, nil })
 	if err != nil {

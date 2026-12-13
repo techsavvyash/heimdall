@@ -1,6 +1,7 @@
 import { compileTenantModel } from "./tenant-model.js";
-import { validateEndpoint, validClientId } from "./endpoints.js";
+import { validateEndpoint, validateOpenFGAEndpoint, validClientId } from "./endpoints.js";
 import { HeimdallError } from "./errors.js";
+import { maxCustomPermissions } from "./rolepolicy/compile.js";
 
 type Obj = Record<string, unknown>;
 const invalid = (): never => {
@@ -69,7 +70,7 @@ type DeploymentConfig = {
   zitadelProjectId: string;
   clientKey: string;
   manifestVersion: number;
-  openfga: { url: string; storeId: string; modelId: string };
+  openfga: { url: string; storeId: string; modelId: string; privateHttpOrigin?: string };
   transportProfile?: "production" | "loopback";
 };
 export function validateDeploymentShape(value: unknown): void {
@@ -97,23 +98,34 @@ export function validateDeploymentShape(value: unknown): void {
   version(c.manifestVersion);
   const p = profile(c);
   validateEndpoint(string(c.issuer, 2048), p);
-  const f = fields(c.openfga, ["url", "storeId", "modelId"]);
-  validateEndpoint(string(f.url, 2048), p);
+  const f = fields(c.openfga, ["url", "storeId", "modelId"], ["privateHttpOrigin"]);
+  const origin = Object.hasOwn(f, "privateHttpOrigin")
+    ? string(f.privateHttpOrigin, 2048)
+    : undefined;
+  validateOpenFGAEndpoint(string(f.url, 2048), p, origin);
   string(f.storeId, 128, token);
   string(f.modelId, 128, token);
 }
 export function validateManifestShape(value: unknown): void {
-  const m = fields(value, [
-    "schemaVersion",
-    "productId",
-    "version",
-    "clients",
-    "permissions",
-    "roles",
-    "ownerRole",
-    "delegation",
-  ]);
-  if (m.schemaVersion !== 1) invalid();
+  const m = fields(
+    value,
+    [
+      "schemaVersion",
+      "productId",
+      "version",
+      "clients",
+      "permissions",
+      "roles",
+      "ownerRole",
+      "delegation",
+    ],
+    ["resources", "multipleOwners", "workspaceRoleControls", "rolePolicy"],
+  );
+  if (
+    m.schemaVersion !== 1 ||
+    (Object.hasOwn(m, "multipleOwners") && typeof m.multipleOwners !== "boolean")
+  )
+    invalid();
   string(m.productId, 64, slug);
   version(m.version);
   string(m.ownerRole, 64, role);
@@ -135,6 +147,66 @@ export function validateManifestShape(value: unknown): void {
     list(value, 0, 128, (v) => {
       string(v, 64, role);
     });
+  if (Object.hasOwn(m, "workspaceRoleControls")) {
+    const controls = fields(
+      m.workspaceRoleControls,
+      ["editPredefined"],
+      ["customRoles", "protectedPermissions"],
+    );
+    if (typeof controls.editPredefined !== "boolean") invalid();
+    if (Object.hasOwn(controls, "protectedPermissions"))
+      list(controls.protectedPermissions, 0, 256, checkPermission);
+    if (Object.hasOwn(controls, "customRoles")) {
+      const custom = fields(
+        controls.customRoles,
+        ["enabled"],
+        ["allowedPermissions", "assignmentRoles"],
+      );
+      if (typeof custom.enabled !== "boolean") invalid();
+      if (Object.hasOwn(custom, "allowedPermissions"))
+        list(custom.allowedPermissions, 0, maxCustomPermissions, checkPermission);
+      if (Object.hasOwn(custom, "assignmentRoles"))
+        list(custom.assignmentRoles, 0, 128, (r) => {
+          string(r, 64, role);
+        });
+    }
+  }
+  if (Object.hasOwn(m, "rolePolicy")) {
+    for (const [, raw] of entries(m.rolePolicy, 0, 128, role)) {
+      const policies = Object.entries(object(raw));
+      if (policies.length > 256) invalid();
+      for (const [name, raw] of policies) {
+        checkPermission(name);
+        if (raw === "required" || raw === "forbidden") continue;
+        const rule = fields(raw, ["adjustable", "default"]);
+        if (rule.adjustable !== true || typeof rule.default !== "boolean") invalid();
+      }
+    }
+  }
+  if (Object.hasOwn(m, "resources")) {
+    for (const [name, value] of entries(m.resources, 1, 16, role)) {
+      string(name, 48, role);
+      const resource = fields(value, ["relations", "permissions"]);
+      for (const [name, value] of entries(resource.relations, 0, 32, role)) {
+        string(name, 64, role);
+        const relation = fields(value, ["kind", "manage"]);
+        if (relation.kind !== "user" && relation.kind !== "workspace_members") invalid();
+        string(relation.manage, 64, role);
+      }
+      for (const [name, value] of entries(resource.permissions, 1, 32, role)) {
+        string(name, 64, role);
+        if (!Array.isArray(value) || value.length < 1 || value.length > 16) invalid();
+        for (const terms of value as unknown[]) {
+          list(terms, 1, 8, (term) => {
+            const text = string(term, 138);
+            if (text.startsWith("relation:")) string(text.slice(9), 64, role);
+            else if (text.startsWith("workspace:")) string(text.slice(10), 128, permission);
+            else invalid();
+          });
+        }
+      }
+    }
+  }
 }
 function freeze<T>(value: T): T {
   if (value && typeof value === "object") {
@@ -143,26 +215,31 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
-// No file reads or network access: installed SDKs do not depend on checkout paths.
+// Installed SDKs do not depend on checkout paths.
+function parseJSON(value: string): unknown {
+  if (typeof value !== "string" || !value.isWellFormed() || Buffer.byteLength(value) > 1048576)
+    return invalid();
+  try {
+    return JSON.parse(value);
+  } catch {
+    return invalid();
+  }
+}
+
+export function parseManifest(manifestJSON: string) {
+  const manifest = parseJSON(manifestJSON);
+  validateManifestShape(manifest);
+  return manifest as Parameters<typeof compileTenantModel>[0];
+}
+
 export function parseDeployment(configJSON: string, manifestJSON: string) {
   try {
-    if (
-      typeof configJSON !== "string" ||
-      typeof manifestJSON !== "string" ||
-      !configJSON.isWellFormed() ||
-      !manifestJSON.isWellFormed() ||
-      Buffer.byteLength(configJSON) > 1048576 ||
-      Buffer.byteLength(manifestJSON) > 1048576
-    )
-      invalid();
-    const config: unknown = JSON.parse(configJSON);
-    const manifest: unknown = JSON.parse(manifestJSON);
+    const config = parseJSON(configJSON);
     validateDeploymentShape(config);
-    validateManifestShape(manifest);
     const c = config as DeploymentConfig;
-    const m = manifest as Parameters<typeof compileTenantModel>[0];
-    const artifact = compileTenantModel(m, c);
-    return freeze({ config: c, manifest: m, artifact });
+    const manifest = parseManifest(manifestJSON);
+    const artifact = compileTenantModel(manifest, c);
+    return freeze({ config: c, manifest, artifact });
   } catch {
     throw new HeimdallError("invalid_argument");
   }

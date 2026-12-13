@@ -30,6 +30,29 @@ type Intent struct {
 	Roles           []string `json:"roles"`
 	ManifestVersion int      `json:"manifestVersion"`
 }
+
+func IsOwnerChange(kind string) bool {
+	switch kind {
+	case "grant_owner", "revoke_owner", "remove_owner", "import_owner":
+		return true
+	}
+	return false
+}
+
+func IsOwnershipOperation(kind string) bool {
+	return kind == "transfer_owner" || IsOwnerChange(kind)
+}
+
+func OperationFamily(kind string) string {
+	if kind == "retire_workspace" {
+		return "workspace.retirement"
+	}
+	if IsOwnershipOperation(kind) {
+		return "ownership"
+	}
+	return "membership"
+}
+
 type IntentDigest struct{ Fingerprint, KeyDigest string }
 
 func stringArray(items []string) string {
@@ -54,7 +77,7 @@ func ValidateIntent(i Intent) error {
 		return ErrInvalidArgument
 	}
 	switch i.Kind {
-	case "create_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner":
+	case "create_workspace", "retire_workspace", "add_member", "remove_member", "assign_roles", "transfer_owner", "grant_owner", "revoke_owner", "remove_owner", "import_owner":
 	default:
 		return ErrInvalidArgument
 	}
@@ -80,7 +103,7 @@ func ValidateIntent(i Intent) error {
 		if i.WorkspaceID != "" || strings.TrimFunc(i.Name, func(r rune) bool { return unicode.IsSpace(r) || r == 0xfeff }) == "" || len(i.Roles) != 0 || actor != target {
 			return ErrInvalidArgument
 		}
-	} else if i.WorkspaceID == "" || i.Name != "" || ((i.Kind == "remove_member" || i.Kind == "transfer_owner") && len(i.Roles) != 0) {
+	} else if i.WorkspaceID == "" || i.Name != "" || ((i.Kind == "remove_member" || i.Kind == "retire_workspace" || IsOwnershipOperation(i.Kind)) && len(i.Roles) != 0) || (i.Kind == "retire_workspace" && actor != target) {
 		return ErrInvalidArgument
 	}
 
@@ -147,6 +170,17 @@ func ParseIntent(raw []byte) (Intent, error) {
 
 // IntentDigests always validates before hashing and never authorizes the intent.
 func IntentDigests(i Intent, idempotencyKey string) (IntentDigest, error) {
+	return intentDigests(i, idempotencyKey, "heimdall.idempotency.v1")
+}
+
+func MembershipImportDigests(i Intent, key string) (IntentDigest, error) {
+	if i.Kind != "add_member" {
+		return IntentDigest{}, ErrInvalidArgument
+	}
+	return intentDigests(i, key, "heimdall.membership-import.idempotency.v1")
+}
+
+func intentDigests(i Intent, idempotencyKey, domain string) (IntentDigest, error) {
 	if err := ValidateIntent(i); err != nil {
 		return IntentDigest{}, err
 	}
@@ -161,7 +195,7 @@ func IntentDigests(i Intent, idempotencyKey string) (IntentDigest, error) {
 	fields := []string{"heimdall.intent.v1", i.ProductID, i.Environment, i.Kind, actor, target, i.WorkspaceID, i.Name}
 	prefix := stringArray(fields)
 	canonical := prefix[:len(prefix)-1] + "," + stringArray(roles) + "," + strconv.Itoa(i.ManifestVersion) + "]"
-	keyScope := stringArray([]string{"heimdall.idempotency.v1", i.ProductID, i.Environment, i.Kind, actor, idempotencyKey})
+	keyScope := stringArray([]string{domain, i.ProductID, i.Environment, i.Kind, actor, idempotencyKey})
 	return IntentDigest{sha(canonical), sha(keyScope)}, nil
 }
 

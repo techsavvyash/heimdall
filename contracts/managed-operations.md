@@ -109,7 +109,12 @@ cancellation and uncertainty. Changed payload conflicts. Concurrent duplicate
 losers roll back before reading the winner; different-key losers conflict. No
 retry clears a block, rewrites intent, creates an extra audit event or dispatches a
 remote mutation. Ownership uses heimdall.ownership.intent; other kinds use
-heimdall.membership.intent. The action is the operation kind.
+heimdall.membership.intent. The action is the operation kind for ordinary mutations.
+Operator import reserves an add_member intent using the
+`heimdall.membership-import.idempotency.v1` key domain and `membership.import`
+intent audit action. It shares the same immutable payload, dispatch, and recovery
+format. The runtime separately records the import authorization decision on each
+call, including idempotent replays.
 
 Required audit failure rolls back both the reservation and intent. An uncertain
 COMMIT acknowledgement returns outcome_unknown with the allocated operation ID;
@@ -199,3 +204,20 @@ These factories do not authenticate actors, validate remote confirmations or
 implement a scheduler. Standalone workspace/candidate readers now have matching retained factories
 (documented in managed-candidates.md). Public managed orchestration remains open. No public
 managed endpoint or automatic quarantine recovery is introduced.
+
+## Ownership and workspace retirement
+
+Managed protocol 2 adds `grant_owner`, `revoke_owner`, `remove_owner`, and
+`import_owner`. The runtime uses the `heimdall.ownership` intent, attempt, and
+completion events. These intents carry no ordinary roles. `remove_owner`
+removes the target from the discovery projection. Grant, revoke, and import
+preserve membership and update the candidate observation.
+
+Managed protocol 3 adds `retire_workspace`. The intent target is the verified
+initiating principal and the roles array is empty. The workspace may be active
+or suspended at reservation. The `heimdall.workspace.retirement` audit family
+has intent, attempt, and completion events with the bound workspace, operation,
+model, and manifest. The final audited completion transaction deletes every
+discovery candidate for the workspace and commits its permanent tombstone. The
+journal and idempotency key persist. All dispatched retirement attempts use
+the same generation fencing and writer-quiescence requirements as membership.

@@ -1,0 +1,238 @@
+{
+  "scope": {
+    "productId": "ledger",
+    "environment": "test",
+    "workspaceId": "west"
+  },
+  "action": "report.send",
+  "operationKey": "queued_report_7",
+  "operationId": "789c8f0c000ec1527f1ac9d368c01acb2173b30857791ea652a0380846efe87e",
+  "effectDigest": "736a86a1642fcace0dd6e0ef151bb2379a11f9ca5cc0ba5462ff4c8ff199a2ab",
+  "decisionDigest": "f82539a6580702c0f5cb8e714d7adcbd8bda90c2404573b06716212cca7642f7",
+  "nowMillis": 1797033601000,
+  "identity": {
+    "actor": {
+      "kind": "human",
+      "issuer": "https://id.example",
+      "subject": "mira"
+    },
+    "authority": {
+      "kind": "human",
+      "issuer": "https://id.example",
+      "subject": "mira"
+    },
+    "mode": "independent"
+  },
+  "effect": {
+    "connectionId": "connection_1",
+    "connectionGeneration": 7,
+    "accountId": "account_north",
+    "destinationId": "channel_private",
+    "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "resource": {
+      "type": "report",
+      "id": "report_7",
+      "incarnation": "report_inc_8"
+    },
+    "factsDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "delivery": {
+    "revision": 7,
+    "path": ["north", "private"],
+    "labels": {
+      "resource.visible": true
+    }
+  },
+  "runs": [
+    {
+      "name": "guarded-connector-success",
+      "allow": true,
+      "reads": 2,
+      "calls": 1
+    },
+    {
+      "name": "changed-connector-account",
+      "change": "account",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-connection",
+      "change": "connection",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-connection-generation",
+      "change": "generation",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-channel",
+      "change": "destination",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-report-revision",
+      "change": "content",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-incarnation",
+      "change": "incarnation",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-delivery",
+      "change": "delivery",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-facts",
+      "change": "facts",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "changed-check-facts",
+      "change": "checked",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "read-cannot-imply-export",
+      "denyCheck": "export",
+      "error": "forbidden",
+      "reads": 1
+    },
+    {
+      "name": "required-action-denied",
+      "denyAction": true,
+      "error": "forbidden",
+      "reads": 0
+    },
+    {
+      "name": "unverified-caller",
+      "unverified": true,
+      "error": "unauthenticated",
+      "reads": 0
+    },
+    {
+      "name": "require-fresh-auth",
+      "authAge": 1001,
+      "error": "unauthenticated",
+      "reads": 0
+    },
+    {
+      "name": "missing-auth-evidence",
+      "noAuthTime": true,
+      "error": "unauthenticated",
+      "reads": 0
+    },
+    {
+      "name": "missing-checks",
+      "emptyChecks": true,
+      "error": "invalid_argument",
+      "reads": 1
+    },
+    {
+      "name": "missing-effect-bid",
+      "noEvaluation": true,
+      "error": "forbidden",
+      "reads": 0
+    },
+    {
+      "name": "unauditable-request",
+      "audit": "requested",
+      "error": "audit_unavailable",
+      "reads": 0
+    },
+    {
+      "name": "unauditable-approval",
+      "audit": "completed",
+      "error": "audit_unavailable",
+      "reads": 2
+    },
+    {
+      "name": "reject-raw-url",
+      "rawUrl": true,
+      "error": "invalid_argument",
+      "reads": 1
+    },
+    {
+      "name": "unapproved-effect",
+      "approval": "denied",
+      "error": "forbidden",
+      "reads": 1
+    },
+    {
+      "name": "approval-withdrawn",
+      "approval": "withdrawn",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "task-exact-effect",
+      "task": "allowed",
+      "allow": true,
+      "reads": 2,
+      "calls": 1
+    },
+    {
+      "name": "task-without-exact-evidence",
+      "task": "unregistered",
+      "error": "forbidden",
+      "reads": 0
+    },
+    {
+      "name": "task-destination-disallowed",
+      "task": "denied",
+      "error": "forbidden",
+      "reads": 1
+    },
+    {
+      "name": "task-revoked-before-dispatch",
+      "task": "revoked",
+      "error": "forbidden",
+      "reads": 2
+    },
+    {
+      "name": "cancellation-before-resolution",
+      "cancel": "before",
+      "error": "cancelled",
+      "reads": 0
+    },
+    {
+      "name": "cancellation-after-audit",
+      "cancel": "audited",
+      "error": "cancelled",
+      "reads": 2
+    },
+    {
+      "name": "provider-timeout",
+      "provider": "timeout",
+      "error": "outcome_unknown",
+      "reads": 2,
+      "calls": 1
+    },
+    {
+      "name": "provider-refused",
+      "provider": "refused",
+      "error": "provider_refused",
+      "reads": 2,
+      "calls": 1
+    },
+    {
+      "name": "immutable-delivery-after-audit",
+      "mutateAfterAudit": true,
+      "allow": true,
+      "reads": 2,
+      "calls": 1
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "@techsavvyash/heimdall-sdk",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "description": "Heimdall TypeScript SDK for product authentication and authorization",
   "bin": {
     "heimdall-setup": "./dist/cli.js"
@@ -14,6 +14,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./effect": {
+      "types": "./dist/effect.d.ts",
+      "import": "./dist/effect.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     },
     "./sessionstoretest": {
       "types": "./dist/sessionstoretest.d.ts",
@@ -36,8 +44,10 @@
   },
   "dependencies": {
     "@types/pg": "8.23.1",
+    "effect": "4.1.4",
     "jose": "6.2.12",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "ajv": "8.20.0",

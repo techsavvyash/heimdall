@@ -2,39 +2,61 @@ package contract
 
 import (
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
 var AuditTypes = map[string][]string{
-	"heimdall.authorization.requested":  {"requested"},
-	"heimdall.authorization.completed":  {"allow", "deny", "invalid", "unavailable", "cancelled", "outcome_unknown"},
-	"heimdall.membership.intent":        {"requested"},
-	"heimdall.membership.attempt":       {"attempted"},
-	"heimdall.membership.completed":     {"succeeded", "failed", "outcome_unknown"},
-	"heimdall.ownership.intent":         {"requested"},
-	"heimdall.ownership.attempt":        {"attempted"},
-	"heimdall.ownership.completed":      {"succeeded", "failed", "outcome_unknown"},
-	"heimdall.authentication.completed": {"succeeded", "deny", "invalid", "unavailable", "cancelled"},
-	"heimdall.recovery.completed":       {"succeeded", "failed", "outcome_unknown"},
-	"heimdall.policy.completed":         {"succeeded", "failed"},
-	"heimdall.export.completed":         {"succeeded", "failed"},
-	"heimdall.identity.observed":        {"succeeded", "failed"},
+	"heimdall.authorization.requested":        {"requested"},
+	"heimdall.authorization.completed":        {"allow", "deny", "invalid", "unavailable", "cancelled", "outcome_unknown"},
+	"heimdall.membership.intent":              {"requested"},
+	"heimdall.membership.attempt":             {"attempted"},
+	"heimdall.membership.completed":           {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.workspace.retirement.intent":    {"requested"},
+	"heimdall.workspace.retirement.attempt":   {"attempted"},
+	"heimdall.workspace.retirement.completed": {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.ownership.intent":               {"requested"},
+	"heimdall.ownership.attempt":              {"attempted"},
+	"heimdall.ownership.completed":            {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.agent_login.completed":          {"succeeded"},
+	"heimdall.authentication.completed":       {"succeeded", "deny", "invalid", "unavailable", "cancelled"},
+	"heimdall.recovery.completed":             {"succeeded", "failed", "outcome_unknown"},
+	"heimdall.policy.completed":               {"succeeded", "failed"},
+	"heimdall.export.completed":               {"succeeded", "failed"},
+	"heimdall.identity.observed":              {"succeeded", "failed"},
 }
 
 type AuditEvent struct {
-	ProductID                                                   string `json:"productId"`
-	EventType                                                   string
-	EventVersion                                                int
-	OccurredAt, RecordedAt                                      int64
-	Actor                                                       struct{ Kind string }
-	TenantID                                                    *string
-	Source, Outcome, Action                                     string
-	Target                                                      struct{ Type, ID string }
-	Attributes                                                  map[string]any
-	DecisionID, OperationID, Permission, ModelID, PolicyVersion string
-	ManifestVersion                                             int
+	ProductID              string `json:"productId"`
+	EventType              string
+	EventVersion           int
+	OccurredAt, RecordedAt int64
+	Actor                  struct {
+		Kind, Issuer, Subject, ClientID string
+		Assignment                      map[string]any
+		Execution                       map[string]any
+	}
+	TenantID                                                                                 *string
+	Source, Outcome, Action                                                                  string
+	Target                                                                                   struct{ Type, ID string }
+	Attributes                                                                               map[string]any
+	DecisionID, ParentDecisionID, OperationID, RequestID, Permission, ModelID, PolicyVersion string
+	ManifestVersion                                                                          int
+}
+
+// Only workspace-bound children of a snapshot can report its initial revision on both events.
+func snapshotRevision(e AuditEvent) bool {
+	raw, ok := e.Attributes["workspaceRevision"].(string)
+	if !ok || len(e.Attributes) != 1 || len(raw) > 19 || (e.EventType != "heimdall.authorization.completed" && e.EventType != "heimdall.authorization.requested") || e.Source != "sdk" ||
+		e.ParentDecisionID == "" || e.TenantID == nil || *e.TenantID == "" || e.Target.Type != "workspace" || e.Target.ID != *e.TenantID ||
+		e.Permission == "" || e.Action != e.Permission {
+		return false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == raw
 }
 
 var forbiddenAttributes = map[string]bool{
@@ -105,7 +127,7 @@ func attributeWeight(value any, depth int) (int, error) {
 // ValidateAuditEvent follows structural validation. Origin is trusted call context.
 func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, map[string]any) bool) error {
 	weight, err := attributeWeight(e.Attributes, 0)
-	if err != nil || weight > 32768 || e.OccurredAt > e.RecordedAt {
+	if err != nil || weight > 32768 || e.OccurredAt > e.RecordedAt || !validExecutionActor(e, origin) {
 		return ErrInvalidArgument
 	}
 	if origin == "product" {
@@ -132,7 +154,7 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 		return nil
 	}
 	outcomes, ok := AuditTypes[e.EventType]
-	if !ok || e.EventVersion != 1 || e.Source == "product" || len(e.Attributes) != 0 {
+	if !ok || e.EventVersion != 1 || e.Source == "product" || (len(e.Attributes) != 0 && !snapshotRevision(e)) {
 		return ErrInvalidArgument
 	}
 	found := false
@@ -144,7 +166,7 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 	if !found {
 		return ErrInvalidArgument
 	}
-	if (e.Outcome == "allow" || (e.EventType == "heimdall.authentication.completed" && e.Outcome == "succeeded")) && e.Actor.Kind != "user" {
+	if (e.Outcome == "allow" || (e.EventType == "heimdall.authentication.completed" && e.Outcome == "succeeded")) && e.Actor.Kind != "user" && e.Actor.Kind != "agent" {
 		return ErrInvalidArgument
 	}
 	hasTenant := e.TenantID != nil && *e.TenantID != ""
@@ -163,11 +185,29 @@ func ValidateAuditEvent(e AuditEvent, origin string, custom func(string, int, ma
 			return ErrInvalidArgument
 		}
 	}
-	if (strings.HasPrefix(e.EventType, "heimdall.membership.") || strings.HasPrefix(e.EventType, "heimdall.ownership.")) &&
+	if (strings.HasPrefix(e.EventType, "heimdall.membership.") || strings.HasPrefix(e.EventType, "heimdall.ownership.") || strings.HasPrefix(e.EventType, "heimdall.workspace.retirement.")) &&
 		(e.OperationID == "" || !hasTenant || e.ModelID == "" || e.ManifestVersion == 0 || e.Actor.Kind == "unknown") {
 		return ErrInvalidArgument
 	}
-	if e.EventType == "heimdall.policy.completed" && e.PolicyVersion == "" {
+	if strings.HasPrefix(e.EventType, "heimdall.workspace.retirement.") &&
+		(!hasTenant || e.Source != "sdk" || e.Target.Type != "workspace" || e.Target.ID != *e.TenantID || e.PolicyVersion == "") {
+		return ErrInvalidArgument
+	}
+	if e.EventType == "heimdall.agent_login.completed" &&
+		(e.Source != "sdk" || hasTenant || e.Actor.Kind != "unknown" ||
+			(e.Action != "agents.begin" && e.Action != "agents.issue") ||
+			e.Target.Type != "agent_login" || !agentAuditDigest.MatchString(e.Target.ID) ||
+			e.RequestID != e.Target.ID || e.DecisionID != "" || e.OperationID != "" || e.Permission != "" ||
+			e.PolicyVersion == "") {
+		return ErrInvalidArgument
+	}
+	if e.EventType == "heimdall.policy.completed" &&
+		(e.PolicyVersion == "" || (agentAdministration(e.Action) &&
+			(e.Source != "sdk" || hasTenant || e.Actor.Kind != "user" ||
+				e.Actor.Execution != nil || e.Actor.ClientID == "" || e.OperationID == "" || e.DecisionID == "" ||
+				e.ModelID == "" || e.ManifestVersion == 0 || e.Permission != e.Action ||
+				e.Target.Type != "agent_operation" || !agentAuditDigest.MatchString(e.Target.ID) ||
+				!agentAuditDigest.MatchString(e.RequestID)))) {
 		return ErrInvalidArgument
 	}
 	return nil
@@ -190,9 +230,26 @@ func maintenanceAuditScope(e AuditEvent) bool {
 		e.Permission == e.Action && e.Action != "managed.export.operations"
 }
 
+var agentAuditDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func agentAdministration(action string) bool {
+	switch action {
+	case "agents.register", "agents.add_credential", "agents.rotate_credential", "agents.revoke_credential",
+		"agents.disable", "agents.status", "agents.retry_cleanup":
+		return true
+	default:
+		return false
+	}
+}
+
 func productAuthorizationScope(e AuditEvent) bool {
+	if agentAdministration(e.Action) {
+		return e.TenantID == nil && e.Source == "sdk" && e.Actor.Kind == "user" && e.Actor.Execution == nil &&
+			e.Actor.ClientID != "" && e.Permission == e.Action &&
+			e.Target.Type == "agent_operation" && agentAuditDigest.MatchString(e.Target.ID)
+	}
 	switch e.Action {
-	case "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume":
+	case "workspaces.list", "workspace.create", "workspace.operation.read", "workspace.operation.resume", "sessions.list", "sessions.revoke", "sessions.revoke_all", "sessions.revoke_by_client", "sessions.retry_provider_cleanup", "enrollment.public":
 	default:
 		return false
 	}

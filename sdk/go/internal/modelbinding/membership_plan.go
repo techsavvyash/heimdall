@@ -11,15 +11,23 @@ import (
 // PlanMembership reads current direct grants and checks manifest delegation.
 // The caller must serialize the snapshot and commit dispatch before invoking the plan.
 func (p *PinnedModel) PlanMembership(ctx context.Context, ownerRole string, i contract.Intent, expected []string) (func(context.Context, string) error, error) {
-	return p.planMembership(ctx, ownerRole, i, false, expected)
+	return p.planMembership(ctx, ownerRole, i, true, expected)
 }
 
 // PlanMembershipRecovery reconciles an already authorized intent after a verified recovery claim.
 func (p *PinnedModel) PlanMembershipRecovery(ctx context.Context, ownerRole string, i contract.Intent) (func(context.Context, string) error, error) {
-	return p.planMembership(ctx, ownerRole, i, true, nil)
+	return p.planMembership(ctx, ownerRole, i, false, nil)
 }
 
-func (p *PinnedModel) planMembership(ctx context.Context, ownerRole string, i contract.Intent, recovering bool, expected []string) (func(context.Context, string) error, error) {
+// PlanMembershipImport sets exact direct roles after the operator policy has allowed the import.
+func (p *PinnedModel) PlanMembershipImport(ctx context.Context, ownerRole string, i contract.Intent) (func(context.Context, string) error, error) {
+	if i.Kind != "add_member" {
+		return nil, contract.ErrInvalidArgument
+	}
+	return p.planMembership(ctx, ownerRole, i, false, nil)
+}
+
+func (p *PinnedModel) planMembership(ctx context.Context, ownerRole string, i contract.Intent, requireDelegation bool, expected []string) (func(context.Context, string) error, error) {
 	switch i.Kind {
 	case "add_member", "assign_roles", "remove_member":
 	default:
@@ -58,7 +66,7 @@ func (p *PinnedModel) planMembership(ctx context.Context, ownerRole string, i co
 		delegatedRoles[role] = allowed
 		return allowed, err
 	}
-	if !recovering {
+	if requireDelegation {
 		administrator, err := p.CheckRole(ctx, admin, i.WorkspaceID, ownerRole)
 		if err != nil {
 			return nil, err
@@ -100,7 +108,7 @@ func (p *PinnedModel) planMembership(ctx context.Context, ownerRole string, i co
 	if i.Kind == "assign_roles" && !current["member"] {
 		return nil, contract.ErrNotFound
 	}
-	if !recovering && i.Kind == "add_member" && current["member"] {
+	if requireDelegation && i.Kind == "add_member" && current["member"] {
 		return nil, contract.ErrConflict
 	}
 	next := map[string]bool{}
@@ -112,7 +120,7 @@ func (p *PinnedModel) planMembership(ctx context.Context, ownerRole string, i co
 		if desired[name] {
 			next[relation] = true
 		}
-		if recovering || (current[relation] == desired[name] && !(i.Kind == "add_member" && desired[name])) {
+		if !requireDelegation || (current[relation] == desired[name] && !(i.Kind == "add_member" && desired[name])) {
 			continue
 		}
 		allowed, err := canDelegate(name)

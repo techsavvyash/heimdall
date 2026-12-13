@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   candidate:
@@ -37,23 +38,52 @@ jobs:
           grep -Fx "const SDKVersion = \"$version\"" sdk/go/internal/contract/version.go
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
+      - name: Install Chromium and host tools for disposable checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client openssl
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Prove issuer behavior on two clean databases
+        run: pnpm run test:issuer
+      - name: Check session cutoffs between independent TypeScript and Go processes
+        run: pnpm run test:bindings
+      - name: Exercise the Ledger and Support products in a browser
+        run: pnpm run test:functional
       - name: Verify pinned-service fault scenarios
         env:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"
           HEIMDALL_PROBE_SDK_RECOVERY: "1"
         run: python3 tests/integration/postgres-records.py
+      - name: Test migration against the pinned v0.5 baseline
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/sdk/go/v0.5.0:refs/tags/sdk/go/v0.5.0
+          python3 tests/integration/v06-contract-migration.py
+      - name: Verify product resource authorization against pinned OpenFGA
+        run: sh tests/integration/resource-model-local.sh
       - name: Verify Go module tag in a clean consumer
         run: sh scripts/check-go-consumer.sh "${GITHUB_REF_NAME#sdk/go/}"
-      - name: Pack and hash the TypeScript candidate
+      - name: Recover the qualified files for this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          mkdir release-candidate
-          pnpm --filter @techsavvyash/heimdall-sdk pack --pack-destination "$PWD/release-candidate"
-          cd release-candidate
-          sha256sum -- *.tgz > SHA256SUMS
-      - name: Verify the exact TypeScript archive
-        run: pnpm run check:package "$PWD/release-candidate/techsavvyash-heimdall-sdk-${GITHUB_REF_NAME#sdk/go/v}.tgz"
+          set -euo pipefail
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&status=success&per_page=100")
+          read -r run attempt < <(jq -er --arg repo "$GITHUB_REPOSITORY" '
+            [.workflow_runs[] | select(.path == ".github/workflows/qualification.yml"
+              and .head_repository.full_name == $repo
+              and (.event == "push" or .event == "workflow_dispatch"))][0]
+            | select(. != null) | [.id,.run_attempt] | @tsv' <<< "$runs")
+          input="$RUNNER_TEMP/qualified"
+          gh run download "$run" --name "qualified-$GITHUB_SHA-$attempt" --dir "$input"
+          test "gha-$run-$attempt" = "$(jq -r '.runId' "$input/candidate.json")"
+          node tests/release/candidate.mjs verify "$input"
+          node tests/acceptance/check.mjs qualify "$input/candidate.json" "$input/results.json"
+          python3 tests/release/archive.py --compare "$input"/*.tgz "$input"/*.zip "$input"/*.tar.gz
+          pnpm run check:package "$input/techsavvyash-heimdall-sdk-${GITHUB_REF_NAME#sdk/go/v}.tgz"
+          (cd "$input" && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: heimdall-paired-sdk-candidate
-          path: release-candidate/
+          path: ${{ runner.temp }}/qualified/
           if-no-files-found: error

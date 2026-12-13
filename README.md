@@ -1,10 +1,20 @@
 # Heimdall
 
-A shared authentication and authorization design built around ZITADEL, OpenFGA, and TypeScript and Go SDKs. The repository contains the agreed design and SDK implementation in progress.
+Heimdall embeds authentication and authorization in TypeScript and Go product backends. ZITADEL verifies identities. OpenFGA holds authoritative workspace membership and relationships. PostgreSQL stores bound sessions, revocations, the managed write journal and durable audit records. Products own their screens, business data and integration endpoints.
+
+## v0.6.0 candidate
+
+Start with [local deployment using Compose or Helm](docs/content/guides/v06-deployment.md), then [configure sign-in](docs/content/guides/v06-identity.md) and [enforce permissions](docs/content/guides/v06-decisions.md). TypeScript offers Promise and Effect entry points. The [in-memory test helpers](docs/content/guides/v06-testing.md) support product tests in both languages.
+
+- [Workspaces and roles](docs/content/guides/v06-roles.md) and [resource grants](docs/content/guides/v06-resources.md)
+- [Agent credentials](docs/content/guides/v06-agents.md), [delegation and instructions](docs/content/guides/v06-delegation.md) and [outbound calls](docs/content/guides/v06-outbound.md)
+- [Migrate from v0.5.0](docs/content/guides/v06-migration.md), [paired changelog](docs/content/guides/v06-changelog.md) and [release rehearsal](tests/release/README.md)
+
+The candidate requires immediate revocation for every enabled profile. Review the migration guide before upgrading clients that previously supplied a bearer token directly. Track qualification and approval in [issue 91](https://github.com/techsavvyash/heimdall/issues/91).
 
 ## Start working
 
-Install Node 24, pnpm 12.10.1 and Go 1.24 or newer, then run:
+Development requires Node 24, pnpm 12.10.1 and Go 1.24 or newer.
 
 ```sh
 nvm use
@@ -27,8 +37,6 @@ pnpm run check
 | `pnpm run format`     | Format owned workspace files with Oxfmt                     |
 | `pnpm run docs:dev`   | Preview Quartz at localhost:8080                            |
 
-Both SDKs expose audited bearer-token authentication and tenant authorization, PostgreSQL browser sessions, workspace discovery and managed onboarding. Ledger and Support demonstrate those integrations in TypeScript and Go. Follow the [reference product setup](docs/content/evidence/phase-4-reference-backends.md) and [implementation phases](docs/content/implementation-phases.md) for the verified scope and release progress. The ESM-only TypeScript package is distributed as a verified tarball on GitHub Releases.
-
 ## Layout
 
 ```text
@@ -39,7 +47,9 @@ sdk/go/                  Go module, gofmt, go vet and race-enabled tests
 examples/ledger/          TypeScript Ledger product integration
 examples/support/         Go Support product integration
 tests/integration/       Cross-service scenarios
-deploy/local/            Future local auth deployment
+tests/release/           Installed consumers, recovery rehearsal and proof collection
+deploy/local/            Local Compose and Kind deployment
+deploy/helm/             Helm chart for the backing services
 scripts/                 Workspace checks and hook installation
 .githooks/               Fast pre-commit and full pre-push checks
 docs/                    Quartz site in the pnpm workspace
@@ -51,4 +61,4 @@ See [the documentation index](docs/content/index.md), [shared SDK contract](docs
 
 `pnpm-workspace.yaml` includes the TypeScript SDK and Quartz. `minimumReleaseAge: 43200` requires releases to be at least 30 days old, including transitive dependencies. Strict mode rejects versions that cannot satisfy the age limit. Both projects share one frozen lockfile.
 
-Documentation: https://docs-production-7570859e.up.railway.app/. First-release scope includes both SDKs, PostgreSQL adapters, tenant SSO, SCIM user lifecycle and durable SIEM integration.
+[Read the deployed documentation](https://docs-production-7570859e.up.railway.app/) for design decisions, integration guides and deployment evidence.

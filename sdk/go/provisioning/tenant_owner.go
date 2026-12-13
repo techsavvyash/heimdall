@@ -3,7 +3,6 @@ package provisioning
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
 	"time"
 
@@ -57,7 +56,7 @@ func EnsureTenantOwner(ctx context.Context, configJSON, manifestJSON []byte, tok
 	}
 	store, model := cfg.OpenFGA.StoreID, cfg.OpenFGA.ModelID
 	manifest := d.Manifest()
-	pinned, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, StoreID: store, ModelID: model, Profile: profile},
+	pinned, err := modelbinding.New(modelbinding.Config{URL: cfg.OpenFGA.URL, PrivateHTTPOrigin: cfg.OpenFGA.PrivateHTTPOrigin, StoreID: store, ModelID: model, Profile: profile},
 		manifest, contract.Binding{ProductID: cfg.ProductID, ManifestVersion: cfg.ManifestVersion, ClientKey: cfg.ClientKey, TransportProfile: profile}, d.Artifact(),
 		func(context.Context) (string, error) { return token, nil })
 	if err != nil {
@@ -73,7 +72,7 @@ func EnsureTenantOwner(ctx context.Context, configJSON, manifestJSON []byte, tok
 	}
 	object := "workspace:" + input.TenantID
 	owner, member := ownerTuple{user, object, role.Assignment}, ownerTuple{user, object, "member"}
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := modelbinding.HTTPClient(cfg.OpenFGA.PrivateHTTPOrigin != "")
 	path := "/stores/" + store
 	unavailable := contract.NewError(contract.Unavailable, input.OperationID)
 	read := func(tuple ownerTuple, allUsers bool) (bool, error) {

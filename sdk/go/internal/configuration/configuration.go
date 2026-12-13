@@ -5,6 +5,7 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/internal/contract"
 	"math"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -103,16 +104,32 @@ func ValidateDeploymentShape(value any) error {
 	if !ok || !text(c["audience"], 2048, nil) || !version(c["manifestVersion"]) || !endpoint(c["issuer"], p) {
 		return contract.ErrInvalidArgument
 	}
-	f, ok := fields(c["openfga"], []string{"url", "storeId", "modelId"}, nil)
-	if !ok || !endpoint(f["url"], p) || !text(f["storeId"], 128, token) || !text(f["modelId"], 128, token) {
+	f, ok := fields(c["openfga"], []string{"url", "storeId", "modelId"}, []string{"privateHttpOrigin"})
+	if !ok || !text(f["url"], 2048, nil) || !text(f["storeId"], 128, token) || !text(f["modelId"], 128, token) {
 		return contract.ErrInvalidArgument
 	}
+	origin := ""
+	if raw, exists := f["privateHttpOrigin"]; exists {
+		if !text(raw, 2048, nil) {
+			return contract.ErrInvalidArgument
+		}
+		origin = raw.(string)
+	}
+	if contract.ValidateOpenFGAEndpoint(f["url"].(string), p, origin) != nil {
+		return contract.ErrInvalidArgument
+	}
+
 	return nil
 }
 func ValidateManifestShape(value any) error {
-	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, nil)
+	m, ok := fields(value, []string{"schemaVersion", "productId", "version", "clients", "permissions", "roles", "ownerRole", "delegation"}, []string{"resources", "multipleOwners", "workspaceRoleControls", "rolePolicy"})
 	if !ok || m["schemaVersion"] != float64(1) || !text(m["productId"], 64, slug) || !version(m["version"]) || !text(m["ownerRole"], 64, role) {
 		return contract.ErrInvalidArgument
+	}
+	if value, present := m["multipleOwners"]; present {
+		if _, valid := value.(bool); !valid {
+			return contract.ErrInvalidArgument
+		}
 	}
 	clients, ok := entries(m["clients"], 1, 32, slug)
 	if !ok {
@@ -150,7 +167,121 @@ func ValidateManifestShape(value any) error {
 			return contract.ErrInvalidArgument
 		}
 	}
+	if !validRolePolicy(m, checkPermission) {
+		return contract.ErrInvalidArgument
+	}
+	if resources, exists := m["resources"]; exists && !validResourceDefinitions(resources) {
+		return contract.ErrInvalidArgument
+	}
+
 	return nil
+}
+
+func validRolePolicy(m map[string]any, checkPermission func(any) bool) bool {
+	if raw, exists := m["workspaceRoleControls"]; exists {
+		controls, ok := fields(raw, []string{"editPredefined"}, []string{"customRoles", "protectedPermissions"})
+		if !ok {
+			return false
+		}
+		if _, ok := controls["editPredefined"].(bool); !ok {
+			return false
+		}
+		if p, ok := controls["protectedPermissions"]; ok && !list(p, 0, 256, checkPermission) {
+			return false
+		}
+		if raw, exists := controls["customRoles"]; exists {
+			custom, ok := fields(raw, []string{"enabled"}, []string{"allowedPermissions", "assignmentRoles"})
+			if !ok {
+				return false
+			}
+			if _, ok := custom["enabled"].(bool); !ok {
+				return false
+			}
+			if p, ok := custom["allowedPermissions"]; ok && !list(p, 0, contract.MaxCustomPermissions, checkPermission) {
+				return false
+			}
+			if r, ok := custom["assignmentRoles"]; ok && !list(r, 0, 128, func(v any) bool { return text(v, 64, role) }) {
+				return false
+			}
+		}
+	}
+	if raw, exists := m["rolePolicy"]; exists {
+		policies, ok := entries(raw, 0, 128, role)
+		if !ok {
+			return false
+		}
+		for _, raw := range policies {
+			rules, ok := raw.(map[string]any)
+			if !ok || len(rules) > 256 {
+				return false
+			}
+			for name, value := range rules {
+				if !checkPermission(name) {
+					return false
+				}
+				if value == "required" || value == "forbidden" {
+					continue
+				}
+				rule, ok := fields(value, []string{"adjustable", "default"}, nil)
+				if !ok || rule["adjustable"] != true {
+					return false
+				}
+				if _, ok := rule["default"].(bool); !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func validResourceDefinitions(value any) bool {
+	resources, ok := entries(value, 1, 16, role)
+	if !ok {
+		return false
+	}
+	for name, value := range resources {
+		definition, ok := fields(value, []string{"relations", "permissions"}, nil)
+		if !ok || !text(name, 48, role) {
+			return false
+		}
+		relations, ok := entries(definition["relations"], 0, 32, role)
+		if !ok {
+			return false
+		}
+		for _, value := range relations {
+			relation, ok := fields(value, []string{"kind", "manage"}, nil)
+			if !ok || (relation["kind"] != "user" && relation["kind"] != "workspace_members") || !text(relation["manage"], 64, role) {
+				return false
+			}
+		}
+		permissions, ok := entries(definition["permissions"], 1, 32, role)
+		if !ok {
+			return false
+		}
+		for _, value := range permissions {
+			alternatives, ok := value.([]any)
+			if !ok || len(alternatives) < 1 || len(alternatives) > 16 {
+				return false
+			}
+			for _, terms := range alternatives {
+				if !list(terms, 1, 8, func(term any) bool {
+					raw, ok := term.(string)
+					if !ok {
+						return false
+					}
+					if name, ok := strings.CutPrefix(raw, "relation:"); ok {
+						return text(name, 64, role)
+					}
+					name, ok := strings.CutPrefix(raw, "workspace:")
+					return ok && text(name, 128, permission)
+				}) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 type Config struct {
@@ -164,9 +295,10 @@ type Config struct {
 	ClientKey        string `json:"clientKey"`
 	ManifestVersion  int    `json:"manifestVersion"`
 	OpenFGA          struct {
-		URL     string `json:"url"`
-		StoreID string `json:"storeId"`
-		ModelID string `json:"modelId"`
+		URL               string `json:"url"`
+		StoreID           string `json:"storeId"`
+		ModelID           string `json:"modelId"`
+		PrivateHTTPOrigin string `json:"privateHttpOrigin,omitempty"`
 	} `json:"openfga"`
 	TransportProfile string `json:"transportProfile,omitempty"`
 }
@@ -191,26 +323,40 @@ func (d *Deployment) Artifact() contract.TenantModel {
 	_ = json.Unmarshal(raw, &result)
 	return result
 }
-func Parse(configJSON, manifestJSON []byte) (*Deployment, error) {
-	if len(configJSON) > 1048576 || len(manifestJSON) > 1048576 || !contract.ValidJSONUnicode(configJSON) || !contract.ValidJSONUnicode(manifestJSON) {
-		return nil, contract.ErrInvalidArgument
-	}
-	var c, m any
-	if json.Unmarshal(configJSON, &c) != nil || json.Unmarshal(manifestJSON, &m) != nil || ValidateDeploymentShape(c) != nil || ValidateManifestShape(m) != nil {
-		return nil, contract.ErrInvalidArgument
-	}
-	// Canonicalize numeric JSON values before decoding integer Go fields (1e0 is integer 1).
-	configJSON, _ = json.Marshal(c)
-	manifestJSON, _ = json.Marshal(m)
-	var config Config
+func ParseManifest(raw []byte) (contract.Manifest, error) {
 	var manifest contract.Manifest
-	if json.Unmarshal(configJSON, &config) != nil || json.Unmarshal(manifestJSON, &manifest) != nil {
-		return nil, contract.ErrInvalidArgument
+	if err := parseJSON(raw, ValidateManifestShape, &manifest); err != nil {
+		return contract.Manifest{}, err
+	}
+	return manifest, nil
+}
+
+func parseJSON(raw []byte, validate func(any) error, target any) error {
+	var decoded any
+	if len(raw) > 1048576 || !contract.ValidJSONUnicode(raw) || json.Unmarshal(raw, &decoded) != nil || validate(decoded) != nil {
+		return contract.ErrInvalidArgument
+	}
+	// Normalize numeric JSON values before decoding integer fields (1e0 is integer 1).
+	canonical, _ := json.Marshal(decoded)
+	if json.Unmarshal(canonical, target) != nil {
+		return contract.ErrInvalidArgument
+	}
+	return nil
+}
+
+func Parse(configJSON, manifestJSON []byte) (*Deployment, error) {
+	var config Config
+	if err := parseJSON(configJSON, ValidateDeploymentShape, &config); err != nil {
+		return nil, err
+	}
+	manifest, err := ParseManifest(manifestJSON)
+	if err != nil {
+		return nil, err
 	}
 	binding := contract.Binding{ProductID: config.ProductID, ManifestVersion: config.ManifestVersion, ClientKey: config.ClientKey, TransportProfile: config.TransportProfile}
-	artifact, e := contract.CompileTenantModel(manifest, binding)
-	if e != nil {
-		return nil, e
+	artifact, err := contract.CompileTenantModel(manifest, binding)
+	if err != nil {
+		return nil, err
 	}
 	return &Deployment{config, manifest, artifact}, nil
 }
