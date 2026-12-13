@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heimdall — Authentication and authorization for humans and AI agents</title>
+  <meta name="description" content="Add enterprise SSO, workspace permissions, scoped agent delegation, and durable audit to your backend with Heimdall’s TypeScript and Go SDKs.">
+  <link rel="icon" href="/home/helm.svg">
+  <link rel="stylesheet" href="/home/style.css">
+  <script src="/home/install.js" defer></script>
+</head>
+<body data-slug="index">
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="/"><img width="38" height="38" src="/home/helm.svg" alt="">Heimdall</a>
+      <a href="#features">Features</a>
+      <a href="/documentation">Docs</a>
+      <a class="agents" href="/guides/v06-agents">Agents</a>
+      <a class="github" href="https://github.com/techsavvyash/heimdall">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.9 2.8 1.4 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6a4.6 4.6 0 0 1 1.3-3.2c-.1-.3-.6-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2a4.6 4.6 0 0 1 1.3 3.2c0 4.7-2.8 5.7-5.5 6 .5.4.8 1.1.8 2.2v3.4c0 .3.2.7.8.6A12 12 0 0 0 12 0"/></svg>
+        GitHub <span>↗</span>
+      </a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div class="wrap">
+        <a class="release-badge" href="/guides/v06-changelog"><i aria-hidden="true"></i> v0.6.0 <span>What’s new</span> →</a>
+        <h1 id="title"><img src="/home/title.svg" alt="Heimdall" width="520" height="95"></h1>
+        <p class="lead">Authentication &amp; authorization<br>for <strong>humans</strong> and <strong>AI agents</strong>.</p>
+        <p class="intro">Add enterprise SSO, workspace permissions, and durable audit to your SaaS backend. Give AI agents access scoped to the task.</p>
+        <div class="actions">
+          <a class="primary" href="/guides/v06-deployment">Get started <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1h2v2h2v2h2v2h2v2h-2v2h-2v2h-2v2H8v-2h2v-2h2V9H0V7h12V5h-2V3H8z"/></svg></a>
+          <a class="secondary" href="/documentation"><svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 5Q6 2 1 3v13q5-1 9 1 4-2 9-1V3q-5-1-9 2v12"/></svg>Read docs</a>
+        </div>
+        <div class="install" role="group" aria-label="Install the v0.6.0 SDK">
+          <div class="tabs">
+            <button type="button" data-sdk="ts" aria-pressed="true"><b>TS</b> TypeScript</button>
+            <button type="button" data-sdk="go" aria-pressed="false"><em>GO</em> Go</button>
+            <a class="release" href="https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0">v0.6.0 ↗</a>
+          </div>
+          <div class="command">
+            <span aria-hidden="true">$</span>
+            <code>npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz</code>
+            <button type="button" class="copy" aria-label="Copy install command">
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="7" width="11" height="11" rx="1.5"/><path d="M13 5V3q0-1-1-1H3q-1 0-1 1v9q0 1 1 1h2"/></svg>
+            </button>
+          </div>
+          <div class="hint"><a download href="https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz">↓ Download the tarball</a> first, then run in the same directory.</div>
+          <output aria-live="polite"></output>
+        </div>
+      </div>
+    </section>
+    <section id="features" class="wrap" aria-label="Features">
+      <a href="/guides/v06-identity">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#9065e5" d="M2 3h4V2h3V1h2v1h3v1h4v9h-2v3h-2v2h-2v1h-1v1H9v-1H8v-1H6v-2H4v-3H2z"/><path fill="#d6baff" d="M2 3h4V2h3V1h2v1h3v1h4v2h-5V4h-3v12H8v-2H6v-3H4V5H2z"/><path fill="#603bc4" d="M5 6h3V5h2v9H9v-2H7V9H5z"/></svg>
+        <h2>Enterprise identity</h2><p>Connect each workspace to its own SAML or OIDC provider and provision users with SCIM.</p>
+      </a>
+      <a href="/guides/v06-delegation">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#69e9ec" d="M9 1h2v4h5v2h2v3h2v4h-2v2h-2v2H4v-2H2v-2H0v-4h2V7h2V5h5z"/><path fill="#197f9a" d="M4 16h12v2H4zm0-8h12v6H4z"/><path fill="#c4ffff" d="M6 9h2v3H6zm6 0h2v3h-2zM8 1h4v2H8z"/></svg>
+        <h2>Agent delegation</h2><p>Limit delegated access by task, expiry, and depth. Revoking a grant also cuts off its descendants.</p>
+      </a>
+      <a href="/design/audit-contract">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#ed9644" d="M1 1h16v2h2v3h-3v11h-2v2H2v-2H0v-3h3V5H1z"/><path fill="#ffe291" d="M3 1h13v2h-2v12h-2v2H3v-2h2V3H3z"/><path fill="#a55636" d="M6 5h6v1H6zm0 3h6v1H6zm0 3h4v1H6z"/></svg>
+        <h2>Durable audit logs</h2><p>Record every access decision, role change, and ownership transfer. Export events to your SIEM.</p>
+      </a>
+    </section>
+  </main>
+</body>
+</html>

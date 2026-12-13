@@ -1,10 +1,10 @@
-# Heimdall documentation site
+# Heimdall website
 
-Quartz 5 documentation for the SDK-first Heimdall design. Source content lives in `content/`, with architecture and SDK design under `content/design/`.
+Quartz generates the [homepage](https://heimdall-rust.vercel.app/) from `home.html` and the [documentation](https://heimdall-rust.vercel.app/documentation) from `content/documentation.md`. The homepage artwork, styles and install controls live in `content/home/`. The guides in `content/guides/` cover integration. Design decisions and test results live in `content/review/`, `content/design/` and `content/evidence/`.
 
 ## Local development
 
-Use Node 24 and the pnpm version pinned in the root package manifest. Run installation from the repository root.
+Use Node 24 and the pnpm version pinned at the repository root. From that directory, run
 
 ```sh
 nvm use
@@ -12,30 +12,40 @@ pnpm install --frozen-lockfile
 pnpm run docs:dev
 ```
 
-Open http://localhost:8080. Run `pnpm run docs:build` from the root to generate `docs/public/`.
+Open http://localhost:8080/ and http://localhost:8080/documentation. Quartz watches Markdown and assets in `content/`. Restart the preview when editing `home.html` outside that directory.
 
-The production site is https://docs-production-7570859e.up.railway.app/ and analytics are disabled. `configuration.baseUrl` points to the Railway domain. Only `content/` is published. Dependencies, build output, and Quartz caches are ignored by Git.
+## Verify a release
 
-## Design status
+Run `pnpm run check` from the repository root. The docs build checks Mermaid syntax in the source and generated HTML. Preview the homepage on desktop and mobile, try both install tabs and verify the paths to the release files, setup guide and documentation. Confirm that following the title link back to the homepage reloads its install controls. Keep the SDK versions in `home.html`, `content/home/install.js` and the upgrade guide aligned with the release.
 
-The first-release scope is locked, including SSO, SCIM user lifecycle and SIEM. SDK API spellings and executable models remain implementation work. See `content/design/decisions.md` for agreed constraints and open decisions. The auth system has not been implemented or exercised against running ZITADEL and OpenFGA services.
+## Publish with the Vercel CLI
+
+The production project is `heimdall` in the `techsavvyashs-projects` scope. Use the tested static files from `docs/public/`. Stage them in a new directory to keep the application source, environment files and build caches out of the upload. From the repository root after a successful build, run
+
+```sh
+stage=$(mktemp -d)
+cp -R docs/public "$stage/public"
+cp docs/vercel.json "$stage/vercel.json"
+cd "$stage"
+vercel link --project heimdall --scope techsavvyashs-projects --yes
+vercel deploy --prod --skip-domain --scope techsavvyashs-projects --dry
+```
+
+Check that the file list contains only `public/` and `vercel.json`. Stage the production build with `vercel deploy --prod --skip-domain --scope techsavvyashs-projects`. Use its deployment URL as `deployment` to verify the site before promoting it.
+
+```sh
+vercel curl / --deployment "$deployment" --scope techsavvyashs-projects
+vercel curl /documentation --deployment "$deployment" --scope techsavvyashs-projects
+vercel curl /review/ --deployment "$deployment" --scope techsavvyashs-projects
+vercel promote "$deployment" --scope techsavvyashs-projects
+```
+
+Verify both public URLs after promotion. When changing the production domain, update `configuration.baseUrl` in `quartz.config.yaml` before rebuilding. Keep the temporary staging directory private and discard it after deployment.
+
+## Other hosting
+
+The container build uses the repository root as its context. Run `docker build -f docs/Dockerfile .` to build the Caddy image. The Railway docs service can still use `RAILWAY_DOCKERFILE_PATH=docs/Dockerfile` and its assigned `PORT`. Deploying the website does not update the SDKs or any product runtime.
 
 ## Upstream
 
-Bootstrapped from Quartz 5 at commit `97a2d05f80c4c50534959b1d0d41cc4b3895625e`. Quartz source is vendored here with its MIT license in `LICENSE.txt`.
-
-## Verification
-
-Validated on November 7, 2026 using Node 24.13.1. The production build succeeds, all 19 Markdown pages have resolving internal links, and all 45 Mermaid diagrams rendered as SVG in the browser.
-
-Workspace dependencies are pinned in the root `pnpm-lock.yaml`. The release-age policy can require older versions than upstream latest.
-
-For the documentation container, use the repository root as its build context with `docker build -f docs/Dockerfile .`.
-
-## Publishing
-
-Railway hosts the static Quartz output in the dedicated Heimdall project, production environment, docs service. The service builds from the repository root with `RAILWAY_DOCKERFILE_PATH=docs/Dockerfile`. The multi-stage image builds with Node 24 and pnpm 12.10.1, then serves only `docs/public/` using Caddy on Railway's `PORT` (8080 locally). Clean URLs and real HTTP 404 responses are supported.
-
-The service tracks `feat/docs-website` during the design phase. Switch its source branch to `main` after integration. GitHub Actions continues to check the workspace; GitHub Pages publishing is removed.
-
-For a manual deployment, link the Railway CLI to the Heimdall project and run `railway up --service docs` from the repository root after `pnpm run check`. When changing the public domain, update `configuration.baseUrl` and the documentation links before rebuilding.
+Quartz 5 was vendored at commit `97a2d05f80c4c50534959b1d0d41cc4b3895625e`. The MIT license is in `LICENSE.txt`.

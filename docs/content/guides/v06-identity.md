@@ -1,10 +1,10 @@
 ---
-title: Integrate identity in the v0.6 candidate
+title: Integrate sign-in, enrollment and sessions
 ---
 
 Embed the SDK in your product backend. Your product renders the sign-in screens, chooses who can enroll and authorizes changes to workspace settings. Heimdall verifies the identity, client and session, applies the current policy and audits the result.
 
-This guide describes the local v0.6 candidate. Release publication and production cutover qualification are pending.
+For an existing installation, follow the [[guides/v06-migration|upgrade guide]] before activating bound sessions.
 
 ## Prepare one product and environment
 
@@ -266,11 +266,11 @@ state, err := auth.Sessions().RetryProviderCleanup(ctx, operator, clientID)
 
 Schedule retries through the product's existing job runner. Do not broaden a failed single-session cleanup to a global sign-out. The [[review/identity/sessions|session contract]] explains the boundary and the immutable cutoff.
 
-## Candidate coverage
+## Supported human sign-in methods
 
 The bound human interface implements password sign-in, verified email registration and recovery, explicit workspace enrollment, configured tenant SAML/OIDC, and browser, native and CLI session controls. The local browser probe exercises real Chromium callbacks, separate public registrations, disabled-factor refusal and device logout across the TypeScript Promise, Effect and Go workers. The enterprise fixture exercises both protocols and independently administered SCIM directories. The browser proof uses issuer-generated verification/reset codes through a private test API. Production email delivery needs its own integration.
 
-SMS sign-in, phone-only enrollment, passkeys, generic social sign-in buttons, agent credentials and delegated sessions are outside this candidate's enabled profile. A provider setting alone cannot enable an unsupported factor or bypass strict SSO. [[review/delivery/scenarios|Acceptance matrix]]
+This human sign-in profile excludes SMS, phone-only enrollment, passkeys and generic social sign-in buttons. See the separate guides for [[guides/v06-agents|agent credentials]] and [[guides/v06-delegation|delegated sessions]]. A provider setting alone cannot enable an unsupported factor or bypass strict SSO. [[review/delivery/scenarios|Acceptance matrix]]
 
 ## Run the local browser proof
 
@@ -284,4 +284,4 @@ pnpm run build
 node tests/identity/browser/probe.mjs
 ```
 
-On Linux runners missing Chromium system libraries, add `--with-deps` to the browser installation. The browser probe qualifies the local candidate against disposable infrastructure. Production cutover and hosted runtime verification follow the release gates.
+On Linux runners missing Chromium system libraries, add `--with-deps` to the browser installation. The browser probe runs against disposable infrastructure. Verify your own callbacks and delivery configuration before production cutover.

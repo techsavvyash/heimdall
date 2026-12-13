@@ -5,7 +5,7 @@ date: 2026-12-12
 
 [[review/contracts/sdk|TypeScript and Go API contract]] · [[review/delivery/plan|Implementation status]]
 
-This example targets the v0.6 integration branch. The public v0.5.0 package predates the Effect entry point. The implementation uses Effect 4.1.4 on Node 24. Add the same Effect dependency to the consuming application so that application and SDK share one installation. Existing Promise users keep importing `createHeimdall` from the package root.
+Install the [[guides/v06-migration|v0.6.0 TypeScript package]] to use the Effect entry point. The implementation uses Effect 4.1.4 on Node 24. Add the same Effect dependency to the consuming application so that application and SDK share one installation. Existing Promise users keep importing `createHeimdall` from the package root.
 
 ## Protect a product operation
 
