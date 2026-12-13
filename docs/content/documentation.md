@@ -2,26 +2,40 @@
 title: Heimdall documentation
 ---
 
-Heimdall adds authentication and workspace authorization to a product backend through TypeScript and Go SDKs. Multiple products can share ZITADEL and OpenFGA while keeping memberships and policies separate.
+Heimdall adds sign-in, workspace permissions and audit logs to your TypeScript or Go backend. Your application owns its screens and business data. Multiple products can share ZITADEL and OpenFGA while keeping their memberships and policies separate.
 
-## Review v0.6.0
+**[Run the Documents demo](guides/v06-deployment)** with Compose or Helm. Sign in as a reader and a publisher to see both SDKs enforce the same permissions.
 
-**[[review/index|Start the design review →]]** The TypeScript and Go candidate passed [[evidence/v06-release|948 required checks]]. Publication is pending approval. Track [[review/delivery/plan|implementation and verification]] by phase.
+Upgrading from v0.5.0? Read the [[guides/v06-migration|migration and rollback guide]] before changing the database or accepting new sessions.
 
-| I want to review | Read |
+## Install v0.6.0
+
+For TypeScript, download the [SDK tarball](https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz) into your application directory. [Verify its checksum](guides/v06-migration#select-and-verify-the-paired-artifacts) and install it with Node 24 or newer.
+
+```sh
+npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
+```
+
+For Go, run this in your module with Go 1.24 or newer.
+
+```sh
+go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
+```
+
+[Release files and checksums](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) · [[guides/v06-changelog|What changed]] · [[evidence/v06-release|Release verification]]
+
+## Build an integration
+
+| I want to… | Start here |
 | --- | --- |
-| What is required, excluded or awaiting proof | [Decisions and scope](review/scope) |
-| How a user or agent gets access | [Identity](review/identity/index) and [authorization](review/authorization/index) |
-| What a product developer integrates | [SDK contracts](review/contracts/sdk) and [integration examples](review/delivery/adoption) |
-| How access survives failures and migrations | [Graph and storage](review/contracts/state) and [acceptance scenarios](review/delivery/scenarios) |
-| How to integrate and test sign-in | [Candidate guide](guides/v06-identity) and [identity evidence](evidence/v06-identity) |
-| How to connect an agent and restrict its tasks | [Agent integration](guides/v06-agents), [delegation](guides/v06-delegation) and [test evidence](evidence/v06-authority) |
-| How to define and enforce workspace access | [Decisions](guides/v06-decisions), [roles](guides/v06-roles) and [resources](guides/v06-resources) |
-| How to authorize the last step before an external call | [Outbound guard](guides/v06-outbound) and [test evidence](evidence/v06-policy) |
-| How to run and test an application | [Compose and Helm](guides/v06-deployment), [in-memory tests](guides/v06-testing) and [operational evidence](evidence/v06-operations) |
-| How to upgrade both SDKs | [Migration and rollback](guides/v06-migration) and [paired changelog](guides/v06-changelog) |
-| Current implementation and release gates | [Delivery plan](review/delivery/plan) |
+| Build custom sign-in screens and manage sessions | [Sign-in and enterprise enrollment](guides/v06-identity) |
+| Authorize a request in TypeScript or Go | [Permission checks and batches](guides/v06-decisions) · [TypeScript with Effect](review/contracts/effect) |
+| Configure workspace roles and resource access | [Workspace roles](guides/v06-roles) · [Resource grants and attributes](guides/v06-resources) |
+| Give an agent its own identity and limit each task | [Agent credentials](guides/v06-agents) · [Delegation and instructions](guides/v06-delegation) |
+| Check access before calling an external service | [Outbound guard](guides/v06-outbound) |
+| Test my product without starting external services | [In-memory tests](guides/v06-testing) |
+| Run two products on the same infrastructure | [Ledger and Support walkthrough](design/two-product-walkthrough) · [Product isolation](design/release-contract) |
 
-## Use the released SDKs
+## Understand the design
 
-Start with the [v0.5.0 release](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.5.0) and the [[reference-quickstart|Ledger and Support quickstart]]. See [[design/index|reference contracts]] for existing behavior and [[archive/index|the archive]] for verification records.
+Read the [[review/index|design review]] in order, or jump to [scope and decisions](review/scope), [identity](review/identity/index), [authorization](review/authorization/index), [SDK contracts](review/contracts/sdk) or [graph and storage](review/contracts/state). The [[review/delivery/plan|delivery plan]] links each implementation phase to its test results. See the [[review/delivery/scenarios|acceptance matrix]] for all 30 scenarios and the [[archive/index|archive]] for earlier verification records.

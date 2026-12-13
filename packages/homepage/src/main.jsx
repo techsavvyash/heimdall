@@ -4,14 +4,18 @@ import helm from "./helm.svg";
 import title from "./title.svg";
 import "./style.css";
 
+const sdkVersion = "0.6.0";
+const repository = "github.com/techsavvyash/heimdall";
+const repositoryUrl = `https://${repository}`;
+const releaseTag = `sdk/go/v${sdkVersion}`;
+const tarball = `techsavvyash-heimdall-sdk-${sdkVersion}.tgz`;
+
 function InstallPanel() {
   const [go, setGo] = useState(false);
   const [status, setStatus] = useState("");
   const code = useRef(null);
   const timer = useRef(null);
-  const command = go
-    ? "go get github.com/techsavvyash/heimdall/sdk/go@v0.5.0"
-    : "npm install ./techsavvyash-heimdall-sdk-0.5.0.tgz";
+  const command = go ? `go get ${repository}/sdk/go@v${sdkVersion}` : `npm install ./${tarball}`;
 
   useEffect(() => {
     setStatus("");
@@ -34,7 +38,7 @@ function InstallPanel() {
     timer.current = setTimeout(() => setStatus(""), 2400);
   }
   return (
-    <div className="install" role="group" aria-label="Install the stable SDK">
+    <div className="install" role="group" aria-label={`Install the v${sdkVersion} SDK`}>
       <div className="tabs">
         <button type="button" onClick={() => setGo(false)} aria-pressed={!go}>
           <b>TS</b> TypeScript
@@ -42,11 +46,8 @@ function InstallPanel() {
         <button type="button" onClick={() => setGo(true)} aria-pressed={go}>
           <em>GO</em> Go
         </button>
-        <a
-          className="release"
-          href="https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.5.0"
-        >
-          v0.5.0 ↗
+        <a className="release" href={`${repositoryUrl}/releases/tag/${releaseTag}`}>
+          v{sdkVersion} ↗
         </a>
       </div>
       <div className="command">
@@ -68,10 +69,7 @@ function InstallPanel() {
         </button>
       </div>
       <div className="hint" hidden={go}>
-        <a
-          download
-          href="https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.5.0/techsavvyash-heimdall-sdk-0.5.0.tgz"
-        >
+        <a download href={`${repositoryUrl}/releases/download/${releaseTag}/${tarball}`}>
           ↓ Download the tarball
         </a>{" "}
         first, then run in the same directory.
@@ -95,8 +93,10 @@ function Homepage() {
           </a>
           <a href="#features">Features</a>
           <a href={docsBase + "documentation"}>Docs</a>
-          <a href={docsBase + "review/"}>Roadmap</a>
-          <a className="github" href="https://github.com/techsavvyash/heimdall">
+          <a className="agents-link" href={docsBase + "guides/v06-agents"}>
+            Agents
+          </a>
+          <a className="github" href={repositoryUrl}>
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
               <path d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.9 2.8 1.4 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6a4.6 4.6 0 0 1 1.3-3.2c-.1-.3-.6-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2a4.6 4.6 0 0 1 1.3 3.2c0 4.7-2.8 5.7-5.5 6 .5.4.8 1.1.8 2.2v3.4c0 .3.2.7.8.6A12 12 0 0 0 12 0" />
             </svg>
@@ -107,8 +107,8 @@ function Homepage() {
       <main>
         <section className="hero" aria-labelledby="title">
           <div className="wrap">
-            <a className="preview" href={docsBase + "review/scope"}>
-              <i></i> v0.6.0 <span>Design preview</span> →
+            <a className="release-badge" href={docsBase + "guides/v06-changelog"}>
+              <i aria-hidden="true" /> v{sdkVersion} <span>What’s new</span> →
             </a>
             <h1 id="title">
               <img src={title} alt="Heimdall" width="520" height="95" />
@@ -119,11 +119,11 @@ function Homepage() {
               for <strong>humans</strong> and <strong>AI agents</strong>.
             </p>
             <p className="intro">
-              Add enterprise SSO, workspace permissions, and audit logs to your SaaS backend.
-              Explore agent delegation in the v0.6.0 design.
+              Add enterprise SSO, workspace permissions, and audit logs to your SaaS backend. Give
+              AI agents access scoped to the task.
             </p>
             <div className="actions">
-              <a className="primary" href={docsBase + "reference-quickstart"}>
+              <a className="primary" href={docsBase + "guides/v06-deployment"}>
                 Get started{" "}
                 <svg
                   width="18"
@@ -168,17 +168,16 @@ function Homepage() {
               Connect each workspace to its own SAML or OIDC provider and provision users with SCIM.
             </p>
           </a>
-          <a href={docsBase + "review/identity/agents"}>
+          <a href={docsBase + "guides/v06-delegation"}>
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path fill="#69e9ec" d="M9 1h2v4h5v2h2v3h2v4h-2v2h-2v2H4v-2H2v-2H0v-4h2V7h2V5h5z" />
               <path fill="#197f9a" d="M4 16h12v2H4zm0-8h12v6H4z" />
               <path fill="#c4ffff" d="M6 9h2v3H6zm6 0h2v3h-2zM8 1h4v2H8z" />
             </svg>
-            <h2>
-              Agent delegation <small>Preview</small>
-            </h2>
+            <h2>Agent delegation</h2>
             <p>
-              See how v0.6.0 will limit an agent’s access by task, expiry, and delegation depth.
+              Limit delegated access by task, expiry, and depth. Revoking a grant also cuts off its
+              descendants.
             </p>
           </a>
           <a href={docsBase + "design/audit-contract"}>

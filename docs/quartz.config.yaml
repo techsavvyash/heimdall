@@ -6,7 +6,7 @@ configuration:
   enablePopovers: true
   analytics: null
   locale: en-US
-  baseUrl: docs-production-7570859e.up.railway.app
+  baseUrl: heimdall-rust.vercel.app
   ignorePatterns:
     - private
     - templates
@@ -209,7 +209,9 @@ plugins:
     enabled: true
     options:
       links:
-        Quartz: https://quartz.jzhao.xyz
+        Documentation: /documentation
+        GitHub: https://github.com/techsavvyash/heimdall
+        Releases: https://github.com/techsavvyash/heimdall/releases
     layout:
       position: footer
       priority: 50

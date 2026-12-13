@@ -104,12 +104,14 @@ body {
   }
 }
 
-@media (max-width: 360px) {
-  .sidebar.left .page-title {
-    font-size: 1.5rem;
-  }
-
+@media (max-width: 380px) {
+  // Keep the labeled search control and both theme buttons within the viewport.
   .sidebar.left .search > .search-button {
-    padding-inline-end: 0.5rem;
+    width: 2.25rem;
+    padding-inline: 0;
+    justify-content: center;
+
+    svg { margin: 0; }
+    p { display: none; }
   }
 }

@@ -48,7 +48,7 @@ nav a,
 .tabs,
 button,
 .command,
-.preview {
+.release-badge {
   display: flex;
   align-items: center;
 }
@@ -79,7 +79,7 @@ nav a {
 }
 nav a:hover,
 .tabs a:hover,
-.preview:hover,
+.release-badge:hover,
 #features a:hover h2 {
   color: var(--gold);
 }
@@ -93,7 +93,7 @@ nav a:hover,
   /* Both hero images are 1672 × 941. Keep the whole frame visible on desktop. */
   min-height: min(calc(100vw * 941 / 1672), 1081px);
 }
-.preview {
+.release-badge {
   width: fit-content;
   gap: 10px;
   color: #d5b7ff;
@@ -103,12 +103,12 @@ nav a:hover,
   background: #241742c9;
   border-radius: 5px;
 }
-.preview span {
+.release-badge span {
   border-left: 1px solid #584073;
   padding-left: 10px;
   font-weight: 400;
 }
-.preview i {
+.release-badge i {
   width: 7px;
   height: 7px;
   background: #bd8aff;
@@ -281,11 +281,6 @@ h2 {
   margin: 12px 0 9px;
   letter-spacing: -0.5px;
 }
-small {
-  color: #cbacff;
-  font: 12px var(--mono);
-  letter-spacing: 0;
-}
 #features p {
   color: #b9b5ce;
   line-height: 1.65;
@@ -351,7 +346,7 @@ small {
     font-size: 14px;
   }
   nav a[href="#features"],
-  nav a[href$="/review/"],
+  nav .agents-link,
   .github span {
     display: none;
   }
@@ -374,7 +369,7 @@ small {
     padding: 59vw 0 45px;
     text-align: center;
   }
-  .preview {
+  .release-badge {
     margin: auto;
     background: #211638;
     font-size: 12px;

@@ -2,12 +2,12 @@
 title: Heimdall v0.6.0 changelog
 ---
 
-v0.6.0 is one paired TypeScript and Go release from v0.5.0. The target artifacts are `@techsavvyash/heimdall-sdk@0.6.0` with its checksummed ESM tarball and the Go module at `sdk/go/v0.6.0`. The three operator commands now report their version with `--version`. Publication and production cutover require separate approval. Follow the [[guides/v06-migration|migration guide]] to verify and adopt the pair.
+[Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) ships the TypeScript package `@techsavvyash/heimdall-sdk` as a checksummed ESM tarball and the Go module at `sdk/go/v0.6.0`. The three operator commands report their version with `--version`. Follow the [[guides/v06-migration|migration guide]] to install the SDKs and plan your production cutover.
 
 ## Changes that require migration
 
 - **Immediate revocation for every enabled profile.** Each new protected request and refresh checks the current cutoff on the primary. Move browser, native, CLI and bearer integrations to backend-bound sessions. Use verified credential and task bindings for agents and delegated execution. Unbound legacy ingress must be replaced or disabled. Earlier authorized work may finish.
-- **Coordinated PostgreSQL cutover.** The candidate bound runtime requires reader and writer protocol 6 and the selected feature schemas. Start from the checksum-verified managed-v5 baseline, stage the foundation, then drain and retire incompatible processes and credentials before activation. Recover only with compatible binaries, data and models that preserve committed revocations.
+- **Coordinated PostgreSQL cutover.** The bound runtime requires reader and writer protocol 6 and the selected feature schemas. Start from the checksum-verified managed-v5 baseline, stage the foundation, then drain and retire incompatible processes and credentials before activation. Recover only with compatible binaries, data and models that preserve committed revocations.
 - **Explicit scope at activation.** Configure real client registrations, authoritative identity and workload evidence, and the required storage. Set both depth and lifetime before enabling delegation. Bind existing managed resource grants to a proved active membership generation or resolve the grant through an authorized workflow.
 
 ## Identity and sessions
@@ -42,6 +42,6 @@ See the [[guides/v06-testing|testing guide]], [[guides/v06-deployment|deployment
 
 Node 24+ and Go 1.24+ are the SDK runtime baselines. The pinned service set is PostgreSQL 17.11, OpenFGA 1.22.0 and ZITADEL with Login UI 4.19.4. The SPIFFE evidence uses verified mutual TLS peers and separate keys for one workload. Operating SPIRE and isolating workload credentials are deployment responsibilities.
 
-Phone-only OTP, SMS authentication in this candidate, additional identity platforms, directory group-to-role synchronization, arbitrary cross-workspace sharing, extra database adapters and new reporting APIs remain deferred. The product supplies its UI, invitation and consumption workflows, delivery scheduling and connector credentials.
+Phone-only OTP, SMS authentication, additional identity platforms, directory group-to-role synchronization, arbitrary cross-workspace sharing, extra database adapters and new reporting APIs remain deferred. The product supplies its UI, invitation and consumption workflows, delivery scheduling and connector credentials.
 
-The [[evidence/v06-contract-migration|migration checkpoint]], [[evidence/v06-identity|identity checkpoint]], [[evidence/v06-authority|authority checkpoint]], [[evidence/v06-policy|policy checkpoint]] and [[evidence/v06-operations|operational checkpoint]] identify the revisions and services exercised. The [[evidence/v06-release|paired release rehearsal]] identifies the exact candidate. The [release issue](https://github.com/techsavvyash/heimdall/issues/91) tracks approval, publication and public installation verification.
+The [[evidence/v06-contract-migration|migration checkpoint]], [[evidence/v06-identity|identity checkpoint]], [[evidence/v06-authority|authority checkpoint]], [[evidence/v06-policy|policy checkpoint]] and [[evidence/v06-operations|operational checkpoint]] identify the revisions and services exercised. The [[evidence/v06-release|paired release report]] identifies the published files and installation checks.

@@ -4,7 +4,7 @@ aliases:
   - design/explorations/v06/index
 ---
 
-**v0.6.0 · One coordinated TypeScript and Go release.** The [[evidence/v06-release|candidate passed prepublication checks]]. The published baseline remains v0.5.0 until approval and publication.
+**[Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)** ships both SDKs together. Start with the [[documentation|integration guides]] or see the [[evidence/v06-release|948 qualification results and installation checks]].
 
 ZITADEL is the sole identity platform. Phone-only OTP is deferred. The [[review/contracts/provider-trial|local provider results]] guide session and credential revocation tests. The [[evidence/v06-setup|verification setup]] records the baseline and its limits. Follow [[review/delivery/plan|phase progress]] for SDK work.
 
