@@ -1,8 +1,8 @@
 ---
-title: Delegate and instruct executions in the v0.6 prerelease
+title: Delegate and instruct executions
 ---
 
-This guide applies to the unreleased v0.6 branch. Use it to rehearse the backend integration before release publication and production cutover qualification.
+Use delegation when the executor acts with another principal’s authority. Use instructions when the executor acts with its own authority at someone else’s request. Both modes restrict the task and record who initiated it.
 
 ## Wire the product backend
 

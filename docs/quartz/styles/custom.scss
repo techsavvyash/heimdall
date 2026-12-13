@@ -1,5 +1,100 @@
 @use "./variables.scss" as *;
 
+:root {
+  --bodyFont: system-ui, sans-serif;
+  --headerFont: var(--bodyFont);
+  --codeFont: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --panel: #f6f0fa;
+  --accent: #a16a10;
+}
+
+:root[saved-theme="dark"] {
+  --panel: #131129;
+  --accent: #ffd470;
+}
+
+body {
+  background-image: radial-gradient(ellipse 65rem 28rem at 60% 0%, var(--panel), transparent);
+  background-repeat: no-repeat;
+}
+
+#quartz-body {
+  .page-title a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--dark);
+    font: 800 1.35rem/1.25 var(--headerFont);
+    letter-spacing: -0.04em;
+    white-space: nowrap;
+
+    &::before {
+      content: "";
+      width: 2rem;
+      height: 2rem;
+      background: url("./static/helm.svg") center / contain no-repeat;
+    }
+  }
+
+  .page-header {
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--lightgray);
+
+    .article-title {
+      font-size: clamp(1.85rem, 3vw, 2.7rem);
+      line-height: 1.15;
+      letter-spacing: -0.04em;
+      text-wrap: balance;
+
+      &::before {
+        content: "";
+        display: block;
+        width: 2.8rem;
+        height: 4px;
+        margin-bottom: 1rem;
+        background: linear-gradient(90deg, var(--accent) 70%, transparent 70% 80%, var(--tertiary) 80%);
+      }
+    }
+  }
+
+  .search-button, article pre {
+    background: var(--panel);
+    border: 1px solid var(--lightgray);
+    border-radius: 8px;
+  }
+
+  .search-button:hover, :focus-visible {
+    outline: 2px solid var(--tertiary);
+    outline-offset: 2px;
+  }
+
+  article {
+    line-height: 1.7;
+    h2, h3 { letter-spacing: -0.025em; }
+    h2 { margin-top: 2rem; }
+    a.internal {
+      background: transparent;
+      padding: 0;
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+      text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    }
+    th { background: var(--panel); color: var(--dark); }
+    td, th { padding: 0.7rem 0.85rem; }
+    pre { line-height: 1.55; }
+  }
+
+  @media not all and ($mobile) {
+    .sidebar, .page-header { padding-top: 0; margin-top: 3rem; }
+    .sidebar { height: calc(100vh - 3rem); top: 3rem; }
+  }
+
+  @media all and ($mobile) {
+    .page-title a { font-size: 1.05rem; gap: 0.35rem; }
+    .page-title a::before { width: 1.55rem; height: 1.55rem; }
+  }
+}
+
 @media all and ($mobile) {
   // The drawer spans the viewport independently of the sidebar gutter.
   .sidebar.left .explorer > .explorer-content {
@@ -9,12 +104,14 @@
   }
 }
 
-@media (max-width: 360px) {
-  .sidebar.left .page-title {
-    font-size: 1.5rem;
-  }
-
+@media (max-width: 380px) {
+  // Keep the labeled search control and both theme buttons within the viewport.
   .sidebar.left .search > .search-button {
-    padding-inline-end: 0.5rem;
+    width: 2.25rem;
+    padding-inline: 0;
+    justify-content: center;
+
+    svg { margin: 0; }
+    p { display: none; }
   }
 }

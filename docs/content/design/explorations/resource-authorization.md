@@ -4,7 +4,7 @@ date: 2026-12-01
 ---
 
 > [!note] Design proposal
-> This extends workspace RBAC with product-defined resources. The selected workspace contract remains in [[decisions]]. API names and scope below are proposals for review.
+> This extends workspace RBAC with product-defined resources. The selected workspace contract remains in [decisions](design/decisions). API names and scope below are proposals for review.
 
 A product should be able to decide whether a principal may perform an action on a specific resource using the same Heimdall client it uses for workspace access. Heimdall provides the vocabulary, safety checks, and audited operations. Each product provides the resource model and supplies the authoritative facts about its own objects.
 

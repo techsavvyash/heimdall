@@ -2,6 +2,7 @@ packages:
   - sdk/typescript
   - examples/ledger
   - docs
+  - packages/*
 
 # 30 days, expressed in minutes.
 minimumReleaseAge: 43200

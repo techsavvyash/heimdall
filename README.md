@@ -2,7 +2,14 @@
 
 Heimdall embeds authentication and authorization in TypeScript and Go product backends. ZITADEL verifies identities. OpenFGA holds authoritative workspace membership and relationships. PostgreSQL stores bound sessions, revocations, the managed write journal and durable audit records. Products own their screens, business data and integration endpoints.
 
-## v0.6.0 candidate
+## [Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)
+
+Download the [TypeScript tarball](https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz) into your application directory and [verify the checksum](docs/content/guides/v06-migration.md#select-and-verify-the-paired-artifacts). Use the command for your backend.
+
+```sh
+npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
+go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
+```
 
 Start with [local deployment using Compose or Helm](docs/content/guides/v06-deployment.md), then [configure sign-in](docs/content/guides/v06-identity.md) and [enforce permissions](docs/content/guides/v06-decisions.md). TypeScript offers Promise and Effect entry points. The [in-memory test helpers](docs/content/guides/v06-testing.md) support product tests in both languages.
 
@@ -10,7 +17,7 @@ Start with [local deployment using Compose or Helm](docs/content/guides/v06-depl
 - [Agent credentials](docs/content/guides/v06-agents.md), [delegation and instructions](docs/content/guides/v06-delegation.md) and [outbound calls](docs/content/guides/v06-outbound.md)
 - [Migrate from v0.5.0](docs/content/guides/v06-migration.md), [paired changelog](docs/content/guides/v06-changelog.md) and [release rehearsal](tests/release/README.md)
 
-The candidate requires immediate revocation for every enabled profile. Review the migration guide before upgrading clients that previously supplied a bearer token directly. Track qualification and approval in [issue 91](https://github.com/techsavvyash/heimdall/issues/91).
+Heimdall v0.6.0 requires immediate revocation for every enabled profile. Review the migration guide before upgrading clients that previously supplied a bearer token directly. See the [verification report](docs/content/evidence/v06-release.md) for the release checks and scope.
 
 ## Start working
 
@@ -52,13 +59,29 @@ deploy/local/            Local Compose and Kind deployment
 deploy/helm/             Helm chart for the backing services
 scripts/                 Workspace checks and hook installation
 .githooks/               Fast pre-commit and full pre-push checks
+packages/homepage/       Vite and React homepage
 docs/                    Quartz site in the pnpm workspace
 ```
 
-See [the documentation index](docs/content/index.md), [shared SDK contract](docs/content/design/shared-sdk-contract.md), and [task list](docs/content/design/task-list.md). See the [adapter design](docs/content/design/built-in-adapters.md) for PostgreSQL integration boundaries. Read [AGENTS.md](AGENTS.md) for the agent feedback loop.
+See [the documentation index](docs/content/documentation.md), [shared SDK contract](docs/content/design/shared-sdk-contract.md), and [task list](docs/content/design/task-list.md). See the [adapter design](docs/content/design/built-in-adapters.md) for PostgreSQL integration boundaries. Read [AGENTS.md](AGENTS.md) for the agent feedback loop.
 
 ## Dependency policy
 
-`pnpm-workspace.yaml` includes the TypeScript SDK and Quartz. `minimumReleaseAge: 43200` requires releases to be at least 30 days old, including transitive dependencies. Strict mode rejects versions that cannot satisfy the age limit. Both projects share one frozen lockfile.
+`pnpm-workspace.yaml` includes the TypeScript SDK, reference product, React homepage and Quartz. `minimumReleaseAge: 43200` requires releases to be at least 30 days old, including transitive dependencies. Strict mode rejects versions that cannot satisfy the age limit. All packages share one frozen lockfile.
 
-[Read the deployed documentation](https://docs-production-7570859e.up.railway.app/) for design decisions, integration guides and deployment evidence.
+Visit the [homepage](https://heimdall-rust.vercel.app/) or [read the documentation](https://heimdall-rust.vercel.app/documentation) for design decisions, integration guides and deployment evidence.
+
+## Homepage and Vercel
+
+Run `pnpm run homepage:dev` for the React homepage. Start `pnpm run docs:dev` in a second terminal for the quickstart and documentation links on port 8080. The default artwork is the portal.
+Set `VITE_HERO=portrait` in `packages/homepage/.env.local` and restart Vite to select the portrait.
+Use `VITE_HERO=portal` to switch back. Each production build bundles only the selected image.
+
+Run `pnpm run homepage:build` for the standalone app or `pnpm run docs:build` for the full site.
+The full build generates Quartz first, then adds the homepage at `/` in `docs/public`.
+The documentation entry point is `/documentation`. For docs-only development, run
+`pnpm run docs:dev` and open `http://localhost:8080/documentation`.
+
+Import the repository root into Vercel and choose Node.js 24. The root `vercel.json` configures
+the frozen install, full build, output directory and clean URLs. Set `VITE_HERO` in the Vercel
+project environment and redeploy to change the artwork.

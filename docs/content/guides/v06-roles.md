@@ -1,8 +1,8 @@
 ---
-title: Configure workspace roles in the v0.6 prerelease
+title: Configure workspace roles
 ---
 
-This guide applies to the v0.6 development branch. An enabled role policy
+An enabled role policy
 lets authorized workspace administrators adjust selected predefined
 permissions or manage custom roles within product bounds. The product selects
 each capability independently.

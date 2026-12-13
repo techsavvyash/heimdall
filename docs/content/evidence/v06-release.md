@@ -1,11 +1,31 @@
 ---
-title: Phase 6 · Paired SDK release rehearsal
+title: Phase 6 · Paired SDK release and verification
 date: 2026-12-13
 ---
 
 [[review/delivery/plan|Delivery plan]] · [[guides/v06-migration|Migration and recovery]] · [[guides/v06-changelog|Changes in v0.6.0]]
 
-**Prepublication verification passed on [4221f8a](https://github.com/techsavvyash/heimdall/commit/4221f8aa502ac80dd53bfaaf80d75afdd6d2888a).** The exact artifacts and [qualification run](https://github.com/techsavvyash/heimdall/actions/runs/49034126951) cover both SDKs. [Issue 91](https://github.com/techsavvyash/heimdall/issues/91) stays open for explicit approval, publication and installation through the public channels. The latest [paired GitHub release](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.5.0) remains v0.5.0.
+**[Heimdall SDKs v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)** pairs the TypeScript tarball with the Go module. The [qualification run](https://github.com/techsavvyash/heimdall/actions/runs/49034126951) passed on [4221f8a](https://github.com/techsavvyash/heimdall/commit/4221f8aa502ac80dd53bfaaf80d75afdd6d2888a). [PR 92](https://github.com/techsavvyash/heimdall/pull/92) merged that revision and the subsequent documentation updates. The annotated tag `sdk/go/v0.6.0` points to the tested SDK revision.
+
+## Distribution and installation
+
+| Channel | Verification |
+| --- | --- |
+| GitHub | The [read-only tag check](https://github.com/techsavvyash/heimdall/actions/runs/49069304835) uses the qualified commit. All three archives and `SHA256SUMS` match the retained files byte for byte. |
+| TypeScript | The downloaded `techsavvyash-heimdall-sdk-0.6.0.tgz` passed independent Promise and Effect installs, declaration checks, principal provenance and audited enforcement. See the [tarball installation](guides/v06-migration#typescript). |
+| Go | A clean module downloaded `github.com/techsavvyash/heimdall/sdk/go@v0.6.0` from the public module proxy with checksum verification. Its canonical sum was `h1:hI2D62+/B/61JQvdoMZNtUvM4XkEcOk0o8WqEO+tyos=`. Both `heimdall-migrate --version` and `heimdall-keys --version` returned `0.6.0`. |
+| npm registry | Registry publication and its independent install check remain pending in [issue 91](https://github.com/techsavvyash/heimdall/issues/91). Use the GitHub tarball for TypeScript. |
+
+To repeat the public checks from the tagged checkout, set `input` to the retained qualification directory. The example uses a fresh download directory, Node 24.13.1, pnpm 12.10.1 and Go 1.26.11.
+
+```sh
+artifacts=$(mktemp -d)
+gh release download sdk/go/v0.6.0 --dir "$artifacts"
+cmp "$input/SHA256SUMS" "$artifacts/SHA256SUMS"
+(cd "$artifacts" && shasum -a 256 -c SHA256SUMS)
+pnpm run check:package "$artifacts/techsavvyash-heimdall-sdk-0.6.0.tgz"
+GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org sh scripts/check-go-consumer.sh v0.6.0
+```
 
 ## What passed
 
@@ -156,7 +176,15 @@ The macOS Docker build cache reported an overlay filesystem error. The Compose a
 
 The local workspace gate passed 2,663 Vitest tests and skipped 166 optional or service-dependent tests. Skips receive no acceptance credit. The uncached Go race suite, package checks and 328 built Mermaid diagrams passed on this revision.
 
-## Findings and remaining approval
+## Checking the immutable tag
+
+[Workspace checks on the tag](https://github.com/techsavvyash/heimdall/actions/runs/49066681518) passed all 11 jobs. The [original tag workflow](https://github.com/techsavvyash/heimdall/actions/runs/49066681576) then exposed an error in a separate integration test. It treated every fixture except `ledger-resources` as a support ticket. The new `ledger-authority` fixture declares an invoice. The test selected a missing model before checking that fixture.
+
+[PR 94](https://github.com/techsavvyash/heimdall/pull/94) selects the declared resource and adds the probe to ordinary CI. The [first recheck](https://github.com/techsavvyash/heimdall/actions/runs/49068221179) passed all three OpenFGA fixtures and the public Go install. The clean-checkout guard then refused to verify the archives. Importing the integration helpers reproduced this failure locally when Python wrote bytecode into the checkout.
+
+The [next recheck](https://github.com/techsavvyash/heimdall/actions/runs/49069304835) disables Python bytecode writes and keeps the clean-checkout guard. Both checks pin the existing tag to `4221f8a`. The corrected probe runs only for the OpenFGA step. The original test is restored before verifying the qualified files. Local negative checks rejected a wrong tag, mismatched commit and changes to the SDKs, the fixture or other tests.
+
+## Findings during qualification
 
 The rehearsals exposed four problems. The fixes are included in this commit.
 
@@ -165,4 +193,4 @@ The rehearsals exposed four problems. The fixes are included in this commit.
 - The original performance workload exhausted the disposable audit quota. The benchmark now sets enough capacity during initialization. The ordinary deployment defaults and admission checks are unchanged.
 - An [earlier revision](https://github.com/techsavvyash/heimdall/actions/runs/49032356915) passed in CI. Its benchmark reused a short-lived authenticated principal across 40 serial calls. Under local contention the later checks failed closed. The corrected benchmark authenticates each independent request and keeps the existing freshness limit. The batch comparison authenticates once and records each individual decision.
 
-A public release still requires maintainer approval for this commit and exact artifacts, npm publication access, a paired GitHub release and the Go tag. After publication, run `node tests/release/public.mjs "$input"` at the approved checkout. The verifier compares the npm package and GitHub files against these bytes and checks the public Go module's canonical sums and compiled consumer. Record that result separately.
+Once the npm registry serves the same version, run `node tests/release/public.mjs "$input"` at the qualified checkout. The verifier compares the public npm package and GitHub files against these bytes and checks the public Go module's canonical sums and compiled consumer.

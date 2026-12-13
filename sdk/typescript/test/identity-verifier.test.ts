@@ -221,13 +221,16 @@ test("freshness is capped by authoritative token expiry", async () => {
   expect(s.calls()).toBe(2);
 });
 
+// Exercise the full cache sequentially so eviction order stays deterministic under load.
 test("positive status cache has bounded capacity", async () => {
   const s = setup();
   for (let i = 0; i < 1025; i++) await s.verifier.verify(raw, `request:${i}`);
   expect(s.calls()).toBe(1025);
+  await s.verifier.verify(raw, "request:1");
+  expect(s.calls()).toBe(1025);
   await s.verifier.verify(raw, "request:0");
   expect(s.calls()).toBe(1026);
-});
+}, 15000);
 test("backward clock does not reuse positive identity status", async () => {
   const s = setup();
   await s.verifier.verify(raw);
