@@ -31,7 +31,13 @@ After a local revocation commits, the first subsequent protected request or refr
 
 ### TypeScript
 
-Download the checksummed tarball and install it from your application's directory. Keep the tarball available to other builds that use the resulting local file dependency.
+Choose one installation method. To keep the version fixed in `package.json`, install the [public npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) with `--save-exact`. Commit the updated lockfile and run `npm ci` in CI.
+
+```sh
+npm install --save-exact @techsavvyash/heimdall-sdk@0.6.0
+```
+
+For a local file dependency, download the same archive from GitHub and verify its checksum before installation. Keep the tarball available at the same relative path in every build.
 
 ```sh
 curl -fL -o techsavvyash-heimdall-sdk-0.6.0.tgz https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz &&

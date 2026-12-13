@@ -14,7 +14,11 @@ date: 2026-12-13
 | GitHub | The [read-only tag check](https://github.com/techsavvyash/heimdall/actions/runs/49069304835) uses the qualified commit. All three archives and `SHA256SUMS` match the retained files byte for byte. |
 | TypeScript | The downloaded `techsavvyash-heimdall-sdk-0.6.0.tgz` passed independent Promise and Effect installs, declaration checks, principal provenance and audited enforcement. See the [tarball installation](guides/v06-migration#typescript). |
 | Go | A clean module downloaded `github.com/techsavvyash/heimdall/sdk/go@v0.6.0` from the public module proxy with checksum verification. Its canonical sum was `h1:hI2D62+/B/61JQvdoMZNtUvM4XkEcOk0o8WqEO+tyos=`. Both `heimdall-migrate --version` and `heimdall-keys --version` returned `0.6.0`. |
-| npm registry | Registry publication and its independent install check remain pending in [issue 91](https://github.com/techsavvyash/heimdall/issues/91). Use the GitHub tarball for TypeScript. |
+| npm registry | The [public package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) and the GitHub tarball matched byte for byte. Both the explicit version and `latest` installed as `0.6.0` at publication. See [installation results](https://github.com/techsavvyash/heimdall/issues/91). |
+
+On December 13, 2026, two clean projects used Node 24.13.1 and npm 11.8.0 with separate empty caches and no registry credentials. One installed `@techsavvyash/heimdall-sdk@0.6.0` and the other installed `@techsavvyash/heimdall-sdk`. Each installation and its `npm ci` replay loaded all six entry points. The setup CLI reported `0.6.0` in all four runs.
+
+Both lockfiles recorded the approved archive's SHA-512 integrity value. The public download was 1,010,372 bytes with SHA-256 `bbb92e0144f3278b2240531b10ad98f4dc338dddefeddc1a8dfcec810eb33937`. The paired verifier checked the npm download, all four GitHub assets and the public Go module against the qualified release.
 
 To repeat the public checks from the tagged checkout, set `input` to the retained qualification directory. The example uses a fresh download directory, Node 24.13.1, pnpm 12.10.1 and Go 1.26.11.
 
@@ -25,6 +29,7 @@ cmp "$input/SHA256SUMS" "$artifacts/SHA256SUMS"
 (cd "$artifacts" && shasum -a 256 -c SHA256SUMS)
 pnpm run check:package "$artifacts/techsavvyash-heimdall-sdk-0.6.0.tgz"
 GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org sh scripts/check-go-consumer.sh v0.6.0
+node tests/release/public.mjs "$input"
 ```
 
 ## What passed
@@ -192,5 +197,3 @@ The rehearsals exposed four problems. The fixes are included in this commit.
 - An external Go installation rejected the policy worker's private SDK imports. A separate model compiler now seeds the disposable graph. The external consumer compiles and runs with public imports only.
 - The original performance workload exhausted the disposable audit quota. The benchmark now sets enough capacity during initialization. The ordinary deployment defaults and admission checks are unchanged.
 - An [earlier revision](https://github.com/techsavvyash/heimdall/actions/runs/49032356915) passed in CI. Its benchmark reused a short-lived authenticated principal across 40 serial calls. Under local contention the later checks failed closed. The corrected benchmark authenticates each independent request and keeps the existing freshness limit. The batch comparison authenticates once and records each individual decision.
-
-Once the npm registry serves the same version, run `node tests/release/public.mjs "$input"` at the qualified checkout. The verifier compares the public npm package and GitHub files against these bytes and checks the public Go module's canonical sums and compiled consumer.
