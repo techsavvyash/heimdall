@@ -1,13 +1,10 @@
 ---
-title: Configure workspace roles
+title: Workspace roles
 ---
 
-An enabled role policy
-lets authorized workspace administrators adjust selected predefined
-permissions or manage custom roles within product bounds. The product selects
-each capability independently.
+Start with the [roles in your manifest](sdk/index#define-the-permissions). To let workspace administrators change them at runtime, enable editing for selected roles, creation of custom roles, or both. The product defines the available permissions and the limits for each change.
 
-## Declare the bounds and eligible administrators
+## Allow changes within limits
 
 Add `workspaceRoleControls` to opt in. Set `editPredefined` to allow named
 switches on predefined roles. Set `customRoles.enabled` to allow custom roles
@@ -48,10 +45,10 @@ The owner role's baseline is protected. `protectedPermissions` keeps named
 permissions out of adjustments and custom roles. The current limits are 32
 adjustable pairs per manifest, 24 allowed custom permissions, 32 custom roles
 per workspace, 256 recorded assignments per custom role, and 100 graph
-relationship changes per operation. [[review/authorization/roles|Workspace role contract]]
+relationship changes per operation.
 
-Use [[guides/v06-identity|bound human identity]] and
-[[guides/v06-decisions|verified client ceilings]]. Enable managed PostgreSQL
+Use [a verified session](identity/sessions) and
+[client limits](access/clients). Enable managed PostgreSQL
 workspace and operation storage, membership generations, the pinned OpenFGA
 model, and durable audit. Install the role-policy schema with its readiness
 checks and runtime grants from `contracts/persistence/rolepolicy/README.md`.
@@ -73,7 +70,7 @@ custom role and assigning it are separate actions. Assignment requires a
 configured assignment role on the administrator, authority to confer the
 selected permissions, and current membership for the recipient.
 
-## Initialize a workspace and apply a change
+## Apply a role change
 
 Complete managed onboarding to establish the initial owner. An authorized
 maintenance operator then runs `initialize` or `Initialize` once per workspace
@@ -180,7 +177,7 @@ func EnableEditorPublishing(
 }
 ```
 
-### Manage custom roles
+## Manage custom roles
 
 | Task | TypeScript Promise or Effect | Go |
 | --- | --- | --- |
@@ -252,4 +249,4 @@ confirm the intended change or record the prior state as a failed change. If
 neither state can be proven, the workspace stays closed.
 
 Keep the operation identifier with the product request. An uncertain write
-requires recovery before another change. [[review/contracts/state|Managed recovery and workspace gates]]
+requires recovery before another change. [Recover a write](operations/recovery)

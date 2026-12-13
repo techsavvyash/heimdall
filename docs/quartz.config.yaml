@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=./quartz/plugins/quartz-plugins.schema.json
 configuration:
   pageTitle: Heimdall Docs
-  pageTitleSuffix: ""
+  pageTitleSuffix: " · Heimdall Docs"
   enableSPA: true
-  enablePopovers: true
+  enablePopovers: false
   analytics: null
   locale: en-US
   baseUrl: heimdall-rust.vercel.app
@@ -129,15 +129,28 @@ plugins:
   - source: "@quartz-community/folder-page"
     enabled: true
   - source: "@quartz-community/tag-page"
-    enabled: true
+    enabled: false
   - source: "@quartz-community/explorer"
     enabled: true
     options:
-      title: "Contents"
+      title: "Guides"
       folderDefaultState: collapsed
       folderClickBehavior: link
       useSavedState: false
-      filterFn: '(node) => !["tags", "evidence", "implementation-roadmap", "implementation-phases"].includes(node.slugSegment)'
+      sortFn: |
+        (a, b) => {
+          const order = [
+            "documentation", "demo", "sdk", "identity", "access", "resources", "agents", "operations",
+            "typescript", "go", "effect", "testing",
+            "browser", "devices", "enrollment", "sso", "scim", "sessions",
+            "workspaces", "permissions", "clients", "roles", "tenancy",
+            "policies", "checks", "grants", "discovery",
+            "setup", "credentials", "execution", "delegation", "outbound",
+            "helm", "audit", "recovery", "upgrade", "releases"
+          ]
+          const rank = node => order.includes(node.slugSegment) ? order.indexOf(node.slugSegment) : order.length
+          return rank(a) - rank(b) || a.displayName.localeCompare(b.displayName)
+        }
     layout:
       position: left
       priority: 50
@@ -186,7 +199,7 @@ plugins:
       priority: 30
       group: toolbar
   - source: "@quartz-community/reader-mode"
-    enabled: true
+    enabled: false
     layout:
       position: left
       priority: 35
@@ -277,15 +290,6 @@ layout:
         left: []
         right: []
     content: {}
-    folder:
-      exclude:
-        - reader-mode
-      positions:
-        right: []
-    tag:
-      exclude:
-        - reader-mode
-      positions:
-        right: []
+    folder: {}
     canvas: {}
     bases: {}

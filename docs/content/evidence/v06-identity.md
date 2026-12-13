@@ -3,7 +3,7 @@ title: Phase 2 · Identity and workspace lifecycle
 date: 2026-12-12
 ---
 
-[[review/delivery/plan|Delivery plan]] · [[guides/v06-identity|Integration guide]] · [Tested source](https://github.com/techsavvyash/heimdall/commit/201888de1cba625bd45a22886f3c07c39f799d9d) · [Draft PR](https://github.com/techsavvyash/heimdall/pull/92)
+[[review/delivery/plan|Delivery plan]] · [[guides/identity/index|Integration guide]] · [Tested source](https://github.com/techsavvyash/heimdall/commit/201888de1cba625bd45a22886f3c07c39f799d9d) · [Draft PR](https://github.com/techsavvyash/heimdall/pull/92)
 
 ## A returning employee gets a new approval
 

@@ -3,7 +3,7 @@ title: Phase 5 · Audit delivery, recovery and developer tools
 date: 2026-12-13
 ---
 
-[[review/delivery/plan|Delivery plan]] · [[guides/v06-deployment|Run Documents]] · [[guides/v06-testing|Test an application service]] · [[review/delivery/adoption|Integration choices]]
+[[review/delivery/plan|Delivery plan]] · [[guides/demo|Run Documents]] · [[guides/sdk/testing|Test an application service]] · [[review/delivery/adoption|Integration choices]]
 
 ## A receiver accepts the batch and then returns an error
 
@@ -69,7 +69,7 @@ Restarting Compose or upgrading the chart preserved credentials, identities and 
 
 ### Installed consumer tests
 
-The isolated TypeScript tarball and a Go module installed from the committed tree ran the example service with external networking disabled. Both declined unsupported operations. Separate processes using the same installations against the real adapters rejected an in-memory label as a credential. The verifier compared 12 results per language, including time boundaries, permission snapshots, missing identities and storage failures. Both snippets from the [[guides/v06-testing|application test guide]] also ran with the shared manifest.
+The isolated TypeScript tarball and a Go module installed from the committed tree ran the example service with external networking disabled. Both declined unsupported operations. Separate processes using the same installations against the real adapters rejected an in-memory label as a credential. The verifier compared 12 results per language, including time boundaries, permission snapshots, missing identities and storage failures. Both snippets from the [[guides/sdk/testing|application test guide]] also ran with the shared manifest.
 
 ## Defects caught during integration
 
@@ -89,7 +89,7 @@ The separate Ledger and Support browser tests exercised a 403 refusal, a 204 suc
 
 ## Reproduce the checks
 
-The workstation used Node 24.13.1, pnpm 12.10.1 and Go 1.26.11. The branch jobs reported Docker Compose 2.38.2, Kind 0.31.0, Helm 3.22.1 and Kubernetes 1.35.8. The [service pins](https://github.com/techsavvyash/heimdall/blob/e77c2aabc87d90b8e3b6c4b99e8b87a9d9c3c1a3/deploy/verification/versions.json) select PostgreSQL 17.11, OpenFGA 1.22.0 and ZITADEL 4.19.4. Use a clean Git checkout with Docker, then follow the [[guides/v06-deployment|deployment guide]] for the local tools.
+The workstation used Node 24.13.1, pnpm 12.10.1 and Go 1.26.11. The branch jobs reported Docker Compose 2.38.2, Kind 0.31.0, Helm 3.22.1 and Kubernetes 1.35.8. The [service pins](https://github.com/techsavvyash/heimdall/blob/e77c2aabc87d90b8e3b6c4b99e8b87a9d9c3c1a3/deploy/verification/versions.json) select PostgreSQL 17.11, OpenFGA 1.22.0 and ZITADEL 4.19.4. Use a clean Git checkout with Docker, then follow the [[guides/demo|deployment guide]] for the local tools.
 
 ```sh
 pnpm install --frozen-lockfile

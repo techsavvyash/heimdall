@@ -18,6 +18,21 @@ try {
     const response = await page.goto(site.href);
     assert.equal(response?.status(), 200);
     const panel = page.getByRole("group", { name: `Install the v${version} SDK` });
+    await panel.waitFor();
+    const paths = await page
+      .locator("a")
+      .evaluateAll((links) => links.map((link) => new URL(link.href).pathname));
+    for (const path of [
+      "/documentation",
+      "/demo",
+      "/identity/sso",
+      "/agents/",
+      "/agents/delegation",
+      "/operations/audit",
+      "/operations/releases",
+    ]) {
+      assert(paths.includes(path), `Missing homepage link to ${path}`);
+    }
     const copy = panel.getByRole("button", { name: "Copy install command" });
     const registry = panel.getByRole("link", { name: /View on npm/ });
     const tarball = panel.getByRole("link", { name: "Download tarball" });

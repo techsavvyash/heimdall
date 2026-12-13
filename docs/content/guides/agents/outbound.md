@@ -1,13 +1,13 @@
 ---
-title: Guard outbound operations
+title: Outbound calls
 ---
 
 This example posts a specific report revision to a connected channel. Heimdall authorizes the attempt and records the decision. Your product holds the integration credential, sends the request and records what the provider did.
 
 ## Prepare the backend
 
-1. Set up [[guides/v06-identity|bound identity]] and managed PostgreSQL for the same product and environment. Use the pinned OpenFGA model and durable audit storage. Authenticate the caller through the bound identity or execution API and select the workspace in trusted backend code.
-2. Configure the application client registry through `clientPolicies` in TypeScript or `Options.ClientPolicies` in Go for direct human sessions. For task executions, use `authority.clients` or `AuthorityOptions.Clients` and follow [[guides/v06-delegation|execution binding]]. The guard requires bound identity, managed workspace storage and a client registry. An unsupported configuration produces `invalid_argument` before any resolver or connector runs.
+1. Set up [a verified session](identity/sessions) and managed PostgreSQL for the same product and environment. Use the pinned OpenFGA model and durable audit storage. Authenticate the caller through the bound identity or execution API and select the workspace in trusted backend code.
+2. Configure the application client registry through `clientPolicies` in TypeScript or `Options.ClientPolicies` in Go for direct human sessions. For task executions, use `authority.clients` or `AuthorityOptions.Clients` and follow [execution binding](agents/delegation). The guard requires bound identity, managed workspace storage and a client registry. An unsupported configuration produces `invalid_argument` before any resolver or connector runs.
 3. Declare `report.send` as a workspace permission. This example also uses the resource permissions `export` on reports, `use` on connections and `post` on channels. Configure `resourceManagement` or `ResourceManagement` and the managed resource storage in `contracts/persistence/resources/README.md`. Supply a trusted lookup for current workspace ownership and immutable incarnations. Give each client matching permission ceilings and grant the required OpenFGA rights.
 4. Register the guard in backend code. Keep provider credentials behind the product connector and isolate the connector from untrusted workers. Route workers through the guarded backend entry point. Restrict outbound network access and keep independent credentials out of restricted tasks.
 
@@ -36,9 +36,9 @@ sequenceDiagram
     end
 ```
 
-## TypeScript Promise API
+## TypeScript
 
-The product implements the ports below. For an interactive route, the guard requires a verified authentication time within five minutes. For a worker route, the product verifies its approved execution against the exact effect, and the approval callback also requires execution evidence. Register each route's profile in trusted code.
+Save this example as `report-operation.ts` if you plan to use the Effect version below. Your product implements the ports in this module. For an interactive route, the guard requires a verified authentication time within five minutes. For a worker route, the product verifies its approved execution against the exact effect, and the approval callback also requires execution evidence. Register each route's profile in trusted code.
 
 ```typescript
 import type {
@@ -103,7 +103,7 @@ export function postReport(
 
 Bind the product approval to the workspace, action, exact effect and authorized participant. Use `effectDigest` to identify the resolved effect and `decisionDigest` when the approval also depends on the checked facts. The worker binding checks the verified `executionId`, mode, participants and approved destination and content. Use current approval and assignment records. The guard can run these checks twice during one attempt. Keep them read-only and handle any approval consumption in the product workflow.
 
-## TypeScript Effect API
+## Effect
 
 Use the same operation definition and runtime options. Provide `Heimdall.layer` around the backend lifetime. Build the guarded callable in that scope and run it with the authenticated actor.
 
@@ -127,7 +127,7 @@ export function postFromWorker(
 
 Running the returned Effect performs the checks and dispatch. Pass the HTTP request signal when running the program or in the guard request. Interruption signals the work and waits for finalization. A dispatched connector can still report an unknown outcome.
 
-## Go API
+## Go
 
 Supply the same product resolver and connector. This example registers the interactive profile. For a worker registration, use `TaskBinding` with the trusted assignment verifier, require an execution ID in `Approval`, and leave `RecentAuthMaxAge` at zero. Check recent human authentication when issuing the worker approval if your product requires it.
 

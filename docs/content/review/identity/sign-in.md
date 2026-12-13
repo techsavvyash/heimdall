@@ -8,7 +8,7 @@ aliases:
 
 ## Product-owned screens by default
 
-Every product controls its first-party sign-in, signup, recovery and enrollment screens. The candidate SDK exposes the next permitted step as data. ZITADEL verifies factors. Heimdall enforces policy, binds the transaction and verifies the resulting identity. The [[guides/v06-identity#attach-the-browser-to-your-product|identity integration guide]] shows how to mount these routes.
+Every product controls its first-party sign-in, signup, recovery and enrollment screens. The candidate SDK exposes the next permitted step as data. ZITADEL verifies factors. Heimdall enforces policy, binds the transaction and verifies the resulting identity. The [[guides/identity/browser|identity integration guide]] shows how to mount these routes.
 
 ### One step at a time
 
@@ -54,7 +54,7 @@ The product backend uses ZITADEL’s Login API to attach a verified session to t
 
 ## Native apps and CLIs
 
-The candidate uses the system browser with separate registered public native and CLI clients. The device keeps a fresh S256 PKCE verifier and starts the product flow with its challenge. Heimdall performs the issuer authorization and token exchange through the backend. The device receives an opaque session handle and stores it in protected storage. The local proof uses separate loopback callback listeners. [[guides/v06-identity#sign-in-from-native-apps-and-clis|Native and CLI integration]]
+The candidate uses the system browser with separate registered public native and CLI clients. The device keeps a fresh S256 PKCE verifier and starts the product flow with its challenge. Heimdall performs the issuer authorization and token exchange through the backend. The device receives an opaque session handle and stores it in protected storage. The local proof uses separate loopback callback listeners. [[guides/identity/devices|Native and CLI integration]]
 
 ## Enabled methods
 

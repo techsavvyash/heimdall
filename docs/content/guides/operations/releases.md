@@ -1,8 +1,8 @@
 ---
-title: Heimdall v0.6.0 changelog
+title: Release notes
 ---
 
-[Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) ships the TypeScript package `@techsavvyash/heimdall-sdk` as a checksummed ESM tarball and the Go module at `sdk/go/v0.6.0`. The three operator commands report their version with `--version`. Follow the [[guides/v06-migration|migration guide]] to install the SDKs and plan your production cutover.
+[Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) is available on [npm](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) and as the Go module `github.com/techsavvyash/heimdall/sdk/go@v0.6.0`. [Install the SDK](documentation#install-the-sdk) or [upgrade from v0.5](operations/upgrade).
 
 ## Changes that require migration
 
@@ -17,8 +17,6 @@ title: Heimdall v0.6.0 changelog
 - Added session listing, refresh and scoped revocation for a family, a subject or a verified client. Local cutoff and issuer cleanup have separate outcomes. Workspace authentication age and idle settings use revisioned product-controlled policies.
 - Added an authorized workspace membership directory for humans and agents, with scoped pagination and optional identity enrichment. The product owns cross-system search and filtering.
 
-See the [[guides/v06-identity|identity integration guide]] and [[design/enterprise-contract|enterprise contract]].
-
 ## Agents and authorization
 
 - Added logical agent registration, separately revocable machine slots, credential rotation and optional verified SPIFFE workload proof. Registration gives an identity with zero business permissions. Selective credential revocation preserves sibling credentials and memberships.
@@ -27,8 +25,6 @@ See the [[guides/v06-identity|identity integration guide]] and [[design/enterpri
 - Added managed resource incarnations, relation changes and discovery with current membership generations. Both SDKs accept portable typed policies from JSON, YAML and native builders, with trusted per-request facts and backend resolvers. The product owns business facts and consumption.
 - Added product-bounded workspace role editing and custom roles with revision checks. Guarded outbound operations authorize the exact effect before product dispatch and capture durable evidence for recovery.
 
-See the [[guides/v06-agents|agent guide]], [[guides/v06-delegation|delegation guide]], [[guides/v06-decisions|decision guide]], [[guides/v06-resources|resource guide]], [[guides/v06-roles|role guide]] and [[guides/v06-outbound|outbound guide]].
-
 ## SDKs and operations
 
 - TypeScript adds the typed `/effect` entry point alongside the Promise API. The two entry points and the Go SDK use the same scoped policy, storage and error contracts. Core constructors, workspace and resource checks, managed membership and ownership operations, and recovery remain available where the deployment meets the current readiness requirements.
@@ -36,12 +32,10 @@ See the [[guides/v06-agents|agent guide]], [[guides/v06-delegation|delegation gu
 - Durable decisions, role and ownership changes, managed write recovery and SIEM delivery retain the shared audit contract. Uncertain dispatched writes keep affected workspaces gated until authoritative reconciliation. SIEM delivery retries preserve immutable event identities.
 - Compose and Helm deploy ZITADEL, Login UI and OpenFGA for embedded product backends. The Documents example demonstrates a session handoff between TypeScript and Go against shared deployment state.
 
-See the [[guides/v06-testing|testing guide]], [[guides/v06-deployment|deployment guide]] and [[design/audit-contract|audit contract]].
+## Supported versions and limits
 
-## Scope limits and qualification
+Node 24+ and Go 1.24+ are the SDK runtime baselines. The pinned service set is PostgreSQL 17.11, OpenFGA 1.22.0 and ZITADEL with Login UI 4.19.4. SPIFFE integration requires a trusted verifier for your workload. Operating SPIRE and isolating workload credentials are deployment responsibilities.
 
-Node 24+ and Go 1.24+ are the SDK runtime baselines. The pinned service set is PostgreSQL 17.11, OpenFGA 1.22.0 and ZITADEL with Login UI 4.19.4. The SPIFFE evidence uses verified mutual TLS peers and separate keys for one workload. Operating SPIRE and isolating workload credentials are deployment responsibilities.
+Phone-only OTP, SMS authentication, additional identity platforms, directory group-to-role synchronization, arbitrary cross-workspace sharing, extra database adapters and new reporting APIs are outside this release. The product supplies its UI, invitation and consumption workflows, delivery scheduling and connector credentials.
 
-Phone-only OTP, SMS authentication, additional identity platforms, directory group-to-role synchronization, arbitrary cross-workspace sharing, extra database adapters and new reporting APIs remain deferred. The product supplies its UI, invitation and consumption workflows, delivery scheduling and connector credentials.
-
-The [[evidence/v06-contract-migration|migration checkpoint]], [[evidence/v06-identity|identity checkpoint]], [[evidence/v06-authority|authority checkpoint]], [[evidence/v06-policy|policy checkpoint]] and [[evidence/v06-operations|operational checkpoint]] identify the revisions and services exercised. The [[evidence/v06-release|paired release report]] identifies the published files and installation checks.
+[Configure sign-in](identity/index) · [Check permissions](access/permissions) · [Connect an agent](agents/index)

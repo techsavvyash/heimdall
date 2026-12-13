@@ -1,6 +1,13 @@
 # Heimdall website
 
-Vite builds the React [homepage](https://heimdall-rust.vercel.app/) from `packages/homepage/`. Quartz generates the [documentation](https://heimdall-rust.vercel.app/documentation) from `docs/content/documentation.md`. The guides in `content/guides/` cover integration. Design decisions and test results live in `content/review/`, `content/design/` and `content/evidence/`.
+Vite builds the React [homepage](https://heimdall-rust.vercel.app/) from `packages/homepage/`. Quartz publishes **only** [`content/guides/`](content/guides/) at [Documentation](https://heimdall-rust.vercel.app/documentation). Start at [Get started](content/guides/documentation.md).
+
+## Where to write
+
+- **Integrating an SDK** belongs under `content/guides/`. Pick the task that a reader is trying to complete. Put setup and language examples in `sdk/`, sign-in and enrollment in `identity/`, and permissions and workspaces in `access/`. The remaining sections cover `resources/`, `agents/` and `operations/`.
+- **Working on Heimdall** belongs outside that folder. Keep [design decisions](content/design/), [review contracts](content/review/), [test evidence](content/evidence/) and [implementation plans](content/implementation-phases.md) in the repository. They stay out of the published HTML, search results, feed and sitemap.
+
+Use short, stable filenames. Link new guides from their section’s `index.md` and add their slug to the reading order in `quartz.config.yaml`. For a moved guide, add its previous slug to [`redirects.json`](redirects.json). The empty key is the default destination. Add an entry for each heading that moved to another page or changed its anchor. Unchanged fragment identifiers carry over automatically.
 
 ## Local development
 
@@ -22,7 +29,7 @@ The homepage and repository README use `packages/homepage/src/helm.svg`. Quartz 
 
 Run `node scripts/check-homepage-install.mjs` against the Vite homepage. Pass the Vite URL if it uses a port other than 5173. The check verifies the npm and tarball links and compares the displayed and copied commands for both SDKs on desktop and mobile. Repeat it with the public URL after promotion.
 
-Run `pnpm run check` from the repository root. The docs build checks Mermaid syntax in the source and generated HTML. Verify the paths to the release files, setup guide and documentation. Confirm that following the title link back to the homepage reloads its install controls. Keep the version in `packages/homepage/src/main.jsx` and the upgrade guide aligned with the public SDKs.
+Run `pnpm run check` from the repository root. The docs build checks Mermaid syntax in the source and generated HTML. It verifies that every guide can be reached from Get started, checks internal links and redirects, and compares the build and search index to the public source tree. Verify the paths to the release files, setup guide and documentation. Confirm that following the title link back to the homepage reloads its install controls. Keep the version in `packages/homepage/src/main.jsx` and the upgrade guide aligned with the public SDKs.
 
 ## Publish with the Vercel CLI
 
@@ -42,7 +49,7 @@ Check that the file list contains only `public/` and `vercel.json`. Stage the pr
 ```sh
 vercel curl / --deployment "$deployment" --scope techsavvyashs-projects
 vercel curl /documentation --deployment "$deployment" --scope techsavvyashs-projects
-vercel curl /review/ --deployment "$deployment" --scope techsavvyashs-projects
+vercel curl /sdk/typescript --deployment "$deployment" --scope techsavvyashs-projects
 vercel promote "$deployment" --scope techsavvyashs-projects
 ```
 

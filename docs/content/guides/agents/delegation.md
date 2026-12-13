@@ -1,17 +1,17 @@
 ---
-title: Delegate and instruct executions
+title: Delegation
 ---
 
-Use delegation when the executor acts with another principal’s authority. Use instructions when the executor acts with its own authority at someone else’s request. Both modes restrict the task and record who initiated it.
+Use delegation when the executor acts with another principal’s authority. Use instructions when the executor acts with its own authority at someone else’s request. Both modes restrict the task and record who initiated it. A human or an agent can be a grantor or a recipient. Start with the [three execution modes](agents/index).
 
-## Wire the product backend
+## Configure task permissions
 
-Start with [[guides/v06-identity|bound identity]] for the same product and environment. Use managed PostgreSQL, the pinned OpenFGA model and durable audit. Stage the membership generation schema in `contracts/persistence/managed/0004.sql` and the delegation schema in `contracts/persistence/delegation/0001.sql` with their runtime grants. Set up [[guides/v06-agents|Agent authentication]] when a client serves agents.
+Start with [a verified session](identity/sessions) for the same product and environment. Use managed PostgreSQL, the pinned OpenFGA model and durable audit. Stage the membership generation schema in `contracts/persistence/managed/0004.sql` and the delegation schema in `contracts/persistence/delegation/0001.sql` with their runtime grants. Set up [agent authentication](agents/index) when a client serves agents.
 
 - Declare the business permission and any handoff permissions in the manifest. Use managed workspace membership and role administration to enroll each participant and assign the permissions they need. Agent registration gives the logical subject an identity with zero business grants. The grantor, recipient, initiator and executor must satisfy the current membership and role checks for their part of the operation.
 - Configure every verified application client in `authority.clients` or `AuthorityOptions.Clients`. Each entry declares allowed principal kinds, execution modes and exact permission ceilings. An allow requires a matching client rule and current OpenFGA authority. A workspace permission and a resource permission use distinct rules. `delegateWith` and `requestWith` name separate workspace permissions on the caller. When configured, `recipientWith` is a workspace permission on the intended recipient or executor.
 - Supply a trusted `resolveTask` or `ResolveTask` that loads the approved targets and deadline for the verified assignment. For restricted human executions, supply `verifyHumanWorkload` or `VerifyHumanWorkload` to prove the assignment alongside the caller's bound session. Agent invocations use the host verifier from the agent guide. If a participant needs current enterprise sign-in evidence, supply their own bound session through `participantSession` or `ParticipantSession`.
-- Choose a resource profile before binding tasks. With [[guides/v06-resources|managed resources]], configure the product lookup through `resourceManagement` or `ResourceManagement`, place immutable incarnation IDs in task targets, and use the scoped business ID for each resource check. Pass the selected incarnation to that check and to the product's protected transaction. The legacy examples below use the immutable ID as the product's resource key and use `resourceAccess` or `ResourceAccess` for the binding and lifecycle check.
+- Choose a resource profile before binding tasks. With [managed resources](resources/index), configure the product lookup through `resourceManagement` or `ResourceManagement`, place immutable incarnation IDs in task targets, and use the scoped business ID for each resource check. Pass the selected incarnation to that check and to the product's protected transaction. The legacy examples below use the immutable ID as the product's resource key and use `resourceAccess` or `ResourceAccess` for the binding and lifecycle check.
 
 The following policy entries assume `read` is a permission on the `document` resource type. Declare the three `documents.*` permissions shown below as workspace permissions. Include these entries in the complete client registry and retain any separate administration permissions the clients need.
 
@@ -65,9 +65,9 @@ sequenceDiagram
     S-->>H: Release the protected action when allowed
 ```
 
-## TypeScript Promise API
+## TypeScript
 
-Authenticate the grantor or initiator before entering these handlers. Generate stable operation IDs and authority IDs on the backend. The host uses the returned `id` to issue a credential for the selected mode, workspace, recipient and task. See [[guides/v06-agents|Agent authentication]] for the machine challenge and credential exchange.
+Authenticate the grantor or initiator before entering these handlers. Generate stable operation IDs and authority IDs on the backend. The host uses the returned `id` to issue a credential for the selected mode, workspace, recipient and task. See [agent authentication](agents/index) for the machine challenge and credential exchange.
 
 ```typescript
 import {
@@ -123,7 +123,7 @@ export async function requireRead(
 
 For a workspace action, use a target with only `permission` and call `tenant.require` with that permission. Bind once for the approved assignment. Authenticate each protected invocation with its current workload evidence.
 
-### TypeScript Effect API
+## Effect
 
 The Effect service uses the same runtime options and supplies cancellation from the running program. Its tenant exposes the same delegation and instruction methods.
 
@@ -143,7 +143,7 @@ export function requireRead(credential: ExecutionCredential, workspaceId: string
 }
 ```
 
-## Go API
+## Go
 
 Use the same mode and target selection in your trusted host. The examples accept a task credential already issued for that assignment.
 

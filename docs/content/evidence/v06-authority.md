@@ -3,7 +3,7 @@ title: Phase 3 · Agents and delegated authority
 date: 2026-12-12
 ---
 
-[[review/delivery/plan|Delivery plan]] · [[guides/v06-agents|Integrate an agent]] · [[guides/v06-delegation|Delegate a task]] · [Tested source](https://github.com/techsavvyash/heimdall/commit/2eacfceec23d63d2f82590f4a3deea41bfd98df6)
+[[review/delivery/plan|Delivery plan]] · [[guides/agents/index|Integrate an agent]] · [[guides/agents/delegation|Delegate a task]] · [Tested source](https://github.com/techsavvyash/heimdall/commit/2eacfceec23d63d2f82590f4a3deea41bfd98df6)
 
 ## One agent, two concurrent tasks
 
