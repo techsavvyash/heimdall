@@ -2,135 +2,154 @@ name: Workspace checks
 
 on:
   push:
+    branches: [main]
   pull_request:
+  merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: checks-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  workspace:
-    runs-on: ubuntu-latest
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      sdk_guide: ${{ steps.scope.outputs.sdk_guide }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+        with:
+          # A PR merge commit has the base as its first parent. A push may span many commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
+      - id: scope
+        name: Check the complete diff against the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/ci-scope.mjs
+
+  workspace:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
         with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
+          go: ${{ needs.changes.outputs.full != 'false' }}
+          chromium: "true"
       - name: Run workspace quality and boundary gates
+        if: needs.changes.outputs.full != 'false'
         run: pnpm run check
+      - name: Check the homepage, guides, Mermaid diagrams and acceptance inventory
+        if: needs.changes.outputs.full == 'false'
+        run: pnpm run check:site
+      - name: Verify the executable Effect guide against the packed SDK
+        if: needs.changes.outputs.full == 'false' && needs.changes.outputs.sdk_guide == 'true'
+        run: pnpm run build && pnpm run check:package
+      - name: Exercise the built homepage and guides on desktop and mobile
+        run: pnpm run test:site
 
   functional:
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
-      - name: Install Chromium and host tools for disposable checks
+          chromium: "true"
+      - name: Ensure host tools for disposable checks
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client openssl
-          pnpm exec playwright install --with-deps --only-shell chromium
+          if ! command -v psql || ! command -v openssl; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client openssl
+          fi
       - name: Prove issuer behavior on two clean databases
         run: pnpm run test:issuer
-      - name: Check session cutoffs between independent TypeScript and Go processes
-        run: pnpm run test:bindings
       - name: Exercise the Ledger and Support products in a browser
         run: pnpm run test:functional
 
   identity:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup
+      - name: Verify the pinned issuer and public SDK identity matrix
+        run: pnpm run test:identity
+
+  sessions:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
-      - name: Install Chromium for product sign-in and native callbacks
-        run: pnpm exec playwright install --only-shell chromium
+          chromium: "true"
       - name: Read mixed human and agent pages from the pinned authorization service
         run: sh tests/integration/membership-directory-local.sh
       - name: Check session policy and recovery under contested writes
         run: pnpm run test:sessions
-      - name: Verify the pinned issuer and public SDK identity matrix
-        run: pnpm run test:identity
+      - name: Check session cutoffs between independent TypeScript and Go processes
+        run: pnpm run test:bindings
       - name: Exercise custom screens and recovery on independent processes
         run: pnpm run test:identity:browser
 
   authority:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - name: Verify generation upgrades, storage receipts and policy migrations
         run: pnpm run test:authority:storage
       - name: Verify machine credentials, delegation, instructions and durable decisions
         run: pnpm run test:authority
-      - name: Run isolated consumers offline and compare helpers with both real SDKs
-        run: pnpm run test:helpers
 
   policy:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - name: Verify managed policy, resources, recovery and outbound decisions
-        run: pnpm run test:policy
+        run: pnpm run test:policy --parallel
+
+  operations:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
       - name: Reconcile audit, SIEM and managed recovery across SDKs
-        run: node tests/identity/operations.mjs
+        run: pnpm run test:operations
+      - name: Run isolated consumers offline and compare helpers with both real SDKs
+        run: node tests/identity/helpers-offline.mjs --compare
 
   developer-stack:
     name: Developer stack (${{ matrix.stack }})
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -139,27 +158,19 @@ jobs:
         stack: [compose, helm]
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
+          chromium: "true"
       - name: Install Kind
         if: matrix.stack == 'helm'
         run: go install sigs.k8s.io/kind@v0.31.0
-      - name: Install headless Chromium
-        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Check a clean developer deployment and repeat the upgrade
         run: bash tests/adoption/stack.sh ${{ matrix.stack }}
 
   customer-federation:
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -171,21 +182,13 @@ jobs:
         run: docker run --rm --network none heimdall-federation:local
 
   service-faults:
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: sdk/go/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - name: Run SDK and persistence fault scenarios against pinned services
         env:
           HEIMDALL_PROBE_PINNED_ADMIN: "1"
@@ -201,7 +204,10 @@ jobs:
         run: python3 tests/integration/key-rotation.py
 
   postgres-migrations:
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       matrix:
         image:
@@ -209,10 +215,9 @@ jobs:
           - postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/setup
         with:
-          go-version-file: sdk/go/go.mod
-          cache: false
+          node: "false"
       - run: python3 tests/integration/audit-upgrade-schema.py
         env:
           HEIMDALL_PROBE_POSTGRES_IMAGE: ${{ matrix.image }}
