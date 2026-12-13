@@ -21,6 +21,20 @@ pnpm run docs:dev
 
 Open http://localhost:8080/documentation. Start `pnpm run homepage:dev` in a second terminal. Vite serves the homepage and links to Quartz on port 8080. Set `VITE_HERO=portrait` to preview the alternate artwork. The default is `portal`.
 
+## Check a website change
+
+Run these commands from the repository root to test the production build locally.
+
+```sh
+pnpm exec playwright install --only-shell chromium
+pnpm run check:site
+pnpm run test:site
+```
+
+The first command installs the browser. Repeat it when Playwright changes. The site check validates formatting, imports, acceptance records, homepage tests, Mermaid diagrams and guide links, then builds the combined site. The browser check starts a temporary preview of that build and tests navigation, search, the graph and install controls on desktop and mobile.
+
+CI uses this path for changes confined to the website, its browser checks and the root README. An edit to the Effect guide also runs its examples against the packaged SDK. Mixed changes, missing comparison commits and manual runs get the full suite. The local pre-push hook still runs `pnpm run check`.
+
 ## Verify a release
 
 With Quartz running, use `pnpm exec playwright install --only-shell chromium` once, then run `node scripts/check-docs-navigation.mjs` from the repository root. This opens fresh desktop and mobile sessions to verify the article title, section links and favicon on top-level and nested pages. Pass the deployed site URL as the first argument to repeat the check after promotion.

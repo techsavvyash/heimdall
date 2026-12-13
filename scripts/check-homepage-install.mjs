@@ -19,6 +19,8 @@ try {
     assert.equal(response?.status(), 200);
     const panel = page.getByRole("group", { name: `Install the v${version} SDK` });
     await panel.waitFor();
+    const nav = page.getByRole("navigation", { name: "Main" });
+    assert.equal(await nav.locator('a[href$="/agents/"]').count(), 0);
     const paths = await page
       .locator("a")
       .evaluateAll((links) => links.map((link) => new URL(link.href).pathname));
@@ -26,7 +28,6 @@ try {
       "/documentation",
       "/demo",
       "/identity/sso",
-      "/agents/",
       "/agents/delegation",
       "/operations/audit",
       "/operations/releases",

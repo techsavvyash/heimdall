@@ -57,7 +57,28 @@ try {
           "Install commands should wrap on narrow screens",
         );
 
+        await page.locator(".graph-container canvas").waitFor({ state: "visible" });
+        const backlinks = page.locator(".backlinks a.internal");
+        assert((await backlinks.count()) > 0, "Expected links back to this guide");
+        await page.getByRole("button", { name: "Global Graph" }).click();
+        const expanded = page.locator(".global-graph-container canvas");
+        await expanded.waitFor({ state: "visible" });
+        await page.keyboard.press("Escape");
+        await expanded.waitFor({ state: "hidden" });
+        await page.evaluate(() => globalThis.scrollTo(0, 0));
+
         if (width === 390) await page.locator(".mobile-explorer").click();
+        const folder = page.locator('.folder-container[data-folderpath="sdk/index"]');
+        const arrow = folder.locator(".folder-icon");
+        const link = folder.locator("a.folder-button");
+        const arrowBox = await arrow.boundingBox();
+        const linkBox = await link.boundingBox();
+        assert(
+          arrowBox && linkBox && arrowBox.x < linkBox.x,
+          "Expected the folder control on the left",
+        );
+        await arrow.click();
+        await page.locator('a.nav-file-title[href="/sdk/go"]').waitFor({ state: "visible" });
         await page.locator('a.folder-button[href="/sdk/"]').click();
         await page.getByRole("heading", { name: "SDK setup", exact: true }).waitFor();
         if (width === 390) await page.locator(".mobile-explorer").click();

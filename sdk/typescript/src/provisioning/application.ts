@@ -3,7 +3,7 @@ import { validateEndpoint, validClientId } from "../internal/endpoints.js";
 import { bounded } from "../internal/audited-decision.js";
 import { HeimdallError } from "../internal/errors.js";
 import { setupJournal } from "./journal.js";
-import { providerId, zitadel } from "./zitadel.js";
+import { providerId, readZitadel, zitadel } from "./zitadel.js";
 
 const service = "/zitadel.application.v2.ApplicationService/";
 const web = "OIDC_APP_TYPE_WEB";
@@ -64,7 +64,8 @@ export async function provisionApplication(pool: Pool, options: Options, signal:
   const conflict = () => new HeimdallError("conflict", step.dispatchId);
   if (step.state === "confirmed" && step.resourceId !== applicationId) throw conflict();
   let createdClientId: string | undefined;
-  if (step.state === "claimed" && !existingApplicationId) {
+  const creating = step.state === "claimed" && !existingApplicationId;
+  if (creating) {
     try {
       const created = await call<{
         applicationId: string;
@@ -103,9 +104,11 @@ export async function provisionApplication(pool: Pool, options: Options, signal:
     }
   }
   const observed = (
-    await call<{ application?: Record<string, unknown> }>(service + "GetApplication", {
-      applicationId,
-    })
+    await readZitadel(creating, signal, () =>
+      call<{ application?: Record<string, unknown> }>(service + "GetApplication", {
+        applicationId,
+      }),
+    )
   )?.application;
   if (!observed) throw step.state === "confirmed" || existingApplicationId ? conflict() : unknown();
   const oidc = observed.oidcConfiguration as Record<string, unknown> | undefined;

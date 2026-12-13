@@ -86,7 +86,8 @@ func provisionApplication(ctx context.Context, db *sql.DB, o applicationOptions)
 	}
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var createdClientID string
-	if step.State == "claimed" && o.existingApplicationID == "" {
+	creating := step.State == "claimed" && o.existingApplicationID == ""
+	if creating {
 		var created struct {
 			ApplicationID     string
 			OIDCConfiguration oidcApplication
@@ -109,7 +110,9 @@ func provisionApplication(ctx context.Context, db *sql.DB, o applicationOptions)
 			OIDCConfiguration                     *oidcApplication
 		}
 	}
-	found, err := zitadelCall(ctx, client, o.issuer, o.token, applicationService+"GetApplication", map[string]string{"applicationId": id}, &observed)
+	found, err := readZitadel(ctx, creating, func() (bool, error) {
+		return zitadelCall(ctx, client, o.issuer, o.token, applicationService+"GetApplication", map[string]string{"applicationId": id}, &observed)
+	})
 	if err != nil {
 		return empty, err
 	}

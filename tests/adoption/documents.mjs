@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { HeimdallError } from "../../sdk/typescript/dist/index.js";
 import { evidence } from "../acceptance/evidence.mjs";
 import { exercise, verifyLaunchers } from "./documents-browser.mjs";
 import { empty, products, restore, save } from "./products.mjs";
@@ -116,6 +117,18 @@ try {
   const location = error.stack?.match(
     /\/(documents-browser|documents|products|evidence|seed-workspace|provision|database)\.mjs:\d+:\d+/,
   )?.[0];
-  console.error("Adoption check failed", stack, stage, step, location ?? "");
+  // Keep tokens, provider responses and deployment paths out of the workflow log.
+  const operation = error.stack?.match(
+    /\bat (?:async )?(provisionApplication|provisionProject|provisionOpenFGA)\b/,
+  )?.[1];
+  console.error(
+    "Adoption check failed",
+    stack,
+    stage,
+    step,
+    location ?? "",
+    operation ?? "",
+    error instanceof HeimdallError ? error.code : "",
+  );
   process.exitCode = 1;
 }

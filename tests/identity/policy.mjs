@@ -14,19 +14,32 @@ import { policyObserver } from "./policy-evidence.mjs";
 import { snapshots } from "./policy-snapshots.mjs";
 
 const processMode = process.argv[2] === "--process";
+const parallel = process.argv[2] === "--parallel";
 const policyProof = { pairs: [], checks: 0 };
 const results = evidence();
-let stage = "startup";
-function report(mark) {
-  if (mark === "checked") policyProof.checks++;
-  else {
-    stage = mark;
-    if (!processMode) console.log("Policy stage", mark, policyProof.checks);
-  }
+function progress() {
+  let stage = "startup";
+  return {
+    stage: () => stage,
+    report(mark) {
+      if (mark === "checked") policyProof.checks++;
+      else {
+        stage = mark;
+        if (!processMode) console.log("Policy stage", mark, policyProof.checks);
+      }
+    },
+  };
 }
 
-try {
-  await withIdentityLab(
+async function profiles(lab) {
+  lab.report("role-profiles");
+  await roleProfiles(lab, results, processMode);
+  lab.report("resource-profiles");
+  await resourceProfiles(lab, results, processMode);
+}
+
+function primary(report) {
+  return withIdentityLab(
     processMode,
     report,
     async (lab) => {
@@ -67,10 +80,7 @@ try {
         );
         policyProof.pairs.push(pair.join("-"));
       }
-      report("role-profiles");
-      await roleProfiles(lab, results, processMode);
-      report("resource-profiles");
-      await resourceProfiles(lab, results, processMode);
+      if (!parallel) await profiles(lab);
       report("products");
       await products(lab, references, results);
       report("audit");
@@ -79,11 +89,35 @@ try {
     },
     { resources: "policy", signal: AbortSignal.timeout(900000) },
   );
+}
+
+const main = progress();
+const profile = progress();
+let failed = main;
+try {
+  // Separate databases, issuer and fault proxies. Wait for both cleanups,
+  // then require the same combined evidence as sequential qualification.
+  const tasks = [primary(main.report)];
+  if (parallel) {
+    tasks.push(
+      withIdentityLab(false, profile.report, profiles, {
+        resources: "policy",
+        signal: AbortSignal.timeout(900000),
+      }),
+    );
+  }
+  const outcomes = await Promise.allSettled(tasks);
+  for (const [i, outcome] of outcomes.entries()) {
+    if (outcome.status === "rejected") {
+      failed = i === 0 ? main : profile;
+      throw outcome.reason;
+    }
+  }
   assert.equal(policyProof.pairs.length, 4);
   results.finish(process.env.HEIMDALL_POLICY_EVIDENCE, 140);
   console.log(JSON.stringify({ policyProof }));
 } catch (error) {
-  console.error("Policy qualification failed at " + stage);
+  console.error("Policy qualification failed at " + failed.stage());
   if (!processMode) {
     console.error(error.name, error.code ?? "-", policyProof.checks);
     console.error(
