@@ -5,6 +5,7 @@ import title from "./title.svg";
 import "./style.css";
 
 const sdkVersion = "0.6.0";
+const npmPackage = "@techsavvyash/heimdall-sdk";
 const repository = "github.com/techsavvyash/heimdall";
 const repositoryUrl = `https://${repository}`;
 const releaseTag = `sdk/go/v${sdkVersion}`;
@@ -15,7 +16,9 @@ function InstallPanel() {
   const [status, setStatus] = useState("");
   const code = useRef(null);
   const timer = useRef(null);
-  const command = go ? `go get ${repository}/sdk/go@v${sdkVersion}` : `npm install ./${tarball}`;
+  const command = go
+    ? `go get ${repository}/sdk/go@v${sdkVersion}`
+    : `npm install ${npmPackage}@${sdkVersion}`;
 
   useEffect(() => {
     setStatus("");
@@ -69,10 +72,11 @@ function InstallPanel() {
         </button>
       </div>
       <div className="hint" hidden={go}>
+        <a href={`https://www.npmjs.com/package/${npmPackage}/v/${sdkVersion}`}>View on npm ↗</a>
+        {" · "}
         <a download href={`${repositoryUrl}/releases/download/${releaseTag}/${tarball}`}>
-          ↓ Download the tarball
-        </a>{" "}
-        first, then run in the same directory.
+          Download tarball
+        </a>
       </div>
       <output aria-live="polite">{status}</output>
     </div>

@@ -18,7 +18,9 @@ Open http://localhost:8080/documentation. Start `pnpm run homepage:dev` in a sec
 
 With Quartz running, use `pnpm exec playwright install --only-shell chromium` once, then run `node scripts/check-docs-navigation.mjs` from the repository root. This opens fresh desktop and mobile sessions to verify that the sidebar keeps the article title and direct section links in view. Pass the deployed site URL as the first argument to repeat the check after promotion.
 
-Run `pnpm run check` from the repository root. The docs build checks Mermaid syntax in the source and generated HTML. Preview the homepage on desktop and mobile, try both install tabs and verify the paths to the release files, setup guide and documentation. Confirm that following the title link back to the homepage reloads its install controls. Keep the version in `packages/homepage/src/main.jsx` and the upgrade guide aligned with the public SDKs.
+Run `node scripts/check-homepage-install.mjs` against the Vite homepage. Pass the Vite URL if it uses a port other than 5173. The check verifies the npm and tarball links and compares the displayed and copied commands for both SDKs on desktop and mobile. Repeat it with the public URL after promotion.
+
+Run `pnpm run check` from the repository root. The docs build checks Mermaid syntax in the source and generated HTML. Verify the paths to the release files, setup guide and documentation. Confirm that following the title link back to the homepage reloads its install controls. Keep the version in `packages/homepage/src/main.jsx` and the upgrade guide aligned with the public SDKs.
 
 ## Publish with the Vercel CLI
 
