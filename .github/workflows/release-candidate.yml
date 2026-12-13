@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - "sdk/go/v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing SDK tag to recheck after a probe correction
+        required: true
+        type: string
+      qualified_commit:
+        description: Full qualified commit SHA that the tag must resolve to
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,8 +23,25 @@ jobs:
   candidate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      RELEASE_SHA: ${{ inputs.qualified_commit || github.sha }}
     steps:
       - uses: actions/checkout@v7
+      - name: Pin a manual recheck to the original release
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RELEASE_TAG" =~ ^sdk/go/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$RELEASE_SHA"
+          # A probe-only retry cannot certify changes to SDKs, contracts or other tests.
+          git diff --exit-code --stat "$RELEASE_SHA" "$GITHUB_SHA" -- . \
+            ':!README.md' ':!docs/' ':!tests/release/README.md' ':!tests/integration/resource-model.mjs' \
+            ':!.github/workflows/checks.yml' ':!.github/workflows/release-candidate.yml'
+          git checkout --detach "$RELEASE_SHA"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -28,7 +55,8 @@ jobs:
       - name: Verify paired versions
         shell: bash
         run: |
-          version=${GITHUB_REF_NAME#sdk/go/v}
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          version=${RELEASE_TAG#sdk/go/v}
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || exit 1
           test "$version" = "$(node -p 'require("./sdk/typescript/package.json").version')"
           if [[ "$version" != *-rc.* ]]; then
@@ -59,28 +87,38 @@ jobs:
           git fetch --no-tags --depth=1 origin refs/tags/sdk/go/v0.5.0:refs/tags/sdk/go/v0.5.0
           python3 tests/integration/v06-contract-migration.py
       - name: Verify product resource authorization against pinned OpenFGA
-        run: sh tests/integration/resource-model-local.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            trap 'git restore -- tests/integration/resource-model.mjs' EXIT
+            git show "$GITHUB_SHA:tests/integration/resource-model.mjs" > tests/integration/resource-model.mjs
+          fi
+          sh tests/integration/resource-model-local.sh
       - name: Verify Go module tag in a clean consumer
-        run: sh scripts/check-go-consumer.sh "${GITHUB_REF_NAME#sdk/go/}"
+        run: sh scripts/check-go-consumer.sh "${RELEASE_TAG#sdk/go/}"
       - name: Recover the qualified files for this exact revision
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&status=success&per_page=100")
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RELEASE_SHA&status=success&per_page=100")
           read -r run attempt < <(jq -er --arg repo "$GITHUB_REPOSITORY" '
             [.workflow_runs[] | select(.path == ".github/workflows/qualification.yml"
               and .head_repository.full_name == $repo
               and (.event == "push" or .event == "workflow_dispatch"))][0]
             | select(. != null) | [.id,.run_attempt] | @tsv' <<< "$runs")
           input="$RUNNER_TEMP/qualified"
-          gh run download "$run" --name "qualified-$GITHUB_SHA-$attempt" --dir "$input"
+          gh run download "$run" --name "qualified-$RELEASE_SHA-$attempt" --dir "$input"
           test "gha-$run-$attempt" = "$(jq -r '.runId' "$input/candidate.json")"
-          node tests/release/candidate.mjs verify "$input"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(jq -r '.commit' "$input/candidate.json")" = "$RELEASE_SHA"
+          # The verifier compares the actual checkout with the release SHA, even on manual runs.
+          GITHUB_SHA="$RELEASE_SHA" node tests/release/candidate.mjs verify "$input"
           node tests/acceptance/check.mjs qualify "$input/candidate.json" "$input/results.json"
           python3 tests/release/archive.py --compare "$input"/*.tgz "$input"/*.zip "$input"/*.tar.gz
-          pnpm run check:package "$input/techsavvyash-heimdall-sdk-${GITHUB_REF_NAME#sdk/go/v}.tgz"
+          pnpm run check:package "$input/techsavvyash-heimdall-sdk-${RELEASE_TAG#sdk/go/v}.tgz"
           (cd "$input" && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:

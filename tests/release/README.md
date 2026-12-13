@@ -52,3 +52,15 @@ After publication, run the following read-only verifier from the approved checko
 ```sh
 node tests/release/public.mjs "$input"
 ```
+
+## Repeat the tag check after a resource probe correction
+
+A failed tag run stays in the release history. Keep the module tag and all qualified bytes immutable. If only the OpenFGA resource probe needed correction, use **Paired SDK build** on a reviewed revision with the corrected probe. Supply the full tag and commit from the qualified manifest.
+
+```sh
+gh workflow run release-candidate.yml --ref main \
+  -f release_tag=sdk/go/v0.6.0 \
+  -f qualified_commit=4221f8aa502ac80dd53bfaaf80d75afdd6d2888a
+```
+
+The workflow checks the tag target, rejects differences outside the probe, its CI configuration and documentation, and runs the suite from the tagged checkout. The updated resource probe runs only for the OpenFGA step. The workflow restores the original test, verifies the clean checkout, and retrieves the artifacts qualified for the original commit. Record both runs in the release report. Changes to the runtime, fixtures or any other gate require a new qualification.
