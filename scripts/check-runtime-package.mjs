@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
-const work = mkdtempSync(join(tmpdir(), "heimdall-consumer-"));
+const scratch = mkdtempSync(join(tmpdir(), "heimdall-consumer-"));
+const work = join(scratch, "promise");
 const run = (command, args, cwd = work) => execFileSync(command, args, { cwd, stdio: "pipe" });
 const supplyChainPolicy = "minimumReleaseAge: 43200\nminimumReleaseAgeStrict: true\n";
 const compilerOptions = {
@@ -18,6 +19,7 @@ const compilerOptions = {
 };
 const tsc = join(root, "node_modules", ".bin", "tsc");
 try {
+  mkdirSync(work);
   const archivePath = process.argv[2];
   let tarPath;
   if (archivePath) {
@@ -38,9 +40,24 @@ try {
   if (basename(tarPath) !== `techsavvyash-heimdall-sdk-${metadata.version}.tgz`)
     throw new Error("Package version mismatch");
   const packedMetadata = JSON.parse(run("tar", ["-xOzf", tarPath, "package/package.json"]));
-  for (const field of ["name", "version", "private", "engines", "exports", "bin", "dependencies"]) {
+  for (const field of [
+    "name",
+    "version",
+    "private",
+    "engines",
+    "exports",
+    "bin",
+    "dependencies",
+    "peerDependencies",
+    "peerDependenciesMeta",
+  ]) {
     assert.deepEqual(packedMetadata[field], metadata[field], `Unexpected packed package ${field}`);
   }
+  assert(
+    !Object.hasOwn(packedMetadata.dependencies, "effect"),
+    "The SDK must share the host's Effect",
+  );
+  assert.notEqual(packedMetadata.peerDependenciesMeta?.effect?.optional, true);
   for (const entry of run("tar", ["-tzf", tarPath]).toString().trim().split("\n")) {
     if (entry === "package/package.json") continue;
     if (!/^package\/dist\/(?:[\w.-]+\/)*[\w.-]+\.(?:js|ts|js\.map|ts\.map)$/.test(entry))
@@ -147,20 +164,52 @@ try {
   run(tsc, ["-p", join(work, "tsconfig.json")]);
   run(process.execPath, [join(work, "probe.mjs")]);
 
-  const consumer = join(work, "effect-consumer");
-  mkdirSync(consumer);
+  // Install in sibling projects so no consumer can resolve another's node_modules.
+  // Exercise both the SDK build pin and a different host admitted by the age policy.
+  const baseline = checkEffectConsumer(
+    tarPath,
+    metadata.name,
+    metadata.devDependencies.effect,
+    !archivePath,
+  );
+  const host = checkEffectConsumer(tarPath, metadata.name, metadata.peerDependencies.effect, false);
+  assert.equal(baseline, metadata.devDependencies.effect);
+  assert.notEqual(host, baseline, "The Effect host compatibility test needs a second version");
+  console.log(
+    `Runtime package: Promise and Effect (${baseline}, ${host}) installs, declarations, principal provenance and audited enforcement passed`,
+  );
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+
+function checkEffectConsumer(tarPath, name, effect, checkWorkspace) {
+  const consumer = mkdtempSync(join(scratch, "effect-"));
   writeFileSync(
     join(consumer, "package.json"),
     JSON.stringify({
       type: "module",
-      dependencies: { [metadata.name]: "file:" + tarPath, effect: metadata.dependencies.effect },
+      dependencies: { [name]: "file:" + tarPath, effect },
     }),
   );
   writeFileSync(join(consumer, "pnpm-workspace.yaml"), supplyChainPolicy);
-  run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"], consumer);
+  run(
+    "pnpm",
+    ["install", "--prefer-offline", "--ignore-scripts", "--strict-peer-dependencies"],
+    consumer,
+  );
+  const installed = JSON.parse(
+    readFileSync(join(consumer, "node_modules/effect/package.json"), "utf8"),
+  );
   writeFileSync(
     join(consumer, "tsconfig.json"),
-    JSON.stringify({ compilerOptions, files: ["consumer.ts", "guide.ts"] }),
+    JSON.stringify({ compilerOptions, files: ["minimal.mts", "consumer.ts", "guide.ts"] }),
+  );
+  writeFileSync(
+    join(consumer, "minimal.mts"),
+    `import { Heimdall } from "@techsavvyash/heimdall-sdk/effect"
+import * as Effect from "effect/Effect"
+export const read = Effect.gen(function* () { return yield* Heimdall })
+`,
   );
   writeFileSync(
     join(consumer, "consumer.ts"),
@@ -261,7 +310,10 @@ const { HeimdallError: PromiseError, auditEventDigest } = await import(rootEntry
 assert.equal(HeimdallError, PromiseError);
 if (!local) {
   const from = createRequire(effectEntry);
-  assert.equal(realpathSync(from.resolve('effect')), realpathSync(createRequire(import.meta.url).resolve('effect')));
+  const host = createRequire(import.meta.url);
+  for (const id of ['effect', 'effect/Effect', 'effect/Context']) {
+    assert.equal(realpathSync(from.resolve(id)), realpathSync(host.resolve(id)));
+  }
 }
 const failure = await Effect.runPromise(Effect.scoped(
   makeHeimdall('{}', '{}', {}).pipe(Effect.catch((error) => Effect.succeed(error))),
@@ -317,16 +369,12 @@ assert.equal(await Effect.runPromise(program), token.subject);
 assert.deepEqual(order, ['ready', 'succeeded', 'requested', 'provider decision', 'allow']);
 `,
   );
-  if (!archivePath)
+  if (checkWorkspace)
     run(
       process.execPath,
       [join(consumer, "probe.mjs"), join(root, "sdk/typescript/dist")],
       consumer,
     );
   run(process.execPath, [join(consumer, "probe.mjs")], consumer);
-  console.log(
-    "Runtime package: independent Promise and Effect installs, declarations, principal provenance and audited enforcement passed",
-  );
-} finally {
-  rmSync(work, { recursive: true, force: true });
+  return installed.version;
 }
