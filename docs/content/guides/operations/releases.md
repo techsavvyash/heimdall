@@ -2,9 +2,16 @@
 title: Release notes
 ---
 
-[Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) is available on [npm](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) and as the Go module `github.com/techsavvyash/heimdall/sdk/go@v0.6.0`. [Install the SDK](documentation#install-the-sdk) or [upgrade from v0.5](operations/upgrade).
+[Heimdall v0.6.1](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.1) is available on [npm](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.1) and as the Go module `github.com/techsavvyash/heimdall/sdk/go@v0.6.1`. [Install the SDK](documentation#install-the-sdk) or [upgrade from v0.5](operations/upgrade).
 
 See the [shared SDK changelog](https://github.com/techsavvyash/heimdall/blob/main/sdk/typescript/CHANGELOG.md) for a version-by-version summary of TypeScript and Go changes.
+
+## Fixes in 0.6.1
+
+- **TypeScript** now uses the application's [Effect runtime](sdk/effect#match-the-host-runtime). With Effect 4.2.2, `yield* Heimdall` compiles without casts or package overrides. The required peer range is `>=4.1.4 <4.3.0`. If your package manager skips peer installation, add Effect explicitly even for the Promise client.
+- **TypeScript and Go** retry the lookup when a newly created ZITADEL project or application briefly returns 404. Setup issues the create request once and saves the client secret once.
+
+Upgrading from 0.6.0 needs no database or authorization model migration. The following cutover steps apply to upgrades from 0.5.0.
 
 ## Changes that require migration
 

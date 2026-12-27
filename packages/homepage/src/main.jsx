@@ -4,7 +4,7 @@ import helm from "./helm.svg";
 import title from "./title.svg";
 import "./style.css";
 
-const sdkVersion = "0.6.0";
+const sdkVersion = "0.6.1";
 const npmPackage = "@techsavvyash/heimdall-sdk";
 const repository = "github.com/techsavvyash/heimdall";
 const repositoryUrl = `https://${repository}`;

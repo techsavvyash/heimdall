@@ -47,7 +47,7 @@ node tests/acceptance/check.mjs qualify "$input/candidate.json" "$input/results.
 
 ## Publication boundary
 
-Approval must identify the qualified Git revision and digests. Verify ownership of the scoped npm package and the authorized publication method separately. Publish only the reviewed bytes. The Go module uses the nested tag `sdk/go/v0.6.0` at the tested commit. Its tag job retrieves the successful qualification for that commit and checks the files again. A later commit recording evidence has a different SHA and would require a new qualification if selected for release.
+Approval must identify the qualified Git revision and digests. Verify ownership of the scoped npm package and the authorized publication method separately. Publish only the reviewed bytes. The Go module uses the nested tag `sdk/go/vX.Y.Z` at the tested commit. Its tag job retrieves the successful qualification for that commit and checks the files again. A later commit recording evidence has a different SHA and would require a new qualification if selected for release.
 
 Retain the candidate directory securely beyond the Actions artifact lifetime. Record the public npm, GitHub release and Go module installation proof separately after publication. The local npm mirror and file proxy demonstrate prepublication installation only.
 

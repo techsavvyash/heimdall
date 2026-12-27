@@ -34,7 +34,7 @@ sequenceDiagram
 
 [Enrollment](identity/enrollment) supports public registration, invitations, verified domains and SCIM. You can require [SAML or OIDC](identity/sso) for one workspace and keep password login for another. [SCIM](identity/scim) keeps access aligned with the customer directory.
 
-The human sign-in API supports passwords, email verification and recovery, and configured enterprise SSO. Version 0.6.0 does not expose SMS, phone-only enrollment, passkeys or generic social sign-in buttons.
+The human sign-in API supports passwords, email verification and recovery, and configured enterprise SSO. Version 0.6.1 does not expose SMS, phone-only enrollment, passkeys or generic social sign-in buttons.
 
 ## Keep access current
 

@@ -9,7 +9,7 @@ Use SCIM when your customer’s directory controls who can join and who must los
 1. Configure the customer’s SCIM writer in the intended ZITADEL organization. Keep a separate, organization-scoped reader credential on your backend.
 2. Use `createDirectoryReader` from `@techsavvyash/heimdall-sdk/provisioning` or `provisioning.NewDirectoryReader` in Go to read the current identity. Track the issuer, subject, organization and SCIM external ID.
 3. Choose [`scim-only` enrollment](identity/enrollment). Return authoritative state through `readDirectory` or `ReadDirectory`. Supply the approved activation ID from your product’s lifecycle records. A previous activation cannot authorize a new grant.
-4. Apply the [directory migrations](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.0/contracts/persistence/directory) in order. Schedule observations and retry pending cleanup from your product’s job runner.
+4. Apply the [directory migrations](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/contracts/persistence/directory) in order. Schedule observations and retry pending cleanup from your product’s job runner.
 
 ## Deactivate a user
 
@@ -32,6 +32,6 @@ flowchart TD
 
 In managed mode, grant the lifecycle worker `USAGE` on `heimdall_managed` and `SELECT` on `heimdall_managed.operations`. Both SDKs check for unfinished membership changes to the same subject before acknowledging cleanup. A conflict keeps the identity denied. Reconcile the pending operation through the managed recovery path, then retry cleanup for the same revision. A confirmed pre-dispatch cancellation is safe to retry. An uncertain graph write keeps the workspace blocked until the outcome is resolved.
 
-Require a fresh active read and a new approved activation before granting access again. Test deactivation and reactivation separately for each directory. SCIM group-to-role synchronization is outside the v0.6.0 API.
+Require a fresh active read and a new approved activation before granting access again. Test deactivation and reactivation separately for each directory. SCIM group-to-role synchronization is outside the v0.6.1 API.
 
 [Membership changes](access/workspaces) · [Recover uncertain writes](operations/recovery)
