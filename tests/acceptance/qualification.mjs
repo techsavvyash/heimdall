@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const { version: sdkVersion } = JSON.parse(
+  readFileSync(new URL("../../sdk/typescript/package.json", import.meta.url), "utf8"),
+);
 
 const environments = {
   contract: { source: "fixture", services: [] },
@@ -69,8 +74,10 @@ function phaseFor(id) {
 
 export function validateInventory(inventory, scenarioIds) {
   requireValue(
-    keysAre(inventory, ["version", "scenarios"]) && inventory.version === "0.6.0",
-    "Expected inventory v0.6.0",
+    keysAre(inventory, ["version", "scenarios"]) &&
+      matches(inventory.version, /^\d+\.\d+\.\d+$/) &&
+      inventory.version === sdkVersion,
+    `Expected inventory v${sdkVersion}`,
   );
   const expected = new Set(scenarioIds);
   requireValue(

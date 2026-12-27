@@ -4,6 +4,8 @@ title: Release notes
 
 [Heimdall v0.6.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0) is available on [npm](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) and as the Go module `github.com/techsavvyash/heimdall/sdk/go@v0.6.0`. [Install the SDK](documentation#install-the-sdk) or [upgrade from v0.5](operations/upgrade).
 
+See the [shared SDK changelog](https://github.com/techsavvyash/heimdall/blob/main/sdk/typescript/CHANGELOG.md) for a version-by-version summary of TypeScript and Go changes.
+
 ## Changes that require migration
 
 - **Immediate revocation for every enabled profile.** Each new protected request and refresh checks the current cutoff on the primary. Move browser, native, CLI and bearer integrations to backend-bound sessions. Use verified credential and task bindings for agents and delegated execution. Unbound legacy ingress must be replaced or disabled. Earlier authorized work may finish.

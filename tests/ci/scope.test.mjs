@@ -44,6 +44,8 @@ test("only an entirely site-related diff can skip runtime checks", (t) => {
   const site = "full=false\nsdk_guide=false";
   const initial = commit("sdk/go/old.go");
   const docs = commit(
+    ".changeset/setup.md",
+    "sdk/typescript/CHANGELOG.md",
     "docs/content/guides/demo.md",
     "docs/quartz.config.yaml",
     "docs/quartz/styles/custom.scss",
@@ -80,6 +82,7 @@ test("only an entirely site-related diff can skip runtime checks", (t) => {
   for (const path of [
     "deploy/helm/heimdall/Chart.yaml",
     ".github/workflows/checks.yml",
+    ".changeset/config.json",
     "pnpm-lock.yaml",
     "contracts/README.md",
     "unknown",
