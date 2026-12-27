@@ -2,15 +2,17 @@
 title: Upgrade to v0.6
 ---
 
+**Already on 0.6.0?** [Install the 0.6.1 packages](operations/upgrade#select-and-verify-the-paired-artifacts) and check the [Effect peer dependency](sdk/effect#match-the-host-runtime) for TypeScript. This patch keeps the same database schema, session protocol and OpenFGA model.
+
 When upgrading from v0.5.0, update all the TypeScript and Go backends serving the product together. Both SDKs run inside the product process and share the approved ZITADEL project, OpenFGA model and PostgreSQL state for that product and environment. Separate products or environments have their own audiences, stores and session key rings.
 
-Review the [release notes](operations/releases) and [download the paired SDKs and tools](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0).
+Review the [release notes](operations/releases) and [download the paired SDKs and tools](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.1).
 
 ## Plan for immediate revocation
 
 After a local revocation commits, the first subsequent protected request or refresh must refuse the affected credential, even if the issuer still accepts it. Unaffected families or credentials keep their access. A request already authorized before the cutoff may finish. If the SDK cannot read current authoritative state, protected work fails closed. Inventory every ingress and background consumer before rehearsing the upgrade.
 
-| Existing integration | Required action for v0.6.0 |
+| Existing integration | Required action for v0.6.1 |
 | --- | --- |
 | Browser cookie or token issued by the v0.5.0 browser adapter | Move sign-in to the headless steps, clear the old credential at cutover and require fresh login for a bound session. Register exact callback URLs. |
 | Standalone issuer bearer token, including in a service or script | Migrate the caller to a supported bound credential and authenticate it at each product request. Disable the route for callers that cannot supply verifiable session or execution evidence. |
@@ -23,25 +25,27 @@ After a local revocation commits, the first subsequent protected request or refr
 
 | Component | Target or supported baseline |
 | --- | --- |
-| TypeScript | ESM package `@techsavvyash/heimdall-sdk@0.6.0`, Node 24 or newer. The Promise API and the `/effect` entry point use the same enforcement. For native Effect programs on 0.6.0, [match the host runtime](sdk/effect#match-the-host-runtime) to Effect 4.1.4. |
-| Go | Module `github.com/techsavvyash/heimdall/sdk/go` at tag `sdk/go/v0.6.0`, Go 1.24 or newer. |
+| TypeScript | ESM package `@techsavvyash/heimdall-sdk@0.6.1`, Node 24 or newer. The Promise API and the `/effect` entry point use the same enforcement. Both require [a compatible Effect runtime](sdk/effect#match-the-host-runtime) (`>=4.1.4 <4.3.0`). |
+| Go | Module `github.com/techsavvyash/heimdall/sdk/go` at tag `sdk/go/v0.6.1`, Go 1.24 or newer. |
 | Services | PostgreSQL 17.11, OpenFGA 1.22.0, ZITADEL and Login UI 4.19.4. Use the image digests in `deploy/verification/versions.json` and the deployment files. |
 | Deployment | Docker Compose v2 or the Helm chart `heimdall` 0.6.0 on Kubernetes 1.27 or newer. |
 
 ### TypeScript
 
-Choose one installation method. To keep the version fixed in `package.json`, install the [public npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) with `--save-exact`. Commit the updated lockfile and run `npm ci` in CI.
+Choose one installation method. To keep the version fixed in `package.json`, install the [public npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.1) with `--save-exact`. Commit the updated lockfile and run `npm ci` in CI.
 
 ```sh
-npm install --save-exact @techsavvyash/heimdall-sdk@0.6.0
+npm install --save-exact @techsavvyash/heimdall-sdk@0.6.1
 ```
 
 For a local file dependency, download the same archive from GitHub and verify its checksum before installation. Keep the tarball available at the same relative path in every build.
 
 ```sh
-curl -fL -o techsavvyash-heimdall-sdk-0.6.0.tgz https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.0/techsavvyash-heimdall-sdk-0.6.0.tgz &&
-echo 'bbb92e0144f3278b2240531b10ad98f4dc338dddefeddc1a8dfcec810eb33937  techsavvyash-heimdall-sdk-0.6.0.tgz' | shasum -a 256 -c - &&
-npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
+release=https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.6.1
+archive=techsavvyash-heimdall-sdk-0.6.1.tgz
+curl -fL -o "$archive" "$release/$archive" &&
+curl -fsSL "$release/SHA256SUMS" | awk -v file="$archive" '$2 == file' | shasum -a 256 -c - &&
+npm install "./$archive"
 ```
 
 ### Go
@@ -49,14 +53,14 @@ npm install ./techsavvyash-heimdall-sdk-0.6.0.tgz
 Install the SDK in your application module. Install the operator commands separately on the host that performs migrations and key management.
 
 ```sh
-go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
-go install github.com/techsavvyash/heimdall/sdk/go/cmd/heimdall-migrate@v0.6.0
-go install github.com/techsavvyash/heimdall/sdk/go/cmd/heimdall-keys@v0.6.0
+go get github.com/techsavvyash/heimdall/sdk/go@v0.6.1
+go install github.com/techsavvyash/heimdall/sdk/go/cmd/heimdall-migrate@v0.6.1
+go install github.com/techsavvyash/heimdall/sdk/go/cmd/heimdall-keys@v0.6.1
 ```
 
 ### Check the installed versions
 
-Run each command on the host where you installed it. Each prints `0.6.0` without opening the database or starting provisioning.
+Run each command on the host where you installed it. Each prints `0.6.1` without opening the database or starting provisioning.
 
 ```sh
 ./node_modules/.bin/heimdall-setup --version
@@ -125,8 +129,8 @@ Configure public, invitation-only, verified-domain or SCIM enrollment within the
 | Database and serving set | Admission |
 | --- | --- |
 | Ready managed-v5 baseline | The tagged v0.5.0 clients can serve the old deployment. Bound clients refuse startup without protocol 6. |
-| v0.6.0 foundation staged on managed-v5 | The source schema and historical checksums remain at protocol 5. Bound clients still refuse. |
-| Active reader and writer protocol 6 | Admit the verified v0.6.0 TypeScript and Go binaries with their selected feature readiness checks. The v0.5.0 runtime is incompatible. |
+| v0.6.1 foundation staged on managed-v5 | The source schema and historical checksums remain at protocol 5. Bound clients still refuse. |
+| Active reader and writer protocol 6 | Admit the verified v0.6.1 TypeScript and Go binaries with their selected feature readiness checks. The v0.5.0 runtime is incompatible. |
 | Interrupted activation, mismatched checksum or read-only primary connection | Keep serving closed until the compatibility gate and feature checks pass together. |
 
 1. Rehearse with a copy of production-shaped data. Verify a recoverable backup of the PostgreSQL, ZITADEL and OpenFGA state and the keys needed to open it. Record the current issuer, model ID, manifest digest, database history, deployed binaries and service digests. Keep migration, runtime, provider and delivery credentials separate.

@@ -44,7 +44,7 @@ Here `delegation` controls **which roles an owner can assign**. [Delegating a ta
 
 ## Provision a product
 
-Install the [TypeScript package](sdk/typescript) to get the `heimdall-setup` command. You can use this tool to provision a Go backend too. Run it as a trusted deployment operator. Install the [setup journal schema](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.6.0/contracts/persistence/setup/0001.sql) in a separate operator database.
+Install the [TypeScript package](sdk/typescript) to get the `heimdall-setup` command. You can use this tool to provision a Go backend too. Run it as a trusted deployment operator. Install the [setup journal schema](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.6.1/contracts/persistence/setup/0001.sql) in a separate operator database.
 
 Create `plan.json` with your endpoints and ZITADEL organization ID. Use a separate plan for staging.
 

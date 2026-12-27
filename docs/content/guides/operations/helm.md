@@ -2,7 +2,7 @@
 title: Kubernetes with Helm
 ---
 
-Deploy ZITADEL, Login UI and OpenFGA in your cluster. For a disposable local cluster, use [the Kind demo](demo#helm-with-kind). These commands use the [v0.6.0 chart](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.0/deploy/helm/heimdall) from the release checkout.
+Deploy ZITADEL, Login UI and OpenFGA in your cluster. For a disposable local cluster, use [the Kind demo](demo#helm-with-kind). These commands use the [v0.6.0 chart](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/deploy/helm/heimdall) from the release checkout.
 
 ## Prepare the cluster
 

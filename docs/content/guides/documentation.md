@@ -14,10 +14,10 @@ Choose a language below. Both SDKs can use the same deployment.
 
 ### TypeScript
 
-Install the [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.0) with Node.js 24 or newer.
+Install the [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.1) with Node.js 24 or newer.
 
 ```sh
-npm install @techsavvyash/heimdall-sdk@0.6.0
+npm install @techsavvyash/heimdall-sdk@0.6.1
 ```
 
 [TypeScript guide](sdk/typescript) · [Using Effect](sdk/effect)
@@ -27,7 +27,7 @@ npm install @techsavvyash/heimdall-sdk@0.6.0
 Run this in your module with Go 1.24 or newer.
 
 ```sh
-go get github.com/techsavvyash/heimdall/sdk/go@v0.6.0
+go get github.com/techsavvyash/heimdall/sdk/go@v0.6.1
 ```
 
 [Go guide](sdk/go)
@@ -49,4 +49,4 @@ Imagine a reader and a publisher working on the same document. Both can open it.
 - [Authenticate AI agents](agents/index) and limit what they can do for each task.
 - [Operate a deployment](operations/index) with Helm, audit delivery and recovery.
 
-[Upgrade from v0.5](operations/upgrade) · [What changed in v0.6.0](operations/releases) · [Release files and checksums](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.0)
+[Upgrade from v0.5](operations/upgrade) · [What changed in v0.6.1](operations/releases) · [Release files and checksums](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.1)

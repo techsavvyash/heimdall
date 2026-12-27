@@ -5,8 +5,10 @@ title: TypeScript
 Use the Promise API from a Node.js 24+ backend. For Effect applications, start with the same options and [provide the Effect layer](sdk/effect).
 
 ```sh
-npm install @techsavvyash/heimdall-sdk@0.6.0
+npm install @techsavvyash/heimdall-sdk@0.6.1
 ```
+
+If your package manager does not install peers automatically, install [a compatible version of Effect](sdk/effect#match-the-host-runtime) as a runtime dependency. The Promise client uses it internally.
 
 ## Create the client
 
@@ -91,4 +93,4 @@ export async function publish(
 
 A reader gets `forbidden` and `save` never runs. Use the verified workspace in the database query. Pass the request’s signal through to the SDK and your write. Handle [denials and temporary failures](access/index) separately.
 
-[Complete TypeScript example](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.0/examples/ledger/documents) · [Test this service](sdk/testing)
+[Complete TypeScript example](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/examples/ledger/documents) · [Test this service](sdk/testing)
