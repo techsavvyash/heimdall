@@ -38,10 +38,11 @@ test("the proof records actual service and SIEM digests", () => {
 test("the isolated registry rejects unpinned transitive dependencies", () => {
   const lock = readFileSync("pnpm-lock.yaml", "utf8");
   const pins = dependencyPins(lock);
-  for (const [name, version] of Object.entries(sdk.dependencies)) {
+  const runtime = { ...sdk.dependencies, effect: sdk.devDependencies.effect };
+  for (const [name, version] of Object.entries(runtime)) {
     assert(pins.some((p) => p.name === name && p.version === version));
   }
-  const indirect = pins.find((p) => !sdk.dependencies[p.name]);
+  const indirect = pins.find((p) => !runtime[p.name]);
   assert(indirect);
   assert.throws(
     () => dependencyPins(lock.replaceAll(indirect.digest, "sha512-?")),

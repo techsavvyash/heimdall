@@ -23,7 +23,7 @@ After a local revocation commits, the first subsequent protected request or refr
 
 | Component | Target or supported baseline |
 | --- | --- |
-| TypeScript | ESM package `@techsavvyash/heimdall-sdk@0.6.0`, Node 24 or newer. The Promise API and the `/effect` entry point use the same enforcement. The SDK pins Effect 4.1.4. |
+| TypeScript | ESM package `@techsavvyash/heimdall-sdk@0.6.0`, Node 24 or newer. The Promise API and the `/effect` entry point use the same enforcement. For native Effect programs on 0.6.0, [match the host runtime](sdk/effect#match-the-host-runtime) to Effect 4.1.4. |
 | Go | Module `github.com/techsavvyash/heimdall/sdk/go` at tag `sdk/go/v0.6.0`, Go 1.24 or newer. |
 | Services | PostgreSQL 17.11, OpenFGA 1.22.0, ZITADEL and Login UI 4.19.4. Use the image digests in `deploy/verification/versions.json` and the deployment files. |
 | Deployment | Docker Compose v2 or the Helm chart `heimdall` 0.6.0 on Kubernetes 1.27 or newer. |

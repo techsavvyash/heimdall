@@ -44,15 +44,18 @@
   },
   "dependencies": {
     "@types/pg": "8.23.1",
-    "effect": "4.1.4",
     "jose": "6.2.12",
     "pg": "8.23.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
     "ajv": "8.20.0",
+    "effect": "4.1.4",
     "rolldown": "1.2.13",
     "vitest": "5.0.3"
+  },
+  "peerDependencies": {
+    "effect": ">=4.1.4 <4.3.0"
   },
   "engines": {
     "node": ">=24"

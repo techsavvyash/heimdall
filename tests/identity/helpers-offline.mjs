@@ -74,7 +74,8 @@ try {
     const file = readdirSync(tmp).find((name) => name.endsWith(".tgz"));
     assert(file);
     tarball = join(tmp, file);
-    const { effect, pg } = sdk.dependencies;
+    const { pg } = sdk.dependencies;
+    const { effect } = sdk.devDependencies;
     writeFileSync(
       join(tmp, "package.json"),
       JSON.stringify({

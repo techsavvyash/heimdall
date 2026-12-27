@@ -2,11 +2,20 @@
 title: Effect
 ---
 
-Use the Effect entry point when your application already manages services with Effect. It uses the same [runtime options](sdk/typescript), sessions and authorization rules as the Promise client. Use a single installation of Effect 4.1.4 on Node.js 24 or newer.
+Use the Effect entry point when your application already manages services with Effect. It uses the same [runtime options](sdk/typescript), sessions and authorization rules as the Promise client. Use Node.js 24 or newer.
+
+## Match the host runtime
+
+**Published SDK 0.6.0** pins Effect 4.1.4 internally. For native `yield* Heimdall` on that release, pin the application to the same version and commit the lockfile.
 
 ```sh
-npm install @techsavvyash/heimdall-sdk@0.6.0 effect@4.1.4
+npm install --save-exact @techsavvyash/heimdall-sdk@0.6.0 effect@4.1.4
+npm ls effect
 ```
+
+If your app already uses Effect 4.2.2, mixing that host with 0.6.0 can produce TS2345 mentioning `NodeInspectSymbol`. Keep the [Promise client](sdk/typescript) and forward the request's `AbortSignal` until you can upgrade the SDK.
+
+**Unreleased builds with the [peer dependency fix](https://github.com/techsavvyash/heimdall/issues/99)** share the application's Effect runtime. The supported range is `>=4.1.4 <4.3.0`. Keep one compatible version in the app's dependencies. Check `npm ls effect` or `pnpm why effect` to verify that the SDK and the app use the same version. The Promise client also uses Effect internally. If your package manager does not install required peers automatically, install a compatible version explicitly.
 
 ## Protect a product operation
 

@@ -86,7 +86,7 @@ def compare(ts, go, cli):
         if sorted(actual) != sorted(compiled):
             raise ValueError("Unexpected TypeScript bundle contents")
         metadata = json.load(archive.extractfile("package/package.json"))
-        for field in ("name", "version", "exports", "dependencies", "bin"):
+        for field in ("name", "version", "exports", "dependencies", "peerDependencies", "peerDependenciesMeta", "bin"):
             if metadata.get(field) != manifest.get(field):
                 raise ValueError("SDK metadata mismatch " + field)
         for name, path in compiled.items():

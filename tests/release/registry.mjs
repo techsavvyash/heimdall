@@ -43,8 +43,10 @@ export function dependencyPins(text) {
     }))
       visit(child, ref);
   }
-  for (const [name, entry] of Object.entries(lock.importers["sdk/typescript"].dependencies))
-    visit(name, entry.version);
+  const sdk = lock.importers["sdk/typescript"];
+  for (const [name, entry] of Object.entries(sdk.dependencies)) visit(name, entry.version);
+  // The isolated host supplies the SDK's runtime peer at the locked build version.
+  visit("effect", sdk.devDependencies.effect.version);
   return [...pins.values()];
 }
 
@@ -119,7 +121,8 @@ export async function installNpm(dir, archive) {
       };
     }
     mkdirSync(dir, { mode: 0o700 });
-    const { effect, pg } = manifest.dependencies;
+    const { pg } = manifest.dependencies;
+    const { effect } = manifest.devDependencies;
     writeFileSync(
       join(dir, "package.json"),
       JSON.stringify({
@@ -151,6 +154,8 @@ export async function installNpm(dir, archive) {
     const main = lock["node_modules/" + manifest.name];
     assert.equal(main.version, manifest.version);
     assert.equal(main.integrity, packages.get("/tarballs/0.tgz").digest);
+    assert.equal(lock["node_modules/effect"].version, effect);
+    assert(!lock["node_modules/" + manifest.name + "/node_modules/effect"]);
     for (const [key, entry] of Object.entries(lock)) {
       if (!key) continue;
       assert.equal(new URL(entry.resolved).origin, registry);

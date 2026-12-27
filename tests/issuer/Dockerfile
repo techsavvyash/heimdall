@@ -37,6 +37,12 @@ RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown test/fixtures/binding
 FROM bindings-node AS identity-node
 COPY sdk/typescript/rolldown.config.ts ./sdk/typescript/rolldown.config.ts
 RUN pnpm --filter @techsavvyash/heimdall-sdk exec rolldown -c
+# The workers run inside the SDK package, so they supply the host peer that
+# production-only deploy omits. Verify the staged imports before starting the lab.
+RUN cp -RL sdk/typescript/node_modules/effect /out/sdk/typescript/node_modules/ \
+    && cp -R sdk/typescript/dist /out/sdk/typescript/ \
+    && cd /out/sdk/typescript \
+    && node --input-type=module -e 'await import("effect/ManagedRuntime"); await import("@techsavvyash/heimdall-sdk/effect")'
 COPY sdk/typescript/test/fixtures/identity-worker.mjs sdk/typescript/test/fixtures/authority-worker.mjs sdk/typescript/test/fixtures/policy-*.mjs sdk/typescript/test/fixtures/operations-*.mjs /out/sdk/typescript/test/fixtures/
 
 # Copy the PostgreSQL filesystem without inheriting its VOLUME, EXPOSE or entrypoint.
@@ -58,7 +64,6 @@ FROM issuer-lab AS qualification
 ENV HEIMDALL_TEST_IDENTITY_MIGRATE=/app/heimdall-migrate
 COPY --from=openfga /openfga /usr/local/bin/openfga
 COPY --from=identity-node /out/ ./
-COPY --from=identity-node /workspace/sdk/typescript/dist/ ./sdk/typescript/dist/
 COPY --from=bindings-go /out/worker-go ./worker-go
 COPY --from=identity-go /out/heimdall-migrate ./heimdall-migrate
 COPY --from=identity-go /out/identity-go ./identity-go
