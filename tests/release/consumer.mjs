@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { evidence } from "../acceptance/evidence.mjs";
 import { matrix } from "../identity/lab.mjs";
+import { runOAuth } from "../identity/oauth.mjs";
 import { verify } from "./candidate.mjs";
 import { installCurrent, installPrevious, previous } from "./install.mjs";
 import { upgrade } from "./upgrade.mjs";
@@ -23,6 +24,8 @@ try {
   const legacy = installPrevious(join(root, "previous"), resolve(baseline));
   stage = "candidate consumers";
   const current = await installCurrent(join(root, "current"), files);
+  stage = "installed OAuth clients";
+  await runOAuth(current);
   for (const pair of matrix) {
     lane = pair.join("-");
     await upgrade(pair, { legacy, current }, records, (name) => {

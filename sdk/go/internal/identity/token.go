@@ -64,8 +64,12 @@ func NewTokenVerifier(config Config, now func() time.Time) (*TokenVerifier, erro
 	if now == nil {
 		now = time.Now
 	}
-	return &TokenVerifier{config: config, now: now, client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &TokenVerifier{config: config, now: now, client: newProviderHTTPClient()}, nil
 }
+func newProviderHTTPClient() *http.Client {
+	return &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 func (v *TokenVerifier) Owns(token *VerifiedToken) bool { return token != nil && token.owner == v }
 
 var compact = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)

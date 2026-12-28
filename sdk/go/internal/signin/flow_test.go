@@ -281,9 +281,14 @@ func runVector(t *testing.T, h *harness, name, profile string) (Result[string], 
 	}
 	input := BeginInput{ClientID: client.ClientID, BrowserBinding: secret(), Intent: SignIn, WorkspaceID: "target"}
 	var zero Result[string]
-	verifier := secret()
+	var pair PKCE
 	if profile != "browser" {
-		input.CodeChallenge = pkce(verifier)
+		var err error
+		pair, err = NewPKCE()
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.CodeChallenge = pair.CodeChallenge
 	}
 	switch name {
 	case "registration-disabled":
@@ -318,13 +323,15 @@ func runVector(t *testing.T, h *harness, name, profile string) (Result[string], 
 	}
 	callback := AdvanceInput{ClientID: input.ClientID, BrowserBinding: input.BrowserBinding, Ref: next.Progress.Ref,
 		Step: CallbackStep, CallbackURL: next.Progress.URL}
-	if profile != "browser" {
-		callback.Verifier = verifier
-	}
+	callback.Verifier = pair.Verifier
 	cancel := AdvanceInput{ClientID: input.ClientID, BrowserBinding: input.BrowserBinding, Ref: next.Progress.Ref, Step: CancelStep}
 	switch name {
 	case "wrong-verifier":
-		callback.Verifier = secret()
+		other, err := NewPKCE()
+		if err != nil {
+			t.Fatal(err)
+		}
+		callback.Verifier = other.Verifier
 	case "wrong-state":
 		parts := strings.SplitN(callback.CallbackURL, "&state=", 2)
 		callback.CallbackURL = parts[0] + "&state=mismatch"

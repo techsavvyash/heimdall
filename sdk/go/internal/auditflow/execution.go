@@ -67,6 +67,12 @@ func (a *Authentication) CheckHandoff(ctx context.Context, p *identity.Principal
 	return a.checkTargetPermission(ctx, p, tenant, action, model, version, "", nil, false, func(c context.Context, _ string) (bool, error) { return evaluate(c) }, identity.BusinessTarget{})
 }
 func (a *Authentication) clientAllows(p *identity.Principal, tenant, permission string, business []identity.BusinessTarget) bool {
+	if identity.IsOAuth(p) {
+		// Client scopes and current tenant permissions still apply below.
+		if len(business) != 1 || business[0].ResourceType != "" || !identity.OAuthAllows(p, tenant, business[0].Permission) {
+			return false
+		}
+	}
 	if task := identity.ExecutionOf(p); task != nil {
 		if len(business) != 1 || tenant == "" || task.Context.WorkspaceID != tenant || a.clients == nil {
 			return false

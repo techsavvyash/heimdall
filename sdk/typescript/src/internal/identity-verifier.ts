@@ -1,3 +1,4 @@
+import type { OAuthAuthorization } from "./oauth-resource.js";
 import { grantedScopes } from "./scopes.js";
 import { validClientId } from "./endpoints.js";
 import { createHash } from "node:crypto";
@@ -132,6 +133,31 @@ export class IdentityVerifier {
     const copy = this.sessionPrincipal(principal);
     this.sessions.set(copy, check);
     return copy;
+  }
+  bindOAuth(session: Principal, proof: OAuthAuthorization) {
+    const check = this.sessions.get(session);
+    if (
+      !this.owns(session) ||
+      !check ||
+      session.kind !== "human" ||
+      "execution" in session ||
+      "oauth" in session ||
+      proof.expiresAt <= this.now()
+    )
+      throw new HeimdallError("unauthenticated");
+    const actor = Object.freeze({
+      ...session,
+      kind: "human" as const,
+      oauth: proof.context,
+      expiresAt: Math.min(session.expiresAt, proof.expiresAt),
+    });
+    this.principals.add(actor);
+    this.sessions.set(actor, async (workspace, authorized, signal) => {
+      if (workspace !== proof.context.workspaceId) throw new HeimdallError("forbidden");
+      await proof.recheck(signal);
+      await check(workspace, authorized, signal);
+    });
+    return actor;
   }
   isBound(principal: object) {
     return this.sessions.has(principal);

@@ -168,7 +168,7 @@ export async function createFixture(
     return new URL(response.headers.get("location"), issuer);
   }
 
-  async function authorize(client, session, nonce = randomUUID(), includeAPI = false) {
+  async function authorize(client, session, nonce = randomUUID(), includeAPI = false, resource) {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomUUID();
     const query = new URLSearchParams({
@@ -178,6 +178,7 @@ export async function createFixture(
       scope: `openid profile offline_access ${audienceScope(project)}${includeAPI ? " urn:zitadel:iam:org:project:id:zitadel:aud" : ""}`,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
+      ...(resource ? { resource } : {}),
       nonce,
       state,
     });
@@ -206,7 +207,13 @@ export async function createFixture(
     assert(target.searchParams.get("state") === state, "Unexpected callback state");
     const code = target.searchParams.get("code");
     assert(code, "Expected an authorization code");
-    return { code, verifier, nonce, redirectUri: client.redirectUri };
+    return {
+      code,
+      verifier,
+      nonce,
+      redirectUri: client.redirectUri,
+      ...(resource ? { resource } : {}),
+    };
   }
 
   const grant = (values, client) => form(discovery.token_endpoint, values, client);
@@ -217,6 +224,7 @@ export async function createFixture(
         code: attempt.code,
         redirect_uri: attempt.redirectUri,
         code_verifier: attempt.verifier,
+        ...(attempt.resource ? { resource: attempt.resource } : {}),
       },
       client,
     );

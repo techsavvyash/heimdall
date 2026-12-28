@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type { OAuthAuthorization } from "./oauth-resource.js";
 import { IdentityVerifier } from "./identity-verifier.js";
 import {
   AuditedDecision,
@@ -89,6 +90,7 @@ export class AuditedAuthentication {
   private resolveBinding?: BoundResolver;
   private clients?: ClientRegistry;
   private readonly authTimes = new WeakMap<Principal, number>();
+  private readonly oauth = new WeakMap<Principal, OAuthAuthorization>();
   private readonly tasks = new WeakMap<Principal, ExecutionIdentity>();
   private readonly productId: string;
   private readonly environment: string;
@@ -126,6 +128,9 @@ export class AuditedAuthentication {
     };
   }
   owns(value: unknown): boolean {
+    return this.ownsDecision(value) && !this.oauth.has(value as Principal);
+  }
+  private ownsDecision(value: unknown): boolean {
     return (
       this.verifier.owns(value) && (!this.resolveBinding || this.verifier.isBound(value as object))
     );
@@ -153,6 +158,23 @@ export class AuditedAuthentication {
       subject: p.subject,
       ...(execution ? { execution } : this.clients && p.clientId ? { clientId: p.clientId } : {}),
     };
+  }
+  // Audit only the combined result. A verified session alone cannot satisfy
+  // a failed OAuth grant, and the scoped actor cannot become a session actor.
+  verifyOAuth(resolve: (signal: AbortSignal) => Promise<OAuthAuthorization>, caller: AbortSignal) {
+    if (!this.clients || !this.resolveBinding)
+      return Effect.fail(new HeimdallError("invalid_argument"));
+    return this.verifyIdentity("", "oauth", caller, false, this.clientId, false, async (signal) => {
+      const proof = await resolve(signal);
+      const { clientId, handle, subject } = proof.link;
+      const session = await this.resolveSession(handle, clientId, false, signal);
+      if (session.subject !== subject) throw new HeimdallError("unauthenticated");
+      const actor = this.verifier.bindOAuth(session, proof);
+      const evidence = this.enterprise.get(session);
+      if (evidence) this.enterprise.set(actor, evidence);
+      this.oauth.set(actor, proof);
+      return actor;
+    });
   }
   async verifyExecution(
     resolve: (signal: AbortSignal) => Promise<ExecutionIdentity>,
@@ -455,9 +477,12 @@ export class AuditedAuthentication {
     business?: BusinessTarget | "composite",
   ): Effect.Effect<boolean, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
-      if (!this.owns(principal)) return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      if (!this.ownsDecision(principal))
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const grant = this.oauth.get(principal);
       const task = this.tasks.get(principal);
       const at = this.now();
+      const requestId = randomUUID();
       const decision = new AuditedDecision(
         this.productId,
         this.environment,
@@ -485,7 +510,7 @@ export class AuditedAuthentication {
           action: permission,
           permission,
           outcome: "requested",
-          requestId: randomUUID(),
+          requestId,
           source: "sdk",
           sdkVersion,
           attributes: {},
@@ -497,6 +522,17 @@ export class AuditedAuthentication {
         },
         (operation, decisionId) =>
           Effect.gen({ self: this }, function* () {
+            if (grant) {
+              if (
+                grant.context.workspaceId !== tenantId ||
+                !business ||
+                business === "composite" ||
+                business.resourceType !== undefined
+              )
+                return false;
+              const scope = grant.permissions.get(business.permission);
+              if (!scope || !grant.context.grantedScopes.includes(scope)) return false;
+            }
             if (task && (!business || !tenantId || task.audit.workspaceId !== tenantId))
               return false;
             if (
@@ -545,8 +581,19 @@ export class AuditedAuthentication {
           }),
         signal,
       );
-      if (allowed)
-        yield* domainPromise(() => this.verifier.checkCurrent(principal, signal, tenantId, true));
+      if (allowed) {
+        const released = yield* Effect.exit(
+          domainPromise(() => this.verifier.checkCurrent(principal, signal, tenantId, true)),
+        );
+        if (grant && Exit.isFailure(released))
+          yield* this.recordAuthentication(
+            principal,
+            requestId,
+            Math.max(at, this.now()),
+            released.cause,
+          );
+        yield* released;
+      }
       return allowed;
     });
   }
@@ -863,32 +910,15 @@ export class AuditedAuthentication {
     );
   }
 
-  private verifyIdentity(
-    raw: string,
-    context: string,
-    caller?: AbortSignal,
-    operator = false,
-    clientId = this.clientId,
-    activity = false,
-    execution?: (s: AbortSignal) => Promise<Principal>,
-  ): Effect.Effect<Principal, HeimdallError> {
+  // Keep a late authentication refusal correlated with the earlier decision.
+  private recordAuthentication(
+    principal: Principal | undefined,
+    requestId: string,
+    recordedAt: number,
+    cause?: Cause.Cause<HeimdallError>,
+  ) {
     return Effect.gen({ self: this }, function* () {
-      const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
-      const verified = yield* Effect.exit(
-        domainPromise(() =>
-          bounded(
-            (signal) =>
-              execution
-                ? execution(signal)
-                : this.resolveBinding
-                  ? this.resolveSession(raw, clientId, activity, signal)
-                  : this.verifier.verify(raw, context, signal, operator),
-            operation,
-          ),
-        ).pipe(Effect.tap(() => domainSync(() => checkCancellation(operation)))),
-      );
-      const failure = Exit.isFailure(verified) ? failureForAudit(verified.cause) : undefined;
-      const principal = Exit.isSuccess(verified) ? verified.value : undefined;
+      const failure = cause ? failureForAudit(cause) : undefined;
       const outcome = failure
         ? failure.code === "cancelled"
           ? "cancelled"
@@ -898,7 +928,6 @@ export class AuditedAuthentication {
               ? "deny"
               : "unavailable"
         : "succeeded";
-      const recordedAt = this.now();
       const event = {
         schemaVersion: 1,
         eventId: randomUUID(),
@@ -908,12 +937,16 @@ export class AuditedAuthentication {
         recordedAt,
         productId: this.productId,
         environment: this.environment,
-        tenantId: principal ? (this.tasks.get(principal)?.audit.workspaceId ?? null) : null,
+        tenantId: principal
+          ? (this.tasks.get(principal)?.audit.workspaceId ??
+            this.oauth.get(principal)?.context.workspaceId ??
+            null)
+          : null,
         actor: principal ? this.auditActor(principal) : { kind: "unknown" },
         target: { type: "product", id: this.productId },
         action: "authenticate",
         outcome,
-        requestId: randomUUID(),
+        requestId,
         source: "sdk",
         sdkVersion,
         policyVersion: this.policyVersion,
@@ -923,9 +956,44 @@ export class AuditedAuthentication {
       const committed = yield* Effect.exit(
         domainPromise(() => commitAuditEvent(event, this.append, validateAuditShape)),
       );
-      if (Exit.isFailure(committed) && Exit.isFailure(verified) && Cause.hasDies(verified.cause))
-        return yield* Effect.failCause(Cause.combine(verified.cause, committed.cause));
+      if (Exit.isFailure(committed) && cause && Cause.hasDies(cause))
+        return yield* Effect.failCause(Cause.combine(cause, committed.cause));
       yield* committed;
+    });
+  }
+
+  private verifyIdentity(
+    raw: string,
+    context: string,
+    caller?: AbortSignal,
+    operator = false,
+    clientId = this.clientId,
+    activity = false,
+    resolveActor?: (s: AbortSignal) => Promise<Principal>,
+  ): Effect.Effect<Principal, HeimdallError> {
+    return Effect.gen({ self: this }, function* () {
+      const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
+      const verified = yield* Effect.exit(
+        domainPromise(() =>
+          bounded(
+            (signal) =>
+              resolveActor
+                ? resolveActor(signal)
+                : this.resolveBinding
+                  ? this.resolveSession(raw, clientId, activity, signal)
+                  : this.verifier.verify(raw, context, signal, operator),
+            operation,
+          ),
+        ).pipe(Effect.tap(() => domainSync(() => checkCancellation(operation)))),
+      );
+      const requestId = randomUUID();
+      const recordedAt = this.now();
+      yield* this.recordAuthentication(
+        Exit.isSuccess(verified) ? verified.value : undefined,
+        requestId,
+        recordedAt,
+        Exit.isFailure(verified) ? verified.cause : undefined,
+      );
       const actor = yield* verified;
       const released = yield* Effect.exit(
         domainSync(() => {
@@ -940,32 +1008,12 @@ export class AuditedAuthentication {
         }),
       );
       if (Exit.isFailure(released)) {
-        const rejected = failureForAudit(released.cause);
-        const at = Math.max(event.recordedAt, this.now());
-        const rejectedCommit = yield* Effect.exit(
-          domainPromise(() =>
-            commitAuditEvent(
-              {
-                ...event,
-                eventId: randomUUID(),
-                occurredAt: at,
-                recordedAt: at,
-                outcome:
-                  rejected.code === "cancelled"
-                    ? "cancelled"
-                    : rejected.code === "unauthenticated"
-                      ? "deny"
-                      : "unavailable",
-                reasonCode: rejected.code,
-              },
-              this.append,
-              validateAuditShape,
-            ),
-          ),
+        yield* this.recordAuthentication(
+          actor,
+          requestId,
+          Math.max(recordedAt, this.now()),
+          released.cause,
         );
-        if (Exit.isFailure(rejectedCommit) && Cause.hasDies(released.cause))
-          return yield* Effect.failCause(Cause.combine(released.cause, rejectedCommit.cause));
-        yield* rejectedCommit;
         return yield* Effect.failCause(released.cause);
       }
       return actor;

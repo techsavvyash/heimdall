@@ -62,12 +62,13 @@ export function installPrevious(dir, archive) {
 
 // Compile the actual request examples delivered to adopters in the two
 // clean consumer projects. A stale public name must break qualification.
-function guide(language) {
-  const source = readFileSync("docs/content/guides/operations/upgrade.md", "utf8");
+const guides = ["operations/upgrade", "identity/devices", "identity/oauth"];
+function guide(language, slug) {
+  const source = readFileSync("docs/content/guides/" + slug + ".md", "utf8");
   const blocks = [...source.matchAll(/^```(go|typescript)\n([\s\S]*?)\n```$/gm)].filter(
     (match) => match[1] === language,
   );
-  assert.equal(blocks.length, 1, "Expected one migration example for " + language);
+  assert.equal(blocks.length, 1, "Expected one " + language + " example in " + slug);
   return blocks[0][2];
 }
 
@@ -138,7 +139,11 @@ function installModule(dir, zip) {
       "dep\t" + moduleName + "\t" + revision + "\t" + actual.Sum,
     ),
   );
-  writeFileSync(join(dir, "guide.go"), "package guide\n" + guide("go") + "\n");
+  for (const slug of guides)
+    writeFileSync(
+      join(dir, slug.replace("/", "_") + ".go"),
+      "package guide\n" + guide("go", slug) + "\n",
+    );
   command("build", "-mod=readonly", ".");
   command("mod", "verify");
   return { go: binary, goSum: actual.Sum };
@@ -148,7 +153,11 @@ export async function installCurrent(dir, files) {
   mkdirSync(dir, { mode: 0o700 });
   const tsDir = join(dir, "ts");
   const npm = await installNpm(tsDir, files.ts);
-  writeFileSync(join(tsDir, "guide.mts"), guide("typescript"));
+  const examples = guides.map((slug) => {
+    const name = slug.replace("/", "_") + ".mts";
+    writeFileSync(join(tsDir, name), guide("typescript", slug));
+    return name;
+  });
   run(
     resolve("node_modules/.bin/tsc"),
     [
@@ -161,7 +170,7 @@ export async function installCurrent(dir, files) {
       "NodeNext",
       "--target",
       "ES2023",
-      "guide.mts",
+      ...examples,
     ],
     { cwd: tsDir },
   );

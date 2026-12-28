@@ -1,0 +1,204 @@
+{
+  "issuer": "https://issuer.example/tenant",
+  "resource": "https://product.example/mcp",
+  "clientId": "https://oauth-client.example/metadata.json",
+  "now": 1800000000,
+  "active": {
+    "active": true,
+    "iss": "https://issuer.example/tenant",
+    "sub": "account-1",
+    "aud": "https://product.example/mcp",
+    "client_id": "https://oauth-client.example/metadata.json",
+    "jti": "grant-1",
+    "iat": 1799999990,
+    "exp": 1800000100,
+    "token_type": "Bearer",
+    "scope": "invoice.read invoice.write invoice.read"
+  },
+  "cases": [
+    {
+      "name": "active",
+      "claims": {},
+      "result": "ok"
+    },
+    {
+      "name": "narrow grant",
+      "claims": {
+        "scope": "invoice.read"
+      },
+      "result": "ok"
+    },
+    {
+      "name": "empty scope",
+      "claims": {
+        "scope": ""
+      },
+      "result": "ok"
+    },
+    {
+      "name": "single audience array",
+      "claims": {
+        "aud": ["https://product.example/mcp"]
+      },
+      "result": "ok"
+    },
+    {
+      "name": "inactive",
+      "claims": {
+        "active": false
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "issuer change",
+      "claims": {
+        "iss": "https://issuer.example/elsewhere"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "same host different path",
+      "claims": {
+        "aud": "https://product.example/other"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "project identifier",
+      "claims": {
+        "aud": "project-id"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "unrelated second audience",
+      "claims": {
+        "aud": ["https://product.example/mcp", "https://product.example"]
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "expiry boundary",
+      "claims": {
+        "exp": 1800000000
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "issued ahead",
+      "claims": {
+        "iat": 1800000001
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "not yet valid",
+      "claims": {
+        "nbf": 1800000001
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "client mismatch",
+      "claims": {
+        "azp": "other"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "requires sender proof",
+      "claims": {
+        "cnf": {
+          "jkt": "key"
+        }
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "ID token marker",
+      "claims": {
+        "nonce": "fixture"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "refresh token",
+      "claims": {
+        "token_use": "refresh"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "delegation claim",
+      "claims": {
+        "act": {
+          "sub": "agent"
+        }
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "unsupported restrictions",
+      "claims": {
+        "authorization_details": [{}]
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "unexpected token type",
+      "claims": {
+        "token_type": "DPoP"
+      },
+      "result": "unauthenticated"
+    },
+    {
+      "name": "missing client",
+      "claims": {
+        "client_id": null
+      },
+      "result": "unavailable"
+    },
+    {
+      "name": "inactive status not boolean",
+      "claims": {
+        "active": "true"
+      },
+      "result": "unavailable"
+    },
+    {
+      "name": "wrong timestamp type",
+      "claims": {
+        "exp": "1800000100"
+      },
+      "result": "unavailable"
+    },
+    {
+      "name": "missing issuer",
+      "claims": {
+        "iss": null
+      },
+      "result": "unavailable"
+    },
+    {
+      "name": "malformed audience",
+      "claims": {
+        "aud": [3]
+      },
+      "result": "unavailable"
+    },
+    {
+      "name": "empty scope element",
+      "claims": {
+        "scope": "invoice.read  invoice.write"
+      },
+      "result": "unavailable"
+    },
+    {
+      "name": "scope list",
+      "claims": {
+        "scope": ["invoice.read"]
+      },
+      "result": "unavailable"
+    }
+  ]
+}

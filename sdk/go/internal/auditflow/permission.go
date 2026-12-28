@@ -36,7 +36,7 @@ func (a *Authentication) CheckResourcePermission(ctx context.Context, principal 
 }
 
 func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, operatorImport bool, evaluate func(context.Context, string) (bool, error), business ...identity.BusinessTarget) (bool, error) {
-	if !a.Owns(principal) {
+	if !a.ownsDecision(principal) {
 		return false, contract.ErrUnauthenticated
 	}
 	task := identity.ExecutionOf(principal)
@@ -62,6 +62,10 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 		return false, err
 	}
 	if err := a.verifier.CheckScope(ctx, principal, tenant, true); err != nil {
+		if identity.IsOAuth(principal) {
+			at := max(event["recordedAt"].(float64), float64(a.writer.now().UnixMilli()))
+			return false, a.recordAuthentication(principal, event["requestId"].(string), at, err)
+		}
 		return false, err
 	}
 	return true, nil

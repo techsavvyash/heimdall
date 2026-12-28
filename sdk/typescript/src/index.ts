@@ -63,6 +63,7 @@ export type {
   SessionIdentity,
   EnrollmentClaim,
 } from "./internal/identity-runtime/types.js";
+export { createPKCE, type PKCE } from "./internal/sign-in/pkce.js";
 export type {
   BeginInput,
   AdvanceInput,
@@ -82,6 +83,15 @@ export type {
   SessionInfo,
   Page as SessionPage,
 } from "./internal/sessions-v06/types.js";
+export type {
+  OAuthAuthorizationServer,
+  OAuthContext,
+  OAuthCredential,
+  OAuthGrant,
+  OAuthResourceClient,
+  OAuthResourceOptions,
+  OAuthSessionLink,
+} from "./internal/oauth-resource.js";
 export { createHeimdall } from "./runtime.js";
 export type {
   Heimdall,
@@ -104,6 +114,8 @@ export type {
   AuditAppend,
   AuditReceipt,
   Principal,
+  OAuthPrincipal,
+  OAuthResource,
   ExecutionPrincipal,
   DecisionActor,
 } from "./runtime.js";

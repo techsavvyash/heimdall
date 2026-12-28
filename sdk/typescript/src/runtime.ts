@@ -13,6 +13,12 @@ import {
   type ClientPolicy,
   type Catalog,
 } from "./internal/execution/client-policy.js";
+import {
+  captureOAuth,
+  type OAuthResourceOptions,
+  type OAuthCredential,
+  type OAuthContext,
+} from "./internal/oauth-resource.js";
 import { captureIdentity, createBoundIdentity } from "./internal/identity-runtime/index.js";
 import type { BoundIdentity, IdentityOptions } from "./internal/identity-runtime/types.js";
 import type { BoundSessionStore } from "./internal/postgres/bound-storage.js";
@@ -118,6 +124,8 @@ export type RuntimeStorage = {
   };
 };
 export type RuntimeOptions = {
+  /** Opt-in access-token verification for one protected resource. */
+  oauth?: OAuthResourceOptions;
   rolePolicy?: WorkspaceRolePolicyOptions;
   /** Maximum number of tuples per OpenFGA batch request. Defaults to 50. */
   permissionBatchSize?: number;
@@ -162,6 +170,19 @@ export type ExecutionPrincipal = Readonly<
   }
 >;
 export type DecisionActor = Principal | ExecutionPrincipal;
+/** A restricted actor accepted only by this runtime's direct workspace checks. */
+export type OAuthPrincipal = Omit<Principal, typeof principalBrand> &
+  Readonly<{
+    [principalBrand]: "oauth";
+    clientId: string;
+    oauth: OAuthContext;
+  }>;
+export type OAuthResource = Readonly<{
+  authenticate(
+    credential: OAuthCredential,
+    options: { signal: AbortSignal },
+  ): Promise<OAuthPrincipal>;
+}>;
 export type SessionOptions = Parameters<typeof browserSession>[3] & {
   callbackUrl: string;
   zitadelAPIAudience: string;
@@ -256,12 +277,12 @@ export type Tenant = Partial<Handoffs> &
     ): Promise<PermissionDecision[]>;
     roles(actor: Principal, options: { signal: AbortSignal }): Promise<string[]>;
     can(
-      actor: DecisionActor,
+      actor: DecisionActor | OAuthPrincipal,
       permission: string,
       options: { signal: AbortSignal },
     ): Promise<boolean>;
     require(
-      actor: DecisionActor,
+      actor: DecisionActor | OAuthPrincipal,
       permission: string,
       options: { signal: AbortSignal },
     ): Promise<void>;
@@ -279,6 +300,7 @@ type ExportCall = (
 
 export type Heimdall = Partial<BoundIdentity> &
   Readonly<{
+    oauth?: OAuthResource;
     agents?: Agents;
     executions?: Executions;
     tenant(id: string): Tenant;
@@ -517,6 +539,7 @@ function configureRuntime(
     options.authority === undefined
       ? undefined
       : captureAuthority(options.authority, identity, known);
+  const oauthConfig = captureOAuth(options.oauth, authorityConfig?.registry ?? humanClients, known);
   const resourceActivation = captureResourceAccess(
     manifest,
     artifact,
@@ -603,6 +626,7 @@ function configureRuntime(
     resourceActivation,
     modelForBinding,
     humanClients,
+    oauthConfig,
     profile,
     directory,
   };
@@ -651,6 +675,7 @@ export function initializeRuntime(
       resourceActivation,
       modelForBinding,
       humanClients,
+      oauthConfig,
       profile,
       directory,
     } = yield* domainSync(() => configureRuntime(configJSON, manifestJSON, options, signal));
@@ -828,7 +853,11 @@ export function initializeRuntime(
         managed
           ? providerPromise(() => bounded((s) => managed.allows(id, s), signal), signal)
           : Effect.succeed(true);
-      const can = (actor: DecisionActor, permission: string, signal: AbortSignal) => {
+      const can = (
+        actor: DecisionActor | OAuthPrincipal,
+        permission: string,
+        signal: AbortSignal,
+      ) => {
         if (typeof permission !== "string" || !Object.hasOwn(artifact.permissions, permission))
           return Effect.fail(new HeimdallError("invalid_argument"));
         return authentication.checkPermissionEffect(
@@ -1016,8 +1045,11 @@ export function initializeRuntime(
           );
           return result;
         });
-      const require = (actor: DecisionActor, permission: string, signal: AbortSignal) =>
-        requireAllowed(can(actor, permission, signal));
+      const require = (
+        actor: DecisionActor | OAuthPrincipal,
+        permission: string,
+        signal: AbortSignal,
+      ) => requireAllowed(can(actor, permission, signal));
       const administration =
         operations &&
         workspace &&
@@ -1258,10 +1290,16 @@ export function initializeRuntime(
             },
           );
         },
-        can: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
-          runRequest(call, (signal) => can(actor, permission, signal)),
-        require: (actor: DecisionActor, permission: string, call: { signal: AbortSignal }) =>
-          runRequest(call, (signal) => require(actor, permission, signal)),
+        can: (
+          actor: DecisionActor | OAuthPrincipal,
+          permission: string,
+          call: { signal: AbortSignal },
+        ) => runRequest(call, (signal) => can(actor, permission, signal)),
+        require: (
+          actor: DecisionActor | OAuthPrincipal,
+          permission: string,
+          call: { signal: AbortSignal },
+        ) => runRequest(call, (signal) => require(actor, permission, signal)),
       });
       return { promise, can, require, roles, resource, permissions, checkPermissions };
     }
@@ -1390,7 +1428,34 @@ export function initializeRuntime(
         signal,
       );
     }
+    const resolveOAuth = yield* domainSync(() =>
+      oauthConfig?.(
+        { productId: config.productId, environment: config.environment, profile },
+        {
+          issuer: config.issuer,
+          jwksUri: metadata.jwks_uri,
+          introspectionEndpoint: metadata.introspection_endpoint,
+          clientId: config.clientId,
+          clientSecret: secret,
+        },
+        lifetime,
+      ),
+    );
+    const oauth =
+      resolveOAuth &&
+      ((credential: OAuthCredential, caller: AbortSignal) =>
+        authentication
+          .verifyOAuth((s) => resolveOAuth(credential, s), caller)
+          .pipe(Effect.map((actor) => actor as OAuthPrincipal)));
     const promise: Heimdall = Object.freeze({
+      ...(oauth
+        ? {
+            oauth: Object.freeze({
+              authenticate: (credential: OAuthCredential, call: { signal: AbortSignal }) =>
+                runRequest(call, (signal) => oauth(credential, signal)),
+            }),
+          }
+        : {}),
       ...authority?.api,
       ...bound?.api,
       ...(onboarding
@@ -1452,6 +1517,6 @@ export function initializeRuntime(
           runRequest(call, (signal) => verify(raw, signal)),
       }),
     });
-    return { promise, tenant, verify, createSessions, bound: bound?.api };
+    return { promise, tenant, verify, oauth, createSessions, bound: bound?.api };
   });
 }

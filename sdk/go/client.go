@@ -60,6 +60,8 @@ type TenantSSOPolicy = auditflow.TenantSSOPolicy
 type TenantSSOPolicySource = auditflow.TenantSSOPolicySource
 
 type Options struct {
+	// OAuth enables access-token authentication for one protected resource.
+	OAuth              *OAuthResourceOptions
 	ResourceManagement *ResourceManagementOptions
 	ResourcePolicies   map[string]ResourcePolicy
 	// PermissionBatchSize is the per-request OpenFGA limit. Zero selects 50.
@@ -112,6 +114,7 @@ type Sessions interface {
 }
 
 type Client struct {
+	oauth               *OAuthResource
 	records             *recordAccess
 	outboundGuard       func(string) (outbound.Scope, outbound.Authorize[*Principal])
 	snapshot            *auditflow.SnapshotSource
@@ -201,6 +204,10 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		return nil, err
 	}
 	options.Authority = authority
+	oauth, err := captureOAuth(options.OAuth, registry, deployment.Manifest())
+	if err != nil {
+		return nil, err
+	}
 	resourceConfig, err := captureResourceAccess(options, deployment.Manifest(), deployment.Artifact(), registry != nil)
 	if err != nil {
 		return nil, err
@@ -544,6 +551,12 @@ func New(ctx context.Context, configJSON, manifestJSON []byte, options Options) 
 		} else {
 			client.authority, err = newAuthority(ctx, client, cfg, options, profile, registry, model, managed)
 		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if oauth != nil {
+		client.oauth, err = oauth.bind(authentication, cfg, metadata, options.Credentials, profile)
 		if err != nil {
 			return nil, err
 		}

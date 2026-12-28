@@ -4,8 +4,9 @@ import { policyCommand, policyOptions } from "./policy-worker.mjs";
 import { authorityCommand, authorityOptions } from "./authority-worker.mjs";
 import { lifecycleWorker } from "./operations-lifecycle.mjs";
 import { createInterface } from "node:readline";
-import { createHeimdall, HeimdallError } from "@techsavvyash/heimdall-sdk";
-import { Heimdall } from "@techsavvyash/heimdall-sdk/effect";
+import { isDeepStrictEqual } from "node:util";
+import { createHeimdall, createPKCE, HeimdallError } from "@techsavvyash/heimdall-sdk";
+import { Heimdall, createPKCE as effectPKCE } from "@techsavvyash/heimdall-sdk/effect";
 import {
   createAuditDelivery,
   createDirectoryCleanup,
@@ -163,6 +164,28 @@ async function command(q, call) {
   if (q.op === "ready" || q.op === "init") {
     const s = q.options;
     const options = makeOptions(s, q.legacy);
+    if (s.oauth) {
+      const { resource, issuer, clients, format, policies, secret } = s.oauth;
+      options.clientPolicies = policies;
+      options.oauth = {
+        resource,
+        clients,
+        format,
+        authorizationServer: {
+          issuer,
+          jwksUri: issuer + "/jwks",
+          introspectionEndpoint: issuer + "/introspect",
+          clientId: "api",
+          clientSecret: async () => secret,
+        },
+        async resolveSession(grant) {
+          if (settings.linkDown) fail();
+          return isDeepStrictEqual(grant, settings.oauthGrant)
+            ? (settings.oauthLink ?? null)
+            : null;
+        },
+      };
+    }
     lifecycle = s.lifecycle && lifecycleWorker(s, pool, () => settings.lifecycle);
     if (lifecycle) Object.assign(options, lifecycle.options);
     if (s.config.productId === "support") delete options.membershipDirectory;
@@ -170,6 +193,10 @@ async function command(q, call) {
     if (q.op === "ready") {
       await options.storage.ready(call.signal);
       return { ready: true };
+    }
+    if (service) {
+      await service.dispose();
+      service = undefined;
     }
     if (q.effect) {
       service = ManagedRuntime.make(
@@ -256,6 +283,14 @@ async function command(q, call) {
     case "verify": {
       const who = await run(app.tokens.verify(q.raw, call));
       return { subject: who.subject };
+    }
+    case "pkce":
+      return service ? run(effectPKCE()) : createPKCE();
+    case "oauth": {
+      const actor = await run(app.oauth.authenticate(q.input, call));
+      principals.set(q.actor, actor);
+      const { clientId, workspaceId, grantedScopes: scopes } = actor.oauth;
+      return { clientId, workspaceId, scopes, subject: actor.subject };
     }
     case "authenticate": {
       const p = await run(

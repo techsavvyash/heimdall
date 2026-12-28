@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { createPKCE } from "../src/index.js";
 import { SignIn } from "../src/internal/sign-in/flow.js";
 import { PostgresSignInStore } from "../src/internal/sign-in/postgres.js";
 import { createZitadelSignInProvider } from "../src/internal/sign-in/zitadel.js";
@@ -272,12 +273,13 @@ describe("shared headless sign-in flows", () => {
       changePolicy,
     } = fake(name);
     const { clientId } = clients.find((client) => client.profile === profile)!;
+    const pair = profile === "browser" ? undefined : createPKCE();
     const base: BeginInput = {
       clientId,
       browserBinding,
       intent: "sign-in",
       workspaceId: "target",
-      ...(profile === "browser" ? {} : { codeChallenge: pkce(verifier) }),
+      ...(pair && { codeChallenge: pair.codeChallenge }),
     };
     if (name === "registration-disabled")
       Object.assign(base, { intent: "enroll", method: "register" });
@@ -315,9 +317,9 @@ describe("shared headless sign-in flows", () => {
         ref: challenge.ref,
         callbackUrl: challenge.url,
         step: "callback",
-        ...(profile === "browser" ? {} : { verifier }),
+        ...(pair && { verifier: pair.verifier }),
       };
-      if (name === "wrong-verifier") advance.verifier = freshSecret();
+      if (name === "wrong-verifier") advance.verifier = createPKCE().verifier;
       if (name === "wrong-state")
         advance.callbackUrl = advance.callbackUrl.replace(/state=.+$/, "state=mismatch");
       if (name === "wrong-redirect")
