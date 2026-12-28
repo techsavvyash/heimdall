@@ -2,16 +2,16 @@
 
 **Authentication and authorization for humans and AI agents in TypeScript and Go.** Heimdall runs inside your backend. You build the sign-in screens, define permissions and own the business data. The SDK verifies identities, enforces access in the selected workspace and records each decision.
 
-[Homepage](https://heimdall-rust.vercel.app/) · [Documentation](https://heimdall-rust.vercel.app/documentation) · [Run the demo](https://heimdall-rust.vercel.app/demo) · [v0.6.1 release](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.1)
+[Homepage](https://heimdall-rust.vercel.app/) · [Documentation](https://heimdall-rust.vercel.app/documentation) · [Run the demo](https://heimdall-rust.vercel.app/demo) · [v0.7.0 release](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.7.0)
 
-## Install v0.6.1
+## Install v0.7.0
 
 ### TypeScript
 
-Use Node.js 24 or newer. The [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.1) exposes a Promise API and an [Effect entry point](https://heimdall-rust.vercel.app/sdk/effect).
+Use Node.js 24 or newer. The [TypeScript package on GitHub](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.7.0) exposes a Promise API and an [Effect entry point](https://heimdall-rust.vercel.app/sdk/effect).
 
 ```sh
-npm install @techsavvyash/heimdall-sdk@0.6.1
+npm install https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.7.0/techsavvyash-heimdall-sdk-0.7.0.tgz
 ```
 
 Heimdall shares the app’s Effect runtime (`>=4.1.4 <4.3.0`). If your package manager does not install required peers automatically, add a compatible `effect` dependency even when using the Promise client.
@@ -23,10 +23,12 @@ For a file-based install, [download and verify the GitHub tarball](https://heimd
 Run this in your application module with Go 1.24 or newer.
 
 ```sh
-go get github.com/techsavvyash/heimdall/sdk/go@v0.6.1
+go get github.com/techsavvyash/heimdall/sdk/go@v0.7.0
 ```
 
-**Upgrading from v0.5.0?** Read the [migration and rollback guide](https://heimdall-rust.vercel.app/operations/upgrade) before changing your database. Version 0.6.1 requires immediate revocation for every enabled profile. Coordinate the cutover across all backend processes because v0.5.0 cannot use the database once protocol 6 is active.
+**Upgrading from v0.5.0?** Read the [migration and rollback guide](https://heimdall-rust.vercel.app/operations/upgrade) before changing your database. Version 0.7.0 requires immediate revocation for every enabled profile. Coordinate the cutover across all backend processes because v0.5.0 cannot use the database once protocol 6 is active.
+
+**New in 0.7.0** · [Generate a PKCE pair](docs/content/guides/identity/devices.md) for native or CLI sign-in, or [protect an API with OAuth](docs/content/guides/identity/oauth.md). The resource API requires a token issued for the exact URL and a trusted link to a bound session. Upgrading from 0.6.x requires no database or model migration.
 
 ## Try a workspace permission check
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sdk, tag } from "./candidate.mjs";
-import { requireAsset, verifyNpmLock } from "./public.mjs";
+import { packageSource, requireAsset, verifyNpmLock } from "./public.mjs";
 
 test("public release assets must belong to the exact tag and GitHub download path", () => {
   const name = "SHA256SUMS";
@@ -40,4 +40,15 @@ test("the correct npm version cannot substitute an archive with different integr
     /Unexpected installed package integrity/,
   );
   assert.throws(() => verifyNpmLock({ ...entry, link: true }, resolved, integrity));
+});
+
+test("GitHub installation must be selected explicitly and preserve the exact archive URL", () => {
+  assert.equal(packageSource([]), "npm");
+  assert.equal(packageSource(["--github-only"]), "github");
+  assert.equal(packageSource(["--github"]), undefined);
+  assert.equal(packageSource(["--github-only", "extra"]), undefined);
+  const url = `https://github.com/techsavvyash/heimdall/releases/download/${tag}/techsavvyash-heimdall-sdk-${sdk.version}.tgz`;
+  const entry = { version: sdk.version, resolved: url, integrity: "sha512-candidate" };
+  verifyNpmLock(entry, url, entry.integrity);
+  assert.throws(() => verifyNpmLock({ ...entry, resolved: url + ".other" }, url, entry.integrity));
 });

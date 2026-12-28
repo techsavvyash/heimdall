@@ -5,7 +5,7 @@ title: Go
 Use Go 1.24 or newer. Install the SDK in the module that serves your application.
 
 ```sh
-go get github.com/techsavvyash/heimdall/sdk/go@v0.6.1
+go get github.com/techsavvyash/heimdall/sdk/go@v0.7.0
 ```
 
 ## Create the client
@@ -84,4 +84,4 @@ func Publish(ctx context.Context, auth *heimdall.Client,
 
 A reader receives a denial before the write. Keep the workspace predicate in `save` and distinguish [permission errors from unavailable dependencies](access/index).
 
-[Complete Go example](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/examples/support/cmd/documents) · [Test this service](sdk/testing)
+[Complete Go example](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.7.0/examples/support/cmd/documents) · [Test this service](sdk/testing)

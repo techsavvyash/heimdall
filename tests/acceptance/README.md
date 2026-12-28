@@ -1,4 +1,4 @@
-# v0.6.1 acceptance inventory
+# v0.7.0 acceptance inventory
 
 `contracts/requirements/v0.6.json` names the proofs for the 30 reviewed scenarios. Each scenario links its contract, delivery phase and owning GitHub issue. Each case name is the stable test identifier within its scenario. Use `sdk` for an independent TypeScript and Go result and `pair` for all four ordered writer/reader pairs. A pair requires two processes even when both use the same SDK.
 
@@ -19,7 +19,7 @@ Prepare the candidate independently of the observed results. Use the following f
 
 | Field                             | Value                                                                                                                |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `version`, `kind`                 | `0.6.1` and `release`                                                                                                |
+| `version`, `kind`                 | `0.7.0` and `release`                                                                                                |
 | `runId`, `commit`                 | A unique qualification attempt ID and full Git commit SHA                                                            |
 | `inventoryDigest`                 | The digest from the structural check                                                                                 |
 | `artifactDigests`                 | A SHA-256 digest with the `sha256:` prefix for each of `ts`, `go` and `cli`                                          |

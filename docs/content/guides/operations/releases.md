@@ -2,9 +2,17 @@
 title: Release notes
 ---
 
-[Heimdall v0.6.1](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.1) is available on [npm](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.1) and as the Go module `github.com/techsavvyash/heimdall/sdk/go@v0.6.1`. [Install the SDK](documentation#install-the-sdk) or [upgrade from v0.5](operations/upgrade).
+[Heimdall v0.7.0](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.7.0) ships the [TypeScript tarball](https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.7.0/techsavvyash-heimdall-sdk-0.7.0.tgz) and the Go module `github.com/techsavvyash/heimdall/sdk/go@v0.7.0`. [Install the SDK](documentation#install-the-sdk) or [upgrade an existing installation](operations/upgrade).
 
 See the [shared SDK changelog](https://github.com/techsavvyash/heimdall/blob/main/sdk/typescript/CHANGELOG.md) for a version-by-version summary of TypeScript and Go changes.
+
+## OAuth and PKCE in 0.7.0
+
+- [Generate an S256 PKCE pair](identity/devices) with `createPKCE()` in TypeScript or Effect and `NewPKCE()` in Go. Keep the verifier private to one sign-in attempt.
+- [Protect an API or hosted MCP endpoint](identity/oauth) with an OAuth access token. The SDK checks its issuer, exact resource URL, calling client and live scopes against a verified consent link, an existing bound session and current workspace permissions. A final refusal after an allow is recorded under the same audit request ID.
+- The tested ZITADEL 4.19.4 project supported PKCE sign-in but omitted the requested URL audience. Enable the resource API only with an issuer that returns that audience and supports live introspection.
+
+Both additions are optional. Upgrading from 0.6.x keeps the database schema, session protocol and OpenFGA model unchanged.
 
 ## Fixes in 0.6.1
 

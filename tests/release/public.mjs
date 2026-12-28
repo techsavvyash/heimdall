@@ -83,13 +83,16 @@ async function verifyGithub(commit, files) {
   assert.equal(target.sha, commit);
 
   const release = await publicJSON(github + "/releases/tags/" + encodeURIComponent(tag));
+  const urls = new Map();
   for (const path of files) {
     const name = basename(path);
     const bytes = readFileSync(path);
     const url = requireAsset(release, name, bytes.length);
     const published = await download(url, bytes.length, "follow");
     assert.equal(sha256(published), sha256(bytes), "Release asset digest differs for " + name);
+    urls.set(path, url);
   }
+  return urls;
 }
 
 export function verifyNpmLock(entry, resolved, expectedIntegrity) {
@@ -99,8 +102,7 @@ export function verifyNpmLock(entry, resolved, expectedIntegrity) {
   assert(!entry.link);
 }
 
-async function verifyNpm(dir, env, archive) {
-  const bytes = readFileSync(archive);
+async function registryTarball(bytes) {
   const metadata = await publicJSON(
     registry + "/" + sdk.name.replace("/", "%2F") + "/" + sdk.version,
   );
@@ -113,10 +115,18 @@ async function verifyNpm(dir, env, archive) {
   assert.equal(metadata.dist.integrity, expectedIntegrity);
   assert.equal(sha256(await download(tarball.href, bytes.length)), sha256(bytes));
 
+  return tarball.href;
+}
+
+async function verifyTypescript(dir, env, archive, source, githubUrl) {
+  const bytes = readFileSync(archive);
+  const expectedIntegrity = integrity(bytes);
+  const resolved = source === "github" ? githubUrl : await registryTarball(bytes);
+  const specifier = source === "github" ? resolved : sdk.version;
   mkdirSync(dir);
   writeFileSync(
     join(dir, "package.json"),
-    JSON.stringify({ private: true, type: "module", dependencies: { [sdk.name]: sdk.version } }),
+    JSON.stringify({ private: true, type: "module", dependencies: { [sdk.name]: specifier } }),
   );
   const options = {
     cwd: dir,
@@ -133,6 +143,7 @@ async function verifyNpm(dir, env, archive) {
       "install",
       "--registry=" + registry,
       "--ignore-scripts",
+      "--strict-peer-deps",
       "--no-audit",
       "--no-fund",
       "--fetch-retries=0",
@@ -142,7 +153,7 @@ async function verifyNpm(dir, env, archive) {
   const installed = "node_modules/" + sdk.name;
   verifyNpmLock(
     json(join(dir, "package-lock.json")).packages[installed],
-    tarball.href,
+    resolved,
     expectedIntegrity,
   );
   const manifest = json(join(dir, installed, "package.json"));
@@ -154,16 +165,18 @@ async function verifyNpm(dir, env, archive) {
       "--input-type=module",
       "-e",
       `import assert from "node:assert/strict";
-       import { createHeimdall } from "${sdk.name}";
-       import { Heimdall } from "${sdk.name}/effect";
+       import { createHeimdall, createPKCE } from "${sdk.name}";
+       import { Heimdall, createPKCE as effectPKCE } from "${sdk.name}/effect";
        import { createTestHeimdall } from "${sdk.name}/testing";
        assert.equal(typeof createHeimdall, "function");
+       assert.equal(createPKCE().codeChallengeMethod, "S256");
+       assert.equal(typeof effectPKCE, "function");
        assert.equal(typeof Heimdall.layer, "function");
        assert.equal(typeof createTestHeimdall, "function");`,
     ],
     options,
   );
-  return { archiveSHA256: sha256(bytes), integrity: expectedIntegrity };
+  return { resolved, archiveSHA256: sha256(bytes), integrity: expectedIntegrity };
 }
 
 function verifyGo(root, env, archive) {
@@ -261,6 +274,12 @@ func main() {
     if !errors.Is(err, heimdall.ErrInvalidArgument) {
         panic("unexpected SDK startup result")
     }
+    pair, err := heimdall.NewPKCE()
+    if err != nil || pair.CodeChallengeMethod != "S256" {
+        panic("unexpected PKCE result")
+    }
+    _ = (*heimdall.Client).OAuth
+    _ = (*heimdall.OAuthResource).Authenticate
     _ = (*heimdall.Client).Authenticate
     _ = (*heimdall.Client).SignIn
     _ = (*heimdall.Executions).Bind
@@ -284,10 +303,17 @@ func main() {
   return { version: revision, sum: installed.Sum, goModSum: installed.GoModSum };
 }
 
+export function packageSource(flags) {
+  if (!flags.length) return "npm";
+  if (flags.length === 1 && flags[0] === "--github-only") return "github";
+  return undefined;
+}
+
 if (import.meta.main) {
   const [arg, ...extra] = process.argv.slice(2);
-  if (!arg || extra.length) {
-    console.error("Usage: node tests/release/public.mjs CANDIDATE_DIRECTORY");
+  const source = packageSource(extra);
+  if (!arg || arg.startsWith("--") || !source) {
+    console.error("Usage: node tests/release/public.mjs CANDIDATE_DIRECTORY [--github-only]");
     process.exitCode = 1;
   } else {
     const root = mkdtempSync(join(tmpdir(), "heimdall-public-release-"));
@@ -298,9 +324,18 @@ if (import.meta.main) {
       const env = { PATH: process.env.PATH, HOME: join(root, "home") };
       mkdirSync(env.HOME, { mode: 0o700 });
       stage = "GitHub release assets and tag";
-      await verifyGithub(candidate.commit, [...Object.values(files), join(dir, "SHA256SUMS")]);
-      stage = "public npm package";
-      const npm = await verifyNpm(join(root, "npm"), env, files.ts);
+      const urls = await verifyGithub(candidate.commit, [
+        ...Object.values(files),
+        join(dir, "SHA256SUMS"),
+      ]);
+      stage = source === "github" ? "public GitHub TypeScript tarball" : "public npm package";
+      const installed = await verifyTypescript(
+        join(root, "npm"),
+        env,
+        files.ts,
+        source,
+        urls.get(files.ts),
+      );
       stage = "public Go module";
       const go = verifyGo(root, env, files.go);
       console.log(
@@ -308,7 +343,7 @@ if (import.meta.main) {
           commit: candidate.commit,
           tag,
           artifacts: candidate.artifactDigests,
-          npm,
+          [source === "github" ? "githubTarball" : "npm"]: installed,
           go,
         }),
       );

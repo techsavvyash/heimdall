@@ -1,3 +1,3 @@
 package contract
 
-const SDKVersion = "0.6.1"
+const SDKVersion = "0.7.0"

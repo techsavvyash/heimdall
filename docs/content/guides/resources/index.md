@@ -24,7 +24,7 @@ Start with [a verified session](identity/sessions), registered clients, managed 
 3. Enable `resourceManagement` in TypeScript or `Options.ResourceManagement` in Go. Supply a lookup that selects the business record by workspace, type and business ID and returns its current immutable incarnation. Return `null` in TypeScript or an empty string in Go for an absent record. Report a dependency failure as an error.
 4. Declare exact resource permissions in each relevant client rule, including the resource type. Configure `resources.list` in the client administration controls for discovery. Grant mutation clients their specific `resource.initialize`, `resource.grant`, `resource.revoke`, `resource.retire`, or `resource.recover` controls as applicable. The client ceiling and current workspace and resource policy all apply.
 
-Use a checkout of the [matching SDK release](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1). From `sdk/go`, target the application database with `HEIMDALL_MIGRATION_DATABASE_URL`. Only pass `--writers-drained` after stopping incompatible writers and draining their work.
+Use a checkout of the [matching SDK release](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.7.0). From `sdk/go`, target the application database with `HEIMDALL_MIGRATION_DATABASE_URL`. Only pass `--writers-drained` after stopping incompatible writers and draining their work.
 
 ```sh
 go run ./cmd/heimdall-migrate --initialize-resources-schema --writers-drained --sql ../../contracts/persistence/resources/0001.sql

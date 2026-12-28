@@ -4,7 +4,7 @@ title: OAuth and PKCE
 
 Use this flow when a client presents an OAuth access token to your API, such as a hosted MCP endpoint. Your backend can check a workspace permission without turning the bearer token into a login session. For a device signing in directly to your product, follow [native apps and CLIs](identity/devices).
 
-> These APIs are in the next SDK release. Version 0.6.1 supports bound sign-in with PKCE but lacks the pair generator and OAuth resource API.
+> Available in [Heimdall 0.7.0](operations/releases) for Go, TypeScript and Effect. [Upgrade both SDKs](operations/upgrade) before enabling OAuth resource checks.
 
 ## Check your issuer first
 

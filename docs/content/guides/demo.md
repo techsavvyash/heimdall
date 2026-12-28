@@ -6,10 +6,10 @@ Sign in as a reader and try to publish a document. Then switch to a publisher an
 
 ## Before you start
 
-Use Docker, OpenSSL, Node.js 24 and pnpm 12.10.1. The Go backend also requires Go 1.24 or newer. These commands use the [v0.6.1 example applications](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/examples) and their deployment files.
+Use Docker, OpenSSL, Node.js 24 and pnpm 12.10.1. The Go backend also requires Go 1.24 or newer. These commands use the [v0.7.0 example applications](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.7.0/examples) and their deployment files.
 
 ```sh
-git clone --depth 1 --branch sdk/go/v0.6.1 https://github.com/techsavvyash/heimdall.git
+git clone --depth 1 --branch sdk/go/v0.7.0 https://github.com/techsavvyash/heimdall.git
 cd heimdall
 pnpm install --frozen-lockfile
 ```
@@ -111,4 +111,4 @@ The demo rejects other Host headers and cross-origin form submissions. Workspace
 
 ## Build your own version
 
-The demo includes a [permission manifest](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.6.1/examples/ledger/documents/manifest.json), a [TypeScript backend](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/examples/ledger/documents) and a [Go backend](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.6.1/examples/support/cmd/documents). Start with [SDK setup](sdk/index) to use your own issuer, callbacks and credentials.
+The demo includes a [permission manifest](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.7.0/examples/ledger/documents/manifest.json), a [TypeScript backend](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.7.0/examples/ledger/documents) and a [Go backend](https://github.com/techsavvyash/heimdall/tree/sdk/go/v0.7.0/examples/support/cmd/documents). Start with [SDK setup](sdk/index) to use your own issuer, callbacks and credentials.
