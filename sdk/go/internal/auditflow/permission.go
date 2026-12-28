@@ -62,6 +62,10 @@ func (a *Authentication) checkTargetPermission(ctx context.Context, principal *i
 		return false, err
 	}
 	if err := a.verifier.CheckScope(ctx, principal, tenant, true); err != nil {
+		if identity.IsOAuth(principal) {
+			at := max(event["recordedAt"].(float64), float64(a.writer.now().UnixMilli()))
+			return false, a.recordAuthentication(principal, event["requestId"].(string), at, err)
+		}
 		return false, err
 	}
 	return true, nil

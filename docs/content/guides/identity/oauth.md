@@ -168,4 +168,6 @@ Use a fresh actor for each request and retry. Only direct workspace `can` and `r
 - Budget for three introspection calls and three consent reads for authentication plus one successful check. The SDK repeats both checks before evaluating permissions and before returning an allow. Revoking the grant, removing the link or revoking the linked session blocks subsequent access. Revoking the grant alone leaves the user's own session intact.
 - Fail closed on every error. An invalid or revoked credential yields `unauthenticated`. Missing permission or scope yields `forbidden` from `require`. An unavailable provider or consent store blocks work. Preserve cancellation and retry only with a fresh authentication.
 
+If the final recheck fails after an authorization allow has been recorded, Heimdall blocks the operation and emits a separate authentication failure with the same `requestId`. Correlate the two events in your [SIEM](operations/audit). Only proceed when the SDK call itself succeeds.
+
 For a hosted MCP endpoint, your application serves [protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728.html), sends the HTTP challenge and maps tools to permissions. Keep the bearer inside this API and its configured introspection exchange. Use separately authorized credentials for downstream services.

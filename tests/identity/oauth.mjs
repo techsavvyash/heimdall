@@ -410,6 +410,8 @@ async function exercise(lab, as, owner, consumer, format, kind) {
     .query(`SELECT event, d.event_id AS queued FROM heimdall.audit_events e
     LEFT JOIN heimdall.audit_deliveries d ON (e.product_id,e.environment,e.event_id)=(d.product_id,d.environment,d.event_id) AND d.sink_id='siem'`);
   const outcomes = new Set();
+  const allowed = new Set();
+  const lateDenials = new Set();
   let authenticated = false;
   for (const { event, queued } of rows) {
     const text = Buffer.from(event.payload, "base64url").toString();
@@ -421,21 +423,26 @@ async function exercise(lab, as, owner, consumer, format, kind) {
       ),
     );
     if (
-      e.eventType === "heimdall.authentication.completed" &&
-      e.outcome === "succeeded" &&
-      e.tenantId === workspace &&
-      e.actor.clientId === session.clientId &&
-      e.actor.subject === target
+      e.tenantId !== workspace ||
+      e.actor.clientId !== session.clientId ||
+      e.actor.subject !== target
     )
-      authenticated = true;
-    if (
-      e.tenantId === workspace &&
-      e.actor.clientId === session.clientId &&
-      e.action === "invoice.read"
-    )
+      continue;
+    if (e.eventType === "heimdall.authentication.completed") {
+      if (e.outcome === "succeeded") authenticated = true;
+      if (e.outcome === "deny" && e.reasonCode === "unauthenticated") lateDenials.add(e.requestId);
+    }
+    if (e.eventType === "heimdall.authorization.completed" && e.action === "invoice.read") {
       outcomes.add(e.outcome);
+      if (e.outcome === "allow") allowed.add(e.requestId);
+    }
   }
   assert(authenticated);
+  assert.equal(
+    [...lateDenials].filter((id) => allowed.has(id)).length,
+    1,
+    "missing correlated refusal after authorization",
+  );
   assert(outcomes.has("allow") && outcomes.has("deny"));
 }
 

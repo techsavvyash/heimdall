@@ -482,6 +482,7 @@ export class AuditedAuthentication {
       const grant = this.oauth.get(principal);
       const task = this.tasks.get(principal);
       const at = this.now();
+      const requestId = randomUUID();
       const decision = new AuditedDecision(
         this.productId,
         this.environment,
@@ -509,7 +510,7 @@ export class AuditedAuthentication {
           action: permission,
           permission,
           outcome: "requested",
-          requestId: randomUUID(),
+          requestId,
           source: "sdk",
           sdkVersion,
           attributes: {},
@@ -580,8 +581,19 @@ export class AuditedAuthentication {
           }),
         signal,
       );
-      if (allowed)
-        yield* domainPromise(() => this.verifier.checkCurrent(principal, signal, tenantId, true));
+      if (allowed) {
+        const released = yield* Effect.exit(
+          domainPromise(() => this.verifier.checkCurrent(principal, signal, tenantId, true)),
+        );
+        if (grant && Exit.isFailure(released))
+          yield* this.recordAuthentication(
+            principal,
+            requestId,
+            Math.max(at, this.now()),
+            released.cause,
+          );
+        yield* released;
+      }
       return allowed;
     });
   }
@@ -898,6 +910,58 @@ export class AuditedAuthentication {
     );
   }
 
+  // Keep a late authentication refusal correlated with the earlier decision.
+  private recordAuthentication(
+    principal: Principal | undefined,
+    requestId: string,
+    recordedAt: number,
+    cause?: Cause.Cause<HeimdallError>,
+  ) {
+    return Effect.gen({ self: this }, function* () {
+      const failure = cause ? failureForAudit(cause) : undefined;
+      const outcome = failure
+        ? failure.code === "cancelled"
+          ? "cancelled"
+          : failure.code === "invalid_argument"
+            ? "invalid"
+            : ["unauthenticated", "forbidden"].includes(failure.code)
+              ? "deny"
+              : "unavailable"
+        : "succeeded";
+      const event = {
+        schemaVersion: 1,
+        eventId: randomUUID(),
+        eventType: "heimdall.authentication.completed",
+        eventVersion: 1,
+        occurredAt: recordedAt,
+        recordedAt,
+        productId: this.productId,
+        environment: this.environment,
+        tenantId: principal
+          ? (this.tasks.get(principal)?.audit.workspaceId ??
+            this.oauth.get(principal)?.context.workspaceId ??
+            null)
+          : null,
+        actor: principal ? this.auditActor(principal) : { kind: "unknown" },
+        target: { type: "product", id: this.productId },
+        action: "authenticate",
+        outcome,
+        requestId,
+        source: "sdk",
+        sdkVersion,
+        policyVersion: this.policyVersion,
+        attributes: {},
+        ...(failure ? { reasonCode: failure.code } : {}),
+      };
+      const committed = yield* Effect.exit(
+        domainPromise(() => commitAuditEvent(event, this.append, validateAuditShape)),
+      );
+      if (Exit.isFailure(committed) && cause && Cause.hasDies(cause))
+        return yield* Effect.failCause(Cause.combine(cause, committed.cause));
+      yield* committed;
+    });
+  }
+
   private verifyIdentity(
     raw: string,
     context: string,
@@ -922,49 +986,14 @@ export class AuditedAuthentication {
           ),
         ).pipe(Effect.tap(() => domainSync(() => checkCancellation(operation)))),
       );
-      const failure = Exit.isFailure(verified) ? failureForAudit(verified.cause) : undefined;
-      const principal = Exit.isSuccess(verified) ? verified.value : undefined;
-      const outcome = failure
-        ? failure.code === "cancelled"
-          ? "cancelled"
-          : failure.code === "invalid_argument"
-            ? "invalid"
-            : ["unauthenticated", "forbidden"].includes(failure.code)
-              ? "deny"
-              : "unavailable"
-        : "succeeded";
+      const requestId = randomUUID();
       const recordedAt = this.now();
-      const event = {
-        schemaVersion: 1,
-        eventId: randomUUID(),
-        eventType: "heimdall.authentication.completed",
-        eventVersion: 1,
-        occurredAt: recordedAt,
+      yield* this.recordAuthentication(
+        Exit.isSuccess(verified) ? verified.value : undefined,
+        requestId,
         recordedAt,
-        productId: this.productId,
-        environment: this.environment,
-        tenantId: principal
-          ? (this.tasks.get(principal)?.audit.workspaceId ??
-            this.oauth.get(principal)?.context.workspaceId ??
-            null)
-          : null,
-        actor: principal ? this.auditActor(principal) : { kind: "unknown" },
-        target: { type: "product", id: this.productId },
-        action: "authenticate",
-        outcome,
-        requestId: randomUUID(),
-        source: "sdk",
-        sdkVersion,
-        policyVersion: this.policyVersion,
-        attributes: {},
-        ...(failure ? { reasonCode: failure.code } : {}),
-      };
-      const committed = yield* Effect.exit(
-        domainPromise(() => commitAuditEvent(event, this.append, validateAuditShape)),
+        Exit.isFailure(verified) ? verified.cause : undefined,
       );
-      if (Exit.isFailure(committed) && Exit.isFailure(verified) && Cause.hasDies(verified.cause))
-        return yield* Effect.failCause(Cause.combine(verified.cause, committed.cause));
-      yield* committed;
       const actor = yield* verified;
       const released = yield* Effect.exit(
         domainSync(() => {
@@ -979,32 +1008,12 @@ export class AuditedAuthentication {
         }),
       );
       if (Exit.isFailure(released)) {
-        const rejected = failureForAudit(released.cause);
-        const at = Math.max(event.recordedAt, this.now());
-        const rejectedCommit = yield* Effect.exit(
-          domainPromise(() =>
-            commitAuditEvent(
-              {
-                ...event,
-                eventId: randomUUID(),
-                occurredAt: at,
-                recordedAt: at,
-                outcome:
-                  rejected.code === "cancelled"
-                    ? "cancelled"
-                    : rejected.code === "unauthenticated"
-                      ? "deny"
-                      : "unavailable",
-                reasonCode: rejected.code,
-              },
-              this.append,
-              validateAuditShape,
-            ),
-          ),
+        yield* this.recordAuthentication(
+          actor,
+          requestId,
+          Math.max(recordedAt, this.now()),
+          released.cause,
         );
-        if (Exit.isFailure(rejectedCommit) && Cause.hasDies(released.cause))
-          return yield* Effect.failCause(Cause.combine(released.cause, rejectedCommit.cause));
-        yield* rejectedCommit;
         return yield* Effect.failCause(released.cause);
       }
       return actor;

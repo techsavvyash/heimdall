@@ -88,6 +88,38 @@ func (a *Authentication) verify(ctx context.Context, verify func(context.Context
 	if failure == nil {
 		failure = contract.CheckCancellation(operation)
 	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, contract.ErrAuditUnavailable
+	}
+	requestID := hex.EncodeToString(id[:])
+	at := float64(a.writer.now().UnixMilli())
+	if err := a.recordAuthentication(principal, requestID, at, failure); err != nil {
+		return nil, err
+	}
+
+	releaseError := contract.CheckCancellation(operation)
+	releasedAt := a.writer.now().UnixMilli()
+	if releaseError == nil {
+		if releasedAt >= principal.ExpiresAt() {
+			releaseError = contract.ErrUnauthenticated
+		} else if releasedAt < principal.ValidatedAt() || releasedAt-principal.ValidatedAt() >= a.releaseWindow {
+			releaseError = contract.ErrUnavailable
+		}
+	}
+	if releaseError != nil {
+		return nil, a.recordAuthentication(principal, requestID, max(at, float64(releasedAt)), releaseError)
+	}
+	return principal, nil
+}
+
+// recordAuthentication commits a sanitized result before returning it. A late
+// refusal shares the request ID of the decision that triggered the recheck.
+func (a *Authentication) recordAuthentication(principal *identity.Principal, requestID string, at float64, failure error) error {
+	var eventID [16]byte
+	if _, err := rand.Read(eventID[:]); err != nil {
+		return contract.ErrAuditUnavailable
+	}
 	outcome := "succeeded"
 	var code contract.Code
 	if failure != nil {
@@ -109,16 +141,20 @@ func (a *Authentication) verify(ctx context.Context, verify func(context.Context
 			outcome = "unavailable"
 		}
 	}
-	ids := make([]byte, 32)
-	if _, err := rand.Read(ids); err != nil {
-		return nil, contract.ErrAuditUnavailable
-	}
-	at := float64(a.writer.now().UnixMilli())
 	actor := map[string]any{"kind": "unknown"}
 	if principal != nil {
 		actor = a.auditActor(principal)
 	}
-	event := map[string]any{"schemaVersion": float64(1), "eventId": hex.EncodeToString(ids[:16]), "eventType": "heimdall.authentication.completed", "eventVersion": float64(1), "occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": nil, "actor": actor, "target": map[string]any{"type": "product", "id": a.writer.product}, "action": "authenticate", "outcome": outcome, "requestId": hex.EncodeToString(ids[16:]), "source": "sdk", "sdkVersion": contract.SDKVersion, "policyVersion": a.policy, "attributes": map[string]any{}}
+	event := map[string]any{
+		"schemaVersion": float64(1), "eventId": hex.EncodeToString(eventID[:]),
+		"eventType": "heimdall.authentication.completed", "eventVersion": float64(1),
+		"occurredAt": at, "recordedAt": at, "productId": a.writer.product,
+		"environment": a.writer.environment, "tenantId": nil, "actor": actor,
+		"target": map[string]any{"type": "product", "id": a.writer.product},
+		"action": "authenticate", "outcome": outcome, "requestId": requestID,
+		"source": "sdk", "sdkVersion": contract.SDKVersion,
+		"policyVersion": a.policy, "attributes": map[string]any{},
+	}
 	if task := identity.ExecutionOf(principal); task != nil {
 		event["tenantId"] = task.Context.WorkspaceID
 	} else if grant, ok := principal.OAuth(); ok {
@@ -128,41 +164,7 @@ func (a *Authentication) verify(ctx context.Context, verify func(context.Context
 		event["reasonCode"] = string(code)
 	}
 	if a.writer.commit(event) != nil {
-		return nil, contract.ErrAuditUnavailable
+		return contract.ErrAuditUnavailable
 	}
-	if failure != nil {
-		return nil, failure
-	}
-
-	releaseError := contract.CheckCancellation(operation)
-	releasedAt := a.writer.now().UnixMilli()
-	if releaseError == nil {
-		if releasedAt >= principal.ExpiresAt() {
-			releaseError = contract.ErrUnauthenticated
-		} else if releasedAt < principal.ValidatedAt() || releasedAt-principal.ValidatedAt() >= a.releaseWindow {
-			releaseError = contract.ErrUnavailable
-		}
-	}
-	if releaseError != nil {
-		var rejected *contract.Error
-		_ = errors.As(releaseError, &rejected)
-		if _, err := rand.Read(ids[:16]); err != nil {
-			return nil, contract.ErrAuditUnavailable
-		}
-		event["eventId"] = hex.EncodeToString(ids[:16])
-		event["recordedAt"] = max(at, float64(a.writer.now().UnixMilli()))
-		event["occurredAt"] = event["recordedAt"]
-		event["reasonCode"] = string(rejected.Code)
-		event["outcome"] = "unavailable"
-		if rejected.Code == contract.Cancelled {
-			event["outcome"] = "cancelled"
-		} else if rejected.Code == contract.Unauthenticated {
-			event["outcome"] = "deny"
-		}
-		if a.writer.commit(event) != nil {
-			return nil, contract.ErrAuditUnavailable
-		}
-		return nil, releaseError
-	}
-	return principal, nil
+	return failure
 }
