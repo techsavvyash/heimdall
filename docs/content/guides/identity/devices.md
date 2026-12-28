@@ -4,6 +4,31 @@ title: Native apps and CLIs
 
 Create a separate public authorization-code client for each native app and CLI in the product’s ZITADEL project. Register the exact callback, require S256 PKCE and enable refresh. Set absolute and idle time limits for each client.
 
+## Create a PKCE pair
+
+The next SDK release adds helpers for Node.js and Go clients. Each call creates a fresh verifier and S256 challenge. In Effect each execution creates a new pair. Run it once per attempt and retain that pair through the callback.
+
+```typescript
+import { createPKCE } from "@techsavvyash/heimdall-sdk";
+import { createPKCE as makePair } from "@techsavvyash/heimdall-sdk/effect";
+
+export function beginAttempt() {
+  return createPKCE();
+}
+
+export const beginAttemptEffect = makePair();
+```
+
+```go
+import h "github.com/techsavvyash/heimdall/sdk/go"
+
+func beginAttempt() (h.PKCE, error) {
+    return h.NewPKCE()
+}
+```
+
+Use `pair.codeChallenge` or `pair.CodeChallenge` at begin. Keep `pair.verifier` or `pair.Verifier` off the URL and out of logs. For an external authorization server, use `code_challenge_method=S256` and supply `code_verifier` only at the token endpoint. See [OAuth and PKCE](identity/oauth) for protecting a resource with the resulting token.
+
 ## Complete sign-in
 
 1. The device generates a fresh PKCE verifier, for example 32 cryptographically random bytes encoded as unpadded base64url. Hash the ASCII verifier with SHA-256 and encode the digest as unpadded base64url. Supply only this `codeChallenge` when beginning sign-in. Keep the verifier in the device process.

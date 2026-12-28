@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type { OAuthAuthorization } from "./oauth-resource.js";
 import { IdentityVerifier } from "./identity-verifier.js";
 import {
   AuditedDecision,
@@ -89,6 +90,7 @@ export class AuditedAuthentication {
   private resolveBinding?: BoundResolver;
   private clients?: ClientRegistry;
   private readonly authTimes = new WeakMap<Principal, number>();
+  private readonly oauth = new WeakMap<Principal, OAuthAuthorization>();
   private readonly tasks = new WeakMap<Principal, ExecutionIdentity>();
   private readonly productId: string;
   private readonly environment: string;
@@ -126,6 +128,9 @@ export class AuditedAuthentication {
     };
   }
   owns(value: unknown): boolean {
+    return this.ownsDecision(value) && !this.oauth.has(value as Principal);
+  }
+  private ownsDecision(value: unknown): boolean {
     return (
       this.verifier.owns(value) && (!this.resolveBinding || this.verifier.isBound(value as object))
     );
@@ -153,6 +158,23 @@ export class AuditedAuthentication {
       subject: p.subject,
       ...(execution ? { execution } : this.clients && p.clientId ? { clientId: p.clientId } : {}),
     };
+  }
+  // Audit only the combined result. A verified session alone cannot satisfy
+  // a failed OAuth grant, and the scoped actor cannot become a session actor.
+  verifyOAuth(resolve: (signal: AbortSignal) => Promise<OAuthAuthorization>, caller: AbortSignal) {
+    if (!this.clients || !this.resolveBinding)
+      return Effect.fail(new HeimdallError("invalid_argument"));
+    return this.verifyIdentity("", "oauth", caller, false, this.clientId, false, async (signal) => {
+      const proof = await resolve(signal);
+      const { clientId, handle, subject } = proof.link;
+      const session = await this.resolveSession(handle, clientId, false, signal);
+      if (session.subject !== subject) throw new HeimdallError("unauthenticated");
+      const actor = this.verifier.bindOAuth(session, proof);
+      const evidence = this.enterprise.get(session);
+      if (evidence) this.enterprise.set(actor, evidence);
+      this.oauth.set(actor, proof);
+      return actor;
+    });
   }
   async verifyExecution(
     resolve: (signal: AbortSignal) => Promise<ExecutionIdentity>,
@@ -455,7 +477,9 @@ export class AuditedAuthentication {
     business?: BusinessTarget | "composite",
   ): Effect.Effect<boolean, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
-      if (!this.owns(principal)) return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      if (!this.ownsDecision(principal))
+        return yield* Effect.fail(new HeimdallError("unauthenticated"));
+      const grant = this.oauth.get(principal);
       const task = this.tasks.get(principal);
       const at = this.now();
       const decision = new AuditedDecision(
@@ -497,6 +521,17 @@ export class AuditedAuthentication {
         },
         (operation, decisionId) =>
           Effect.gen({ self: this }, function* () {
+            if (grant) {
+              if (
+                grant.context.workspaceId !== tenantId ||
+                !business ||
+                business === "composite" ||
+                business.resourceType !== undefined
+              )
+                return false;
+              const scope = grant.permissions.get(business.permission);
+              if (!scope || !grant.context.grantedScopes.includes(scope)) return false;
+            }
             if (task && (!business || !tenantId || task.audit.workspaceId !== tenantId))
               return false;
             if (
@@ -870,7 +905,7 @@ export class AuditedAuthentication {
     operator = false,
     clientId = this.clientId,
     activity = false,
-    execution?: (s: AbortSignal) => Promise<Principal>,
+    resolveActor?: (s: AbortSignal) => Promise<Principal>,
   ): Effect.Effect<Principal, HeimdallError> {
     return Effect.gen({ self: this }, function* () {
       const operation = AbortSignal.any([AbortSignal.timeout(5000), ...(caller ? [caller] : [])]);
@@ -878,8 +913,8 @@ export class AuditedAuthentication {
         domainPromise(() =>
           bounded(
             (signal) =>
-              execution
-                ? execution(signal)
+              resolveActor
+                ? resolveActor(signal)
                 : this.resolveBinding
                   ? this.resolveSession(raw, clientId, activity, signal)
                   : this.verifier.verify(raw, context, signal, operator),
@@ -908,7 +943,11 @@ export class AuditedAuthentication {
         recordedAt,
         productId: this.productId,
         environment: this.environment,
-        tenantId: principal ? (this.tasks.get(principal)?.audit.workspaceId ?? null) : null,
+        tenantId: principal
+          ? (this.tasks.get(principal)?.audit.workspaceId ??
+            this.oauth.get(principal)?.context.workspaceId ??
+            null)
+          : null,
         actor: principal ? this.auditActor(principal) : { kind: "unknown" },
         target: { type: "product", id: this.productId },
         action: "authenticate",

@@ -56,6 +56,11 @@ func (a *Authentication) EnableAuditBatch(append AppendBatch) error {
 }
 
 func (a *Authentication) Owns(p *identity.Principal) bool {
+	return a.ownsDecision(p) && !identity.IsOAuth(p)
+}
+
+// Only explicit business decisions also admit an OAuth resource actor.
+func (a *Authentication) ownsDecision(p *identity.Principal) bool {
 	return a.verifier.Owns(p) && (a.resolveBinding == nil || identity.IsSessionBound(p))
 }
 func (a *Authentication) Verify(ctx context.Context, raw, sessionContext string) (*identity.Principal, error) {
@@ -116,6 +121,8 @@ func (a *Authentication) verify(ctx context.Context, verify func(context.Context
 	event := map[string]any{"schemaVersion": float64(1), "eventId": hex.EncodeToString(ids[:16]), "eventType": "heimdall.authentication.completed", "eventVersion": float64(1), "occurredAt": at, "recordedAt": at, "productId": a.writer.product, "environment": a.writer.environment, "tenantId": nil, "actor": actor, "target": map[string]any{"type": "product", "id": a.writer.product}, "action": "authenticate", "outcome": outcome, "requestId": hex.EncodeToString(ids[16:]), "source": "sdk", "sdkVersion": contract.SDKVersion, "policyVersion": a.policy, "attributes": map[string]any{}}
 	if task := identity.ExecutionOf(principal); task != nil {
 		event["tenantId"] = task.Context.WorkspaceID
+	} else if grant, ok := principal.OAuth(); ok {
+		event["tenantId"] = grant.WorkspaceID
 	}
 	if failure != nil {
 		event["reasonCode"] = string(code)

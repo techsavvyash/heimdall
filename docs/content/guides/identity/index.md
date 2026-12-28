@@ -8,6 +8,7 @@ You own the screens. The SDK runs on your backend, talks to ZITADEL and returns 
 
 - [Browser sign-in](identity/browser) uses a confidential web client, a callback and a protected session cookie.
 - [Native apps and CLIs](identity/devices) use separate public clients, a system browser and PKCE.
+- [OAuth and PKCE](identity/oauth) protects APIs that receive an OAuth access token, including hosted MCP endpoints.
 - [AI agents](agents/index) use a verified workload and a machine credential.
 
 Configure each client in your [SDK setup](sdk/index). Browser, native and CLI clients can have different session lifetimes and permission limits.

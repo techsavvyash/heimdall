@@ -19,6 +19,7 @@ try {
   for (const width of [1280, 390]) {
     for (const [path, destination = path] of [
       ["documentation"],
+      ["identity/oauth"],
       ["operations/upgrade#typescript"],
       ["guides/v06-migration#typescript", "operations/upgrade#typescript"],
       ["guides/v06-identity#configure-strict-tenant-sso", "identity/sso"],
@@ -42,6 +43,21 @@ try {
         `Opening ${path} at ${width}px moved ${target} outside the viewport`,
       );
       if (target === "h1") assert.equal(await page.evaluate(() => globalThis.scrollY), 0);
+
+      if (path === "identity/oauth") {
+        const diagram = page.locator("article code.mermaid svg").first();
+        await diagram.waitFor({ state: "visible" });
+        assert(
+          (await diagram.textContent())?.includes("OAuth client"),
+          "Expected a rendered OAuth flow",
+        );
+        assert(
+          await page.evaluate(
+            () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1,
+          ),
+          "The OAuth guide should fit the viewport",
+        );
+      }
 
       if (path === "documentation") {
         const menu = page.locator(

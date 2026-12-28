@@ -142,7 +142,7 @@ plugins:
           const order = [
             "documentation", "demo", "sdk", "identity", "access", "resources", "agents", "operations",
             "typescript", "go", "effect", "testing",
-            "browser", "devices", "enrollment", "sso", "scim", "sessions",
+            "browser", "devices", "oauth", "enrollment", "sso", "scim", "sessions",
             "workspaces", "permissions", "clients", "roles", "tenancy",
             "policies", "checks", "grants", "discovery",
             "setup", "credentials", "execution", "delegation", "outbound",

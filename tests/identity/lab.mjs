@@ -148,12 +148,14 @@ export async function openPair(lab, pair, run, options = lab.options) {
   }
 }
 
-export function attempt(lab, profile = "browser", extra = {}) {
+export function attempt(lab, profile = "browser", extra = {}, pkce) {
   const client = lab.options.clients.find((c) => c.profile === profile);
-  const verifier = profile !== "browser" ? secret() : undefined;
+  const verifier = profile !== "browser" ? (pkce?.verifier ?? secret()) : undefined;
   const binding = { clientId: client.clientId, browserBinding: secret() };
   const input = { ...binding, intent: "sign-in", method: "password", ...extra };
-  if (verifier) input.codeChallenge = createHash("sha256").update(verifier).digest("base64url");
+  if (verifier)
+    input.codeChallenge =
+      pkce?.codeChallenge ?? createHash("sha256").update(verifier).digest("base64url");
   return { binding, input, verifier };
 }
 
@@ -161,9 +163,9 @@ export async function passwordFlow(
   lab,
   a,
   b,
-  { user = lab.users.operator, profile, extra, settings } = {},
+  { user = lab.users.operator, profile, extra, settings, pkce } = {},
 ) {
-  const { binding, input, verifier } = attempt(lab, profile, extra);
+  const { binding, input, verifier } = attempt(lab, profile, extra, pkce);
   const prompt = await a.call("begin", { input }, undefined, settings);
   assert.equal(prompt.step, "password");
   const redirect = await b.call(
@@ -195,9 +197,16 @@ export async function login(
   lab,
   a,
   b,
-  { user = lab.users.operator, actor = "operator", profile = "browser", extra, settings } = {},
+  {
+    user = lab.users.operator,
+    actor = "operator",
+    profile = "browser",
+    extra,
+    settings,
+    pkce,
+  } = {},
 ) {
-  const finish = await passwordFlow(lab, a, b, { user, profile, extra, settings });
+  const finish = await passwordFlow(lab, a, b, { user, profile, extra, settings, pkce });
   const completed = await a.call("advance", finish, undefined, settings);
   assert.equal(completed.kind, "completed");
   const credential = completed.session;

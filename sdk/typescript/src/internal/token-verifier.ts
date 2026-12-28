@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
-import type { JSONWebKeySet } from "jose";
+import type { JSONWebKeySet, JWTPayload } from "jose";
 import { validateEndpoint } from "./endpoints.js";
 import { encodeIdentity } from "./identity-encoding.js";
 import { checkCancellation, HeimdallError } from "./errors.js";
+import { readObjectJSON } from "./object-json.js";
 
 type Config = {
   issuer: string;
@@ -26,6 +27,26 @@ export type FederatedSessionBinding = Readonly<{
 const cacheMs = 300000;
 const cooldownMs = 30000;
 const maxBytes = 262144;
+
+export async function readBoundedProviderBody(response: Response, limit: number): Promise<Buffer> {
+  if (!response.body) throw new Error();
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) throw new Error();
+      parts.push(value);
+    }
+    return Buffer.concat(parts, size);
+  } finally {
+    await reader.cancel();
+  }
+}
+
 // Signature verification alone does not establish current identity status or tenant access.
 export class TokenVerifier {
   private readonly config: Config;
@@ -71,21 +92,8 @@ export class TokenVerifier {
         await response.body?.cancel();
         throw new Error();
       }
-      const reader = response.body.getReader();
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.length;
-          if (size > maxBytes) throw new Error();
-          parts.push(value);
-        }
-      } finally {
-        await reader.cancel();
-      }
-      const jwks = JSON.parse(Buffer.concat(parts).toString("utf8")) as JSONWebKeySet;
+      const data = await readBoundedProviderBody(response, maxBytes);
+      const jwks = JSON.parse(data.toString("utf8")) as JSONWebKeySet;
       if (!Array.isArray(jwks.keys) || !jwks.keys.length || jwks.keys.length > 16)
         throw new Error();
       const kids = new Set<string>();
@@ -175,7 +183,11 @@ export class TokenVerifier {
     return this.keys!;
   }
   async verify(token: string, signal?: AbortSignal): Promise<Token> {
-    return this.verifySigned(token, signal);
+    return (await this.verifySigned(token, signal)).identity;
+  }
+
+  async verifyOAuthAccessToken(token: string, signal: AbortSignal) {
+    return this.verifySigned(token, signal, undefined, true);
   }
 
   async verifyIDToken(
@@ -188,7 +200,7 @@ export class TokenVerifier {
     federation?: FederatedSessionBinding,
     registeredAudiences: readonly string[] = [],
   ): Promise<Token> {
-    return this.verifySigned(token, signal, {
+    const result = await this.verifySigned(token, signal, {
       audience,
       nonce,
       accessToken,
@@ -196,6 +208,7 @@ export class TokenVerifier {
       federation,
       registeredAudiences,
     });
+    return result.identity;
   }
 
   private async verifySigned(
@@ -209,13 +222,14 @@ export class TokenVerifier {
       federation: FederatedSessionBinding | undefined;
       registeredAudiences: readonly string[];
     },
-  ): Promise<Token> {
+    oauthAccessToken = false,
+  ): Promise<{ identity: Token; payload: JWTPayload }> {
     const bounded = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
     checkCancellation(bounded);
     if (
       typeof token !== "string" ||
       token.length > 16384 ||
-      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)
+      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![\s\S])/.test(token)
     )
       throw new HeimdallError("unauthenticated");
     let kid: string;
@@ -229,6 +243,16 @@ export class TokenVerifier {
         header.b64 !== undefined
       )
         throw new Error();
+      if (oauthAccessToken) {
+        const typ = header.typ?.toLowerCase();
+        if (typ !== "at+jwt" && typ !== "application/at+jwt") throw new Error();
+        const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+        for (const [i, part] of token.split(".").entries()) {
+          const bytes = Buffer.from(part, "base64url");
+          if (bytes.toString("base64url") !== part) throw new Error();
+          if (i < 2) readObjectJSON(decoder.decode(bytes), true);
+        }
+      }
       kid = header.kid;
     } catch {
       throw new HeimdallError("unauthenticated");
@@ -314,7 +338,7 @@ export class TokenVerifier {
         ...(login && typeof authTime === "number" ? { authenticatedAt: authTime * 1000 } : {}),
       });
       if (!login) this.verified.add(result);
-      return result;
+      return { identity: result, payload };
     } catch {
       checkCancellation(bounded);
       throw new HeimdallError("unauthenticated");

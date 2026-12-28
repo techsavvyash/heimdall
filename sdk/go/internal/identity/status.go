@@ -37,6 +37,7 @@ type StatusConfig struct {
 type SessionCheck func(ctx context.Context, workspaceID string, authorized bool) error
 
 type Principal struct {
+	oauth                        *OAuthBinding
 	authenticatedAt              int64
 	execution                    *ExecutionIdentity
 	sessionCheck                 SessionCheck

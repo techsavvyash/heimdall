@@ -18,6 +18,8 @@ registered human client from the identity configuration and accepts only the
 `human` principal kind and `independent` mode. Use the authority registry when
 the deployment also needs verified task bindings. See [agent setup](agents/setup) and [delegation](agents/delegation).
 
+When your API receives an external access token, add [OAuth resource checks](identity/oauth) to enforce the caller’s grant alongside the sign-in client’s policy.
+
 ## Restrict one integration
 
 Configure each entry with the exact provider client ID. The following wired

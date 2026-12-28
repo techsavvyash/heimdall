@@ -26,6 +26,8 @@ import type {
   SessionStatus,
   SignIn,
 } from "./internal/identity-runtime/types.js";
+import type { OAuthCredential } from "./internal/oauth-resource.js";
+import { createPKCE as createPKCEPair, type PKCE } from "./internal/sign-in/pkce.js";
 import type { WorkspaceOnboarding } from "./internal/managed-onboarding.js";
 import type { ReconcileOptions, ReconcileResult } from "./internal/reconcile-operations.js";
 import type { DiscoveryOptions, WorkspaceDiscovery } from "./internal/workspace-discovery.js";
@@ -33,6 +35,7 @@ import {
   initializeRuntime,
   type Heimdall as PromiseHeimdall,
   type Principal,
+  type OAuthPrincipal,
   type DecisionActor,
   type Resource,
   type ResourceDiscovery,
@@ -44,17 +47,33 @@ import {
 
 export { HeimdallError };
 export type {
+  OAuthAuthorizationServer,
+  OAuthContext,
+  OAuthCredential,
+  OAuthGrant,
+  OAuthResourceClient,
+  OAuthResourceOptions,
+  OAuthSessionLink,
+} from "./internal/oauth-resource.js";
+export type {
   MemberPage,
   MemberQuery,
   MembershipDirectoryOptions,
   Principal,
+  OAuthPrincipal,
   DecisionActor,
   GuardRequest,
   Operation,
+  PKCE,
   ResourceConditions,
   RuntimeOptions,
   SessionOptions,
 };
+
+/** Creates a fresh S256 challenge and verifier each time the Effect runs. */
+export function createPKCE(): Effect.Effect<PKCE, HeimdallError> {
+  return domainSync(createPKCEPair);
+}
 
 type RequestOptions = { signal: AbortSignal };
 type ScopedCall<Call> = Call extends (
@@ -94,8 +113,14 @@ export interface EffectWorkspaceOnboarding {
 }
 
 interface EffectWorkspaceChecks {
-  can(actor: DecisionActor, permission: string): Effect.Effect<boolean, HeimdallError>;
-  require(actor: DecisionActor, permission: string): Effect.Effect<void, HeimdallError>;
+  can(
+    actor: DecisionActor | OAuthPrincipal,
+    permission: string,
+  ): Effect.Effect<boolean, HeimdallError>;
+  require(
+    actor: DecisionActor | OAuthPrincipal,
+    permission: string,
+  ): Effect.Effect<void, HeimdallError>;
 }
 
 export interface EffectResource extends ScopedMethods<
@@ -176,6 +201,9 @@ export interface EffectSessionControls {
 }
 type ScopedMethods<Api> = { readonly [K in keyof Api]: ScopedCall<Api[K]> };
 export interface EffectHeimdall {
+  readonly oauth?: Readonly<{
+    authenticate(credential: OAuthCredential): Effect.Effect<OAuthPrincipal, HeimdallError>;
+  }>;
   agents?: ScopedMethods<Agents>;
   executions?: ScopedMethods<Executions>;
   signIn?: EffectSignIn;
@@ -267,9 +295,9 @@ export function makeHeimdall(
     type RuntimeTenant = ReturnType<typeof runtime.tenant>;
     const workspaceAccess = (tenant: RuntimeTenant): EffectWorkspaceChecks =>
       Object.freeze({
-        can: (actor: DecisionActor, permission: string) =>
+        can: (actor: DecisionActor | OAuthPrincipal, permission: string) =>
           run((signal) => tenant.can(actor, permission, signal)),
-        require: (actor: DecisionActor, permission: string) =>
+        require: (actor: DecisionActor | OAuthPrincipal, permission: string) =>
           run((signal) => tenant.require(actor, permission, signal)),
       });
     const resourceAccess = (tenant: RuntimeTenant, type: string, id: string): EffectResource => {
@@ -333,6 +361,7 @@ export function makeHeimdall(
       });
     const { agents, executions } = runtime.promise;
     const bound = runtime.bound;
+    const oauth = runtime.oauth;
     const revoke =
       (action: "revoke" | "revokeByClient" | "revokeAll"): RevokeSession =>
       (actor, target, options) =>
@@ -376,6 +405,14 @@ export function makeHeimdall(
             executions: Object.freeze({
               bind: lift(executions.bind),
               authenticate: lift(executions.authenticate),
+            }),
+          }
+        : {}),
+      ...(oauth
+        ? {
+            oauth: Object.freeze({
+              authenticate: (credential: OAuthCredential) =>
+                run((signal) => oauth(credential, signal)),
             }),
           }
         : {}),

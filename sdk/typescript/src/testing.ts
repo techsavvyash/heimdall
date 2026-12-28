@@ -219,7 +219,7 @@ export function createTestHeimdall(
   const audit = () => {
     if (failures.has("audit")) throw new HeimdallError("audit_unavailable");
   };
-  const checkCurrent = (actor: DecisionActor) => {
+  const checkCurrent = (actor: Pick<DecisionActor, "expiresAt" | "identityValidatedAt">) => {
     if (failures.has("identity")) throw new HeimdallError("unavailable");
     const at = now();
     if (at >= actor.expiresAt) throw new HeimdallError("unauthenticated");
@@ -269,8 +269,10 @@ export function createTestHeimdall(
         if (!issued.has(actor)) throw new HeimdallError("unauthenticated");
         audit();
       };
-      const allowedByClient = (actor: DecisionActor, permission: string) =>
-        !!clients.rule(actor.clientId!, permission, undefined, actor.grantedScopes);
+      const allowedByClient = (
+        actor: Pick<DecisionActor, "clientId" | "grantedScopes">,
+        permission: string,
+      ) => !!clients.rule(actor.clientId!, permission, undefined, actor.grantedScopes);
       const snapshot = (actor: DecisionActor, actions: string[], call: { signal: AbortSignal }) => {
         startDecision(actor, call);
         checkCurrent(actor);

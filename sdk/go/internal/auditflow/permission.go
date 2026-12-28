@@ -36,7 +36,7 @@ func (a *Authentication) CheckResourcePermission(ctx context.Context, principal 
 }
 
 func (a *Authentication) checkTargetPermission(ctx context.Context, principal *identity.Principal, tenant, permission, model string, version int, parent string, target map[string]any, operatorImport bool, evaluate func(context.Context, string) (bool, error), business ...identity.BusinessTarget) (bool, error) {
-	if !a.Owns(principal) {
+	if !a.ownsDecision(principal) {
 		return false, contract.ErrUnauthenticated
 	}
 	task := identity.ExecutionOf(principal)

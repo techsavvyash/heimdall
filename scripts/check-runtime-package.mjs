@@ -84,7 +84,7 @@ try {
   );
   writeFileSync(
     join(work, "consumer.ts"),
-    `import { createHeimdall, auditEventDigest, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus, type ExecutionCredential, type ExecutionPrincipal, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
+    `import { createHeimdall, createPKCE, auditEventDigest, type OAuthResourceOptions, type OAuthPrincipal, type PKCE, type Principal, type RuntimeOptions, type MembershipImportInput, type MembershipImportPolicy, type MembershipStatus, type WorkspaceRetirementStatus, type SignInProgress, type MemberPage, type SessionCredential, type SessionStatus, type ExecutionCredential, type ExecutionPrincipal, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 import { createPostgresStorage } from '@techsavvyash/heimdall-sdk/postgres';
 import { createTestHeimdall, type TestHeimdallOptions } from '@techsavvyash/heimdall-sdk/testing';
 // @ts-expect-error Test factories are only available from the explicit testing entry.
@@ -101,6 +101,24 @@ const signal = new AbortController().signal;
 const runtime = await createHeimdall(config, manifest, options, {signal});
 const principal: Principal = await runtime.tokens.verify('access-token', {signal});
 const digest: string = auditEventDigest({});
+const pkce: PKCE = createPKCE();
+const challengeMethod: 'S256' = pkce.codeChallengeMethod;
+const resource = 'https://service.example/mcp';
+const oauth: OAuthResourceOptions = {
+  resource, clients: [{clientId: 'tool', sessionClientId:'native', permissions:{'invoice.read':'invoices.read'}}],
+  resolveSession: async (grant, signal) => {
+    const key: string = grant.tokenDigest;
+    void key; void signal;
+    return null;
+  },
+};
+void challengeMethod; void oauth;
+if (runtime.oauth) {
+  const scoped: OAuthPrincipal = await runtime.oauth.authenticate({resource, accessToken:'fixture'},{signal});
+  await runtime.tenant('acme').require(scoped,'invoice.read',{signal});
+  // @ts-expect-error A resource-specific grant cannot administer sessions.
+  await runtime.sessions!.list(scoped,'user',{signal});
+}
 const importPolicy: MembershipImportPolicy = async (scope) => scope.workspaceId === 'acme';
 options.authorizeMembershipImport = importPolicy;
 const input: MembershipImportInput = {
@@ -138,7 +156,7 @@ void forged;
   );
   writeFileSync(
     join(work, "probe.mjs"),
-    `import {createHeimdall,HeimdallError,auditEventDigest} from '@techsavvyash/heimdall-sdk';
+    `import {createHeimdall,createPKCE,HeimdallError,auditEventDigest} from '@techsavvyash/heimdall-sdk';
 import * as production from '@techsavvyash/heimdall-sdk';
 import {createTestHeimdall} from '@techsavvyash/heimdall-sdk/testing';
 if ('createTestHeimdall' in production || typeof createTestHeimdall !== 'function')
@@ -146,6 +164,7 @@ if ('createTestHeimdall' in production || typeof createTestHeimdall !== 'functio
 import {createPostgresStorage} from '@techsavvyash/heimdall-sdk/postgres';
 import {verifySessionStore} from '@techsavvyash/heimdall-sdk/sessionstoretest';
 import {setupProduct,inspectModelRollout,recoverWorkspaceRetirement} from '@techsavvyash/heimdall-sdk/provisioning';
+if (createPKCE().codeChallengeMethod !== 'S256') throw new Error('Missing PKCE generator');
 if (typeof setupProduct !== 'function') throw new Error('missing provisioning export');
 if (typeof recoverWorkspaceRetirement !== 'function') throw new Error('missing workspace retirement recovery export');
 if (typeof inspectModelRollout !== 'function') throw new Error('missing rollout inspection export');
@@ -214,7 +233,7 @@ export const read = Effect.gen(function* () { return yield* Heimdall })
   writeFileSync(
     join(consumer, "consumer.ts"),
     `import { Effect, type Scope } from 'effect';
-import { Heimdall, HeimdallError, makeHeimdall, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
+import { Heimdall, HeimdallError, makeHeimdall, createPKCE, type PKCE, type OAuthPrincipal, type EffectHeimdall, type Principal } from '@techsavvyash/heimdall-sdk/effect';
 import { type Principal as PromisePrincipal, type RuntimeOptions, type MembershipStatus, type SignInProgress, type SessionCredential, type SessionStatus, type MemberPage, type ExecutionPrincipal, type ExecutionCredential, type ExecutionReceipt } from '@techsavvyash/heimdall-sdk';
 declare const config: string, manifest: string, options: RuntimeOptions;
 declare const promisePrincipal: PromisePrincipal, handle: SessionCredential;
@@ -229,6 +248,14 @@ const program = Effect.gen(function* () {
   const checked: PromisePrincipal = yield* verify;
   const tenant = yield* service.tenant('acme');
   yield* tenant.can(checked, 'invoice.approve');
+  const pkce: PKCE = yield* createPKCE();
+  if (service.oauth) {
+    const scoped: OAuthPrincipal = yield* service.oauth.authenticate({resource:'https://service.example/mcp',accessToken:'fixture'});
+    yield* tenant.require(scoped, 'invoice.read');
+    // @ts-expect-error OAuth actors are restricted to direct tenant permission checks.
+    yield* tenant.roles(scoped);
+  }
+  void pkce;
   yield* tenant.require(promisePrincipal, 'invoice.approve');
   if (service.agents && service.executions && tenant.delegations && tenant.instructions) {
     const confirmed: Effect.Effect<ExecutionReceipt,HeimdallError> =
@@ -305,7 +332,9 @@ const local = process.argv[2];
 const sdk = '@techsavvyash/heimdall-sdk';
 const effectEntry = local ? pathToFileURL(join(local, 'effect.js')).href : import.meta.resolve(sdk + '/effect');
 const rootEntry = local ? pathToFileURL(join(local, 'index.js')).href : sdk;
-const { Heimdall, HeimdallError, makeHeimdall } = await import(effectEntry);
+const { Heimdall, HeimdallError, makeHeimdall, createPKCE } = await import(effectEntry);
+const pair = createPKCE();
+assert.equal((await Effect.runPromise(pair)).codeChallengeMethod, 'S256');
 const { HeimdallError: PromiseError, auditEventDigest } = await import(rootEntry);
 assert.equal(HeimdallError, PromiseError);
 if (!local) {
@@ -358,6 +387,7 @@ const layer = Heimdall.layer(JSON.stringify(config), JSON.stringify(base.manifes
 const program = Effect.gen(function* () {
   const runtime = yield* Heimdall;
   assert.equal(runtime.onboarding, undefined);
+  assert.equal(runtime.oauth, undefined);
   const principal = yield* runtime.tokens.verify(token.vectors.find(({ name }) => name === 'valid').token);
   const workspace = yield* runtime.tenant('acme');
   assert.equal(workspace.memberships, undefined);

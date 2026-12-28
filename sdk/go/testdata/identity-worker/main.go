@@ -19,7 +19,14 @@ import (
 	"github.com/techsavvyash/heimdall/sdk/go/provisioning"
 )
 
+type oauthFixture struct {
+	Issuer, Resource, Format, Secret string
+	Clients                          []h.OAuthResourceClient
+	Policies                         []h.ClientPolicy
+}
+
 type options struct {
+	OAuth                                                                                                 *oauthFixture
 	Lifecycle                                                                                             *lifecycleConfig
 	FixedWorkspace                                                                                        string
 	PolicyStack                                                                                           *policyConfig
@@ -36,7 +43,10 @@ type options struct {
 }
 
 type controls struct {
-	Lifecycle lifecycleHost
+	OAuthGrant h.OAuthGrant
+	OAuthLink  *h.OAuthSessionLink
+	LinkDown   bool
+	Lifecycle  lifecycleHost
 	authorityHost
 	policyHost
 	PolicyDown, DirectoryDown, EnrichmentDown bool
@@ -190,6 +200,26 @@ func (w *worker) init(ctx context.Context, q request) (any, error) {
 			},
 		}
 	}
+	if o := s.OAuth; o != nil {
+		opt.ClientPolicies = o.Policies
+		opt.OAuth = &h.OAuthResourceOptions{
+			Resource: o.Resource, Format: o.Format, Clients: o.Clients,
+			AuthorizationServer: &h.OAuthAuthorizationServer{
+				Issuer: o.Issuer, JWKSURI: o.Issuer + "/jwks", IntrospectionEndpoint: o.Issuer + "/introspect",
+				ClientID: "api", ClientSecret: func(context.Context) (string, error) { return o.Secret, nil },
+			},
+			ResolveSession: func(ctx context.Context, grant h.OAuthGrant) (*h.OAuthSessionLink, error) {
+				s := settings(ctx)
+				if s.LinkDown {
+					return nil, h.ErrUnavailable
+				}
+				if grant != s.OAuthGrant {
+					return nil, nil
+				}
+				return s.OAuthLink, nil
+			},
+		}
+	}
 	if s.Authority != nil {
 		configureAuthority(&opt, s)
 	}
@@ -268,6 +298,27 @@ func (w *worker) command(ctx context.Context, q request) (any, error) {
 			return nil, err
 		}
 		return record{"subject": p.Identity().Subject}, nil
+	case "pkce":
+		pair, err := h.NewPKCE()
+		if err != nil {
+			return nil, err
+		}
+		return record{"verifier": pair.Verifier, "codeChallenge": pair.CodeChallenge, "codeChallengeMethod": pair.CodeChallengeMethod}, nil
+	case "oauth":
+		var credential h.OAuthCredential
+		if err := json.Unmarshal(q.Input, &credential); err != nil {
+			return nil, err
+		}
+		p, err := w.app.OAuth().Authenticate(ctx, credential)
+		if err != nil {
+			return nil, err
+		}
+		w.actors[q.Actor] = p
+		proof, ok := p.OAuth()
+		if !ok {
+			return nil, h.ErrUnavailable
+		}
+		return record{"clientId": proof.ClientID, "subject": p.Identity().Subject, "workspaceId": proof.WorkspaceID, "scopes": append([]string{}, proof.GrantedScopes...)}, nil
 	case "authenticate":
 		p, err := w.app.Authenticate(ctx, q.Credential, h.AuthenticateOptions{Activity: q.Activity})
 		if err != nil {
