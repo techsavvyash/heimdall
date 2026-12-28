@@ -4,21 +4,20 @@ import helm from "./helm.svg";
 import title from "./title.svg";
 import "./style.css";
 
-const sdkVersion = "0.6.1";
-const npmPackage = "@techsavvyash/heimdall-sdk";
+const sdkVersion = "0.7.0";
 const repository = "github.com/techsavvyash/heimdall";
 const repositoryUrl = `https://${repository}`;
 const releaseTag = `sdk/go/v${sdkVersion}`;
 const tarball = `techsavvyash-heimdall-sdk-${sdkVersion}.tgz`;
+const releaseBase = `${repositoryUrl}/releases/download/${releaseTag}`;
+const archiveUrl = `${releaseBase}/${tarball}`;
 
 function InstallPanel() {
   const [go, setGo] = useState(false);
   const [status, setStatus] = useState("");
   const code = useRef(null);
   const timer = useRef(null);
-  const command = go
-    ? `go get ${repository}/sdk/go@v${sdkVersion}`
-    : `npm install ${npmPackage}@${sdkVersion}`;
+  const command = go ? `go get ${repository}/sdk/go@v${sdkVersion}` : `npm install ${archiveUrl}`;
 
   useEffect(() => {
     setStatus("");
@@ -72,9 +71,9 @@ function InstallPanel() {
         </button>
       </div>
       <div className="hint" hidden={go}>
-        <a href={`https://www.npmjs.com/package/${npmPackage}/v/${sdkVersion}`}>View on npm ↗</a>
+        <a href={`${releaseBase}/SHA256SUMS`}>Checksums ↗</a>
         {" · "}
-        <a download href={`${repositoryUrl}/releases/download/${releaseTag}/${tarball}`}>
+        <a download href={archiveUrl}>
           Download tarball
         </a>
       </div>

@@ -57,6 +57,12 @@ After publication, run the following read-only verifier from the approved checko
 node tests/release/public.mjs "$input"
 ```
 
+For a release distributed through GitHub and Go only, use the following command. It installs the TypeScript tarball from the verified GitHub release URL in a fresh project, checks the lockfile URL and integrity, and runs the same public Go checks. Its report uses `githubTarball` and makes no claim about npm registry publication.
+
+```sh
+node tests/release/public.mjs "$input" --github-only
+```
+
 ## Repeat the tag check after a resource probe correction
 
 A failed tag run stays in the release history. Keep the module tag and all qualified bytes immutable. If only the OpenFGA resource probe needed correction, use **Paired SDK build** on a reviewed revision with the corrected probe. Supply the full tag and commit from the qualified manifest.

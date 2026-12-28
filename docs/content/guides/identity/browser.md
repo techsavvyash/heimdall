@@ -92,4 +92,4 @@ func Complete(ctx context.Context, auth *heimdall.Client,
 
 For example, a checkout page can resume once the [current workspace check](access/permissions) succeeds. On a stale or cancelled attempt, start over. For sign-out, [revoke the session](identity/sessions) and clear the product cookie.
 
-See the complete [TypeScript routes](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.6.1/examples/ledger/documents/server.mjs) or [Go handlers](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.6.1/examples/support/cmd/documents/main.go).
+See the complete [TypeScript routes](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.7.0/examples/ledger/documents/server.mjs) or [Go handlers](https://github.com/techsavvyash/heimdall/blob/sdk/go/v0.7.0/examples/support/cmd/documents/main.go).

@@ -6,7 +6,7 @@ Create a separate public authorization-code client for each native app and CLI i
 
 ## Create a PKCE pair
 
-The next SDK release adds helpers for Node.js and Go clients. Each call creates a fresh verifier and S256 challenge. In Effect each execution creates a new pair. Run it once per attempt and retain that pair through the callback. The device sends the challenge first. Your backend uses the same browser binding and latest sign-in reference when the device returns with the callback and verifier. The examples show both sides for password sign-in.
+Use the PKCE helpers in SDK 0.7.0 or later on Node.js and Go clients. Each call creates a fresh verifier and S256 challenge. In Effect each execution creates a new pair. Run it once per attempt and retain that pair through the callback. The device sends the challenge first. Your backend uses the same browser binding and latest sign-in reference when the device returns with the callback and verifier. The examples show both sides for password sign-in.
 
 ```typescript
 import { createPKCE, type BoundIdentity } from "@techsavvyash/heimdall-sdk";

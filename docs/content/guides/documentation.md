@@ -14,10 +14,10 @@ Choose a language below. Both SDKs can use the same deployment.
 
 ### TypeScript
 
-Install the [npm package](https://www.npmjs.com/package/@techsavvyash/heimdall-sdk/v/0.6.1) with Node.js 24 or newer.
+Install the [TypeScript package on GitHub](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.7.0) with Node.js 24 or newer.
 
 ```sh
-npm install @techsavvyash/heimdall-sdk@0.6.1
+npm install https://github.com/techsavvyash/heimdall/releases/download/sdk/go/v0.7.0/techsavvyash-heimdall-sdk-0.7.0.tgz
 ```
 
 [TypeScript guide](sdk/typescript) · [Using Effect](sdk/effect)
@@ -27,7 +27,7 @@ npm install @techsavvyash/heimdall-sdk@0.6.1
 Run this in your module with Go 1.24 or newer.
 
 ```sh
-go get github.com/techsavvyash/heimdall/sdk/go@v0.6.1
+go get github.com/techsavvyash/heimdall/sdk/go@v0.7.0
 ```
 
 [Go guide](sdk/go)
@@ -44,9 +44,10 @@ Imagine a reader and a publisher working on the same document. Both can open it.
 ## Explore by task
 
 - [Manage sign-in](identity/index) with your own screens, enterprise SSO and SCIM.
+- [Protect an OAuth API](identity/oauth) with PKCE, token scopes and workspace permissions.
 - [Control access](access/index) with workspace memberships, roles and client limits.
 - [Share individual resources](resources/index) and filter what each user can see.
 - [Authenticate AI agents](agents/index) and limit what they can do for each task.
 - [Operate a deployment](operations/index) with Helm, audit delivery and recovery.
 
-[Upgrade from v0.5](operations/upgrade) · [What changed in v0.6.1](operations/releases) · [Release files and checksums](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.6.1)
+[Upgrade from v0.5](operations/upgrade) · [What changed in v0.7.0](operations/releases) · [Release files and checksums](https://github.com/techsavvyash/heimdall/releases/tag/sdk/go/v0.7.0)
